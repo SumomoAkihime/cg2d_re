@@ -299,6 +299,24 @@ std::int32_t DrawGraphic(
     return result;
 }
 
+std::int32_t DrawZoomedGraphic(
+    const float x, const float y, const float zoom, const std::uint8_t layer,
+    const std::int32_t graphicIndex, const GraphicDescriptor16& descriptor, const bool turnTile)
+{
+    if (graphicIndex <= 0 || graphicIndex >= resource::gMaxGraphicCount) {
+        return -2;
+    }
+    const std::int32_t pendingIndex = DrawGraphic(
+        static_cast<std::int32_t>(x), static_cast<std::int32_t>(y), layer, -2, 0, &descriptor);
+    if (pendingIndex >= 0) {
+        auto& item = gGraphicQueue.pending.records[pendingIndex];
+        item.imageNo = graphicIndex;
+        item.value4 = std::bit_cast<std::int32_t>(zoom);
+        item.batchType = turnTile ? GraphicBatch_TurnedTile : GraphicBatch_ZoomedGraphic;
+    }
+    return pendingIndex;
+}
+
 std::int32_t DrawBattleBackgroundScaled(
     const std::uint8_t layer, const std::int32_t imageNo, const GraphicDescriptor16* const descriptor)
 {

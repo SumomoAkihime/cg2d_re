@@ -5,6 +5,7 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/scene/login/LoginState.hpp"
 #include "cg/script/LuaSessionState.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/ui/UiFrameRuntimeState.hpp"
 #include "cg/world/WorldSceneRuntimeState.hpp"
 
@@ -24,6 +25,8 @@ public:
     ClientSession& operator=(ClientSession&&) = delete;
 
     [[nodiscard]] network::CgConnection& Connection() noexcept { return connection_; }
+    [[nodiscard]] tactical::BattleSession& Tactical() noexcept { return tactical_; }
+    [[nodiscard]] tactical::ProtocolState& TacticalProtocol() noexcept { return tacticalProtocol_; }
     [[nodiscard]] world::WorldSceneRuntimeState& WorldScene() noexcept { return worldScene_; }
     [[nodiscard]] yobi::YobiSessionState& Yobi() noexcept { return yobi_; }
     [[nodiscard]] script::LuaSessionState& Lua() noexcept { return lua_; }
@@ -45,6 +48,9 @@ public:
 
 private:
     login::SavedLoginRuntimeState savedLogin_; // 晚于连接及UI析构，保证保存借用寿命。
+    // 连接关闭时会清理战棋数据，战棋状态须晚于连接析构。
+    tactical::BattleSession tactical_;
+    tactical::ProtocolState tacticalProtocol_;
     network::CgConnection connection_;
     world::WorldSceneRuntimeState worldScene_;
     yobi::YobiSessionState yobi_;

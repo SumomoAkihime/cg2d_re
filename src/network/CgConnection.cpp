@@ -157,6 +157,7 @@ struct CgConnection::Impl {
     CompressedReceiveState compressedReceive; // N02：会话数据随初始化／关闭重置。
     platform::CgTransport transport;
     platform::ConnectionId connectionId = 0;
+    bool tacticalEndpoint = false;
     bool ioEnabled = false;
     ~Impl() { Shutdown(); }
     void RegisterReceive(const char* header, ProtocolReceiveHandler handler)
@@ -810,6 +811,9 @@ std::int32_t CgConnection::Impl::NetworkDispatch_512E40(
     if (TryDispatchReply<world::HandleMapRectangleDataReply_509100, I, I, I, I, I, I, T>(head, "aBS")) return 0;
     if (TryDispatchReply<world::HandleMapTransitionReply_50CF90, I, I>(head, "EZ")) return 0;
     if (TryDispatchReply<world::Sub_50D080, I, I>(head, "OaHi")) return 0;
+    // 战棋租约的开场和退出各有专用消息；正值 dAgg 只在普通过场中消费。
+    if (tacticalEndpoint && owner.Owner().Tactical().Active() && std::strcmp(head, "dAgg") == 0
+        && ParseProtocolInteger_517190(this->pointerTable58B614[1]) > 0) return 0;
     if (TryDispatchReply<world::HandleBattleEntryReply_50D120, I, I>(head, "dAgg")) return 0;
     if (TryDispatchReply<world::HandleBattleResultsReply_50D500, T>(head, "Gn")) return 0;
     if (TryDispatchReply<HandleDuelPointResultReply_50D700, T>(head, "hB")) return 0;
@@ -892,7 +896,10 @@ std::int32_t CgConnection::Impl::NetworkDispatch_512E40(
     if (TryDispatchReply<HandleServerSoundPlayback_50E680, I, I, I>(head, "murD")) return 0;
     if (TryDispatchReply<HandleSpatialSoundSourceReply_50E6C0, I, I, I>(head, "ftaN")) return 0;
     if (TryDispatchReply<world::HandleMapNameReply_509550, T>(head, "TeD")) return 0;
-    if (TryDispatchReply<world::HandleMapChangeReply_5093F0, I, I, I, I, I, I, I, I, I, I, I, I>(head, "GmNM")) return 0;
+    if (TryDispatchReply<world::HandleMapChangeReply_5093F0, I, I, I, I, I, I, I, I, I, I, I, I>(head, "GmNM")) {
+        if (tacticalEndpoint && this->pointerTable58B614[12] != nullptr) tactical::ObserveMapChange(owner.Owner());
+        return 0;
+    }
     if (TryDispatchReply<&Impl::HandleResponse_508800, I, T>(head, "whV", 0x4U)) return 0;
     if (TryDispatchReply<login::HandleCharacterCreationResponse_508EE0, T, I, T>(head, "DZ", 0x8U)) return 0;
     if (TryDispatchReply<login::HandleCharacterDeletionResponse_509020, T, T>(head, "oy", 0x4U)) return 0;
@@ -1009,7 +1016,7 @@ bool CgConnection::Impl::AppendDecodedProtocolBytes(const void* const data, cons
     return true;
 }
 
-// N02：普通LF行与0xEF帧共用累积正文；半帧/半行保留到后续接收。
+// N02：普通LF行与0xEF帧共用累积正文；返回完整行字节数，半帧/半行留待后续接收。
 std::int32_t CgConnection::Impl::ReceiveProtocolLine(
     void* const destination,
     const std::int32_t capacity)
@@ -1026,6 +1033,13 @@ std::int32_t CgConnection::Impl::ReceiveProtocolLine(
         if (newline != nullptr) {
             const std::size_t lineLength = static_cast<std::size_t>(newline - state.lines.data()) + 1;
             if (capacity <= static_cast<std::int32_t>(lineLength)) {
+                if (tacticalEndpoint && tactical::IsProtocolLine({state.lines.data(), lineLength})) {
+                    // 丢弃超出派发区的战棋包，继续消费同一流中的后续完整行。
+                    state.lineBytes -= lineLength;
+                    std::memmove(state.lines.data(), state.lines.data() + lineLength, state.lineBytes);
+                    state.lines[state.lineBytes] = '\0';
+                    continue;
+                }
                 ::OutputDebugStringW(L"\nBuffer Too Small\n");
                 return -1;
             }
@@ -1037,7 +1051,7 @@ std::int32_t CgConnection::Impl::ReceiveProtocolLine(
             state.lineBytes -= lineLength;
             std::memmove(state.lines.data(), state.lines.data() + lineLength, state.lineBytes);
             state.lines[state.lineBytes] = '\0';
-            return 0;
+            return static_cast<std::int32_t>(lineLength);
         }
 
         const auto available = static_cast<std::size_t>(this->receiveLengthD69790);
@@ -1136,8 +1150,10 @@ platform::ConnectionId CgConnection::Impl::BeginConnect(std::wstring host, std::
         this->frameModuloD9F3C8 = 0;
         this->flagsD9F2C0 = 0;
         this->errorD9F2CC = 0;
+        const bool tactical = host == L"127.0.0.1" && port == 25709;
         const auto id = transport.BeginConnect(std::move(host), port, noDelay);
         connectionId = id;
+        tacticalEndpoint = id != 0 && tactical;
         return connectionId;
     } catch (const std::exception&) {
         return 0;
@@ -1153,6 +1169,8 @@ void CgConnection::Impl::Close()
 {
     transport.CloseConnection(connectionId);
     connectionId = 0;
+    if (tacticalEndpoint) tactical::ResetProtocol(owner.Owner());
+    tacticalEndpoint = false;
     ioEnabled = false;
     this->receiveLengthD69790 = 0;
     this->compressedReceive.frame.clear();
@@ -1180,7 +1198,10 @@ SendResult CgConnection::Impl::SendPacket(
     if (id == 0 || expectedId != id) return SendResult::Unavailable;
 
     // L04：回调可重入发送；持有字节快照，避免共享格式化缓冲被覆盖。
-    const std::string packet(static_cast<const char*>(data), size);
+    const std::string_view supplied(static_cast<const char*>(data), size);
+    // 战棋测试端 ClientIngress 使用模式2，按完整首行匹配；普通端点仍用原模式3。
+    const std::string packet(tacticalEndpoint && replacePending && supplied == "XCNY 3 \n"
+        ? std::string_view("XCNY \n") : supplied);
     script::RecordAutoBattleAction(owner, packet);
     script::LuaSendPacket(owner, packet);
     if (id != connectionId || !ioEnabled) return SendResult::Unavailable;
@@ -1199,7 +1220,7 @@ SendResult CgConnection::Impl::SendPacket(
     if (queued != platform::NetworkQueueResult::Accepted)
         return queued == platform::NetworkQueueResult::QueueFull ? SendResult::QueueFull : SendResult::Unavailable;
     // 成功入队后记录明文；不把队列日志当作socket发送成功，避免按TCP分片重复打印。
-    m_logw(L"[network][send queued][%u] %.*hs%hs", size, static_cast<int>(size),
+    m_logw(L"[network][send queued][%u] %.*hs%hs", static_cast<unsigned>(packet.size()), static_cast<int>(packet.size()),
         packet.data(), packet.ends_with('\n') ? "" : "\n");
     return SendResult::Queued;
 }
@@ -1293,14 +1314,16 @@ ConnectionPumpResult CgConnection::Impl::Pump()
             if (count) this->receiveResetD9F3C4 = 0;
         }
         const auto beforeParse = this->receiveLengthD69790;
-        if (ReceiveProtocolLine(dispatch, static_cast<std::int32_t>(kDispatchSize)) != 0) {
+        const auto lineSize = ReceiveProtocolLine(dispatch, static_cast<std::int32_t>(kDispatchSize));
+        if (lineSize < 0) {
             if (receiveBudget && this->receiveLengthD69790 < beforeParse) continue;
             break;
         }
         const bool diagnoseLogin = loginRequests.connectionStep >= 71
             && loginRequests.connectionStep <= 80;
-        const std::int32_t dispatchResult = NetworkDispatch_512E40(
-            connectionId, dispatch);
+        const auto line = std::string_view(reinterpret_cast<const char*>(dispatch), static_cast<std::size_t>(lineSize));
+        const std::int32_t dispatchResult = tacticalEndpoint && tactical::ReceiveProtocolLine(owner, line)
+            ? 0 : NetworkDispatch_512E40(connectionId, dispatch);
         if (id != connectionId || !this->active || !ioEnabled) return {};
         std::memset(dispatch, 0, kDispatchSize);
         std::memset(this->sendMessageBuffer, 0, *length);
@@ -1359,6 +1382,7 @@ platform::ConnectionId CgConnection::BeginConnect(std::wstring host, std::uint16
 platform::ConnectionSnapshot CgConnection::PollConnection() { return impl_->PollConnection(); }
 platform::ConnectionId CgConnection::Id() const noexcept { return impl_->connectionId; }
 bool CgConnection::Active() const noexcept { return impl_->active != 0; }
+bool CgConnection::TacticalEndpoint() const noexcept { return impl_->tacticalEndpoint; }
 std::int32_t CgConnection::Error() const noexcept { return impl_->errorD9F2CC; }
 std::uint8_t& CgConnection::DisconnectState() noexcept { return impl_->disconnectStateD9F2CA; }
 GameplayServerSettings& CgConnection::GameplaySettings() noexcept { return impl_->gameplaySettings; }
@@ -3713,6 +3737,10 @@ SendResult CgConnection::SendDialogResponse(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
+    // 教官确认发生在首个 TcState 前；演出和回图遮罩期间屏蔽场外窗口回执。
+    if (TacticalEndpoint() && (owner_.Tactical().Active() || owner_.Tactical().view)) {
+        return SendResult::Unavailable;
+    }
     static_cast<void>(BuildProtocolCommand_517510(
         reinterpret_cast<char*>(impl_->sendMessageBuffer), "xD"));
 

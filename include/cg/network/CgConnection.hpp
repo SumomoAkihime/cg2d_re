@@ -58,6 +58,7 @@ public:
     [[nodiscard]] platform::ConnectionSnapshot PollConnection();
     [[nodiscard]] platform::ConnectionId Id() const noexcept;
     [[nodiscard]] bool Active() const noexcept;
+    [[nodiscard]] bool TacticalEndpoint() const noexcept;
     [[nodiscard]] session::ClientSession& Owner() noexcept { return owner_; }
     [[nodiscard]] std::int32_t Error() const noexcept;
     // 原 0xD9F2CA；主循环的断线阶段随连接实例保留。

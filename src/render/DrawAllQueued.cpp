@@ -389,6 +389,52 @@ static void DrawFixedScaleSprite(GraphicCacheItem32* const graphic, const float 
     }
 }
 
+// 地图原图的横轴映到战棋纵轴，纵轴反向映到横轴；不修改缓存中的纹理。
+static void DrawTurnedTile(GraphicCacheItem32* const graphic, const float zoom)
+{
+    const auto imageNo = graphic->imageNo;
+    if (imageNo <= 0 || imageNo >= resource::gMaxGraphicCount) {
+        return;
+    }
+    static_cast<void>(LoadGraphicIndependentPalette_523140(graphic));
+    if (LoadGraphic_522570(imageNo) == 0) {
+        return;
+    }
+    const std::int32_t width = ReadGraphicDxWidth(imageNo);
+    const std::int32_t height = ReadGraphicDxHeight(imageNo);
+    if (width <= 0 || height <= 0) {
+        return;
+    }
+    const auto& entry = gGraphicDxCache103CFA4->Read(imageNo);
+    const float alongX = zoom * (24.0f / 32.0f);
+    const float alongY = zoom * (32.0f / 24.0f);
+    for (TextureNode* node = entry.head; node != nullptr; node = node->next) {
+        node->reuseState = platform::gFrameCount;
+        if (LoadGraphicTexture_520B10(graphic, node) == 0) {
+            continue;
+        }
+        const auto rectangle = MakeNodeRectangle(node, 0, 0, width, height);
+        if (rectangle[2] <= rectangle[0] || rectangle[3] <= rectangle[1]) {
+            continue;
+        }
+        const float w = static_cast<float>(rectangle[2] - rectangle[0]) * alongX;
+        const float h = static_cast<float>(rectangle[3] - rectangle[1]) * alongY;
+        const float cx = static_cast<float>(graphic->x)
+            - static_cast<float>(node->blockY + rectangle[1]) * alongY - h * 0.5f;
+        const float cy = static_cast<float>(graphic->y)
+            + static_cast<float>(node->blockX + rectangle[0]) * alongX + w * 0.5f;
+        static_cast<void>(DrawGpuTexture(node->surface,
+            {static_cast<float>(rectangle[0]), static_cast<float>(rectangle[1]),
+             static_cast<float>(rectangle[2]), static_cast<float>(rectangle[3])},
+            {cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f},
+            graphic->descriptor.color, LegacyTextureBlend::SourceAlpha,
+            LegacyTextureBlend::InverseSourceAlpha, false, 90.0));
+    }
+    if (entry.palette != nullptr) {
+        entry.palette->dirtyCount = 0;
+    }
+}
+
 // 原函数：0x00520DD0。
 void DrawAllQueued_520DD0(session::ClientSession& session)
 {
@@ -462,7 +508,7 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
                 static_cast<void>(ApplyScreenRipple_521870(session, submitPixels));
                 break;
             case 9:
-                world::DrawPendingMapEffects_46E480(session, submitPixels);
+                world::DrawPendingMapEffects_46E480(session, submitPixels && !session.Tactical().Active());
                 break;
             case 10:
                 if (submitPixels) { DrawFixedScaleSprite(graphic, 0.25f); }
@@ -497,6 +543,12 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
                 break;
             case GraphicBatch_Canvas:
                 if (submitPixels) { DrawCanvasBatch(*graphic->reference.canvas); }
+                break;
+            case GraphicBatch_ZoomedGraphic:
+                if (submitPixels) { DrawFixedScaleSprite(graphic, std::bit_cast<float>(graphic->value4)); }
+                break;
+            case GraphicBatch_TurnedTile:
+                if (submitPixels) { DrawTurnedTile(graphic, std::bit_cast<float>(graphic->value4)); }
                 break;
             default:
                 break;

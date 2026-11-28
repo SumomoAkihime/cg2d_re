@@ -313,6 +313,10 @@ set(cg2d_re_startup_sources
     src/ui/WindowPrototypes.cpp
     src/network/NetworkRuntime.cpp
     src/network/CgConnection.cpp
+    src/tactical/TacticalBattle.cpp
+    src/tactical/TacticalProtocol.cpp
+    src/ui/TacticalBattleControls.cpp
+    src/world/TacticalBattleView.cpp
     src/render/GraphicPendingQueue.cpp
     src/platform/MouseDispatch.cpp
     src/render/DrawAllQueued.cpp

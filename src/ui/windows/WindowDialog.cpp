@@ -1272,7 +1272,8 @@ static cg::yobi::YobiAction* WindowDialog_OpenHealing(
 void WindowDialog_ReceiveReply(cg::network::CgConnection& networkConnection, const std::int32_t type, const std::int32_t value,
     const std::int32_t request, const std::int32_t target, char* const text)
 {
-    if (networkConnection.Owner().WorldScene().gameplayRepliesSuppressed != 0) {
+    const auto& tactical = networkConnection.Owner().Tactical();
+    if (networkConnection.Owner().WorldScene().gameplayRepliesSuppressed != 0 || tactical.Active() || tactical.view) {
         return;
     }
     if (networkConnection.Owner().WorldScene().logoutToTownPending != 0) {

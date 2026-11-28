@@ -10,14 +10,72 @@
 #include "cg/world/SceneState.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
+#include "cg/tactical/TacticalBattleView.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/platform/LegacyCryptInt.hpp"
 #include "BattleState.hpp"
 #include "WorldMapState.hpp"
 
 #include <bit>
+#include <algorithm>
+#include <cstdio>
 #include <cstring>
+#include <memory>
 #include <optional>
+
+namespace cg::tactical {
+
+void ReadTacticalTerrain(session::ClientSession& session, const Ground& ground, TerrainSample& sample)
+{
+    sample = {};
+    const auto& map = session.WorldScene().map;
+    if (map.resourceMode == 1 || ground.mapType != 0 || map.mapId != 0
+        || ground.mapId != map.floor) {
+        return;
+    }
+    const auto path = world::FormatMapDataPath_468520(0, map.cachePathKey, ground.mapId);
+    const std::unique_ptr<std::FILE, decltype(&std::fclose)> file(_wfopen(path.c_str(), L"rb"), &std::fclose);
+    if (!file) {
+        return;
+    }
+    // 地图缓存为 MAP、版本及四个小端字段，之后依序为地板、对象、属性平面。
+    std::array<std::int32_t, 5> header {};
+    if (std::fread(header.data(), sizeof(header[0]), header.size(), file.get()) != header.size()
+        || header[0] != 0x0150414D) {
+        return;
+    }
+    // 原 GmNM 的宽、高字段保持顺序，与普通 ReadMapCacheRectangle 一致。
+    const auto width = header[3];
+    const auto height = header[4];
+    if (width <= 0 || height <= 0 || ground.originX < 0 || ground.originX >= width
+        || ground.originY < 0 || ground.originY >= height
+        || width > 65535 || height > 65535
+        || static_cast<std::uint32_t>(width) != map.width || static_cast<std::uint32_t>(height) != map.height) {
+        return;
+    }
+    constexpr int first = TerrainSample::first;
+    constexpr int size = TerrainSample::size;
+    const int left = std::max(0, ground.originX + first);
+    const int top = std::max(0, ground.originY + first);
+    const int right = std::min(width, ground.originX + first + size);
+    const int bottom = std::min(height, ground.originY + first + size);
+    const std::array planes {sample.tiles.data(), sample.objects.data(), sample.attributes.data()};
+    const auto cells = static_cast<std::int64_t>(width) * height;
+    for (std::size_t plane = 0; plane < planes.size(); ++plane) {
+        for (int row = top; row < bottom; ++row) {
+            const auto position = static_cast<std::int64_t>(plane) * cells
+                + static_cast<std::int64_t>(row) * width + left;
+            if (::_fseeki64(file.get(), 20 + 2 * position, SEEK_SET) != 0) {
+                continue;
+            }
+            const int offset = (row - ground.originY - first) * size + left - ground.originX - first;
+            static_cast<void>(std::fread(planes[plane] + offset, sizeof(std::uint16_t),
+                static_cast<std::size_t>(right - left), file.get()));
+        }
+    }
+}
+
+} // namespace cg::tactical
 
 namespace cg::world::detail {
 

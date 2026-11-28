@@ -1,9 +1,11 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../TacticalBattleWindows.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/session/ClientSession.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/PlayerState.hpp"
 
@@ -149,6 +151,133 @@ static WindowElementPrototype gWindowElements56B710[14] { // 原全局：0x0056B
 // 原型：窗口26；原全局：0x0054E720。
 WindowPrototype gWindowPrototypeBattleCommand {2, 5, 341, 0, 299, 69, 0x80010101u, 14, gWindowElements56B710, &WindowBattleCommand_Update, &WindowBattleCommand_Draw, &WindowRuntime_ReleaseDefault}; // 26: 54E720
 
+namespace {
+
+struct TacticalButton {
+    WindowBattleCommandElementId id;
+    int graphic;
+    tactical::Kind kind;
+    const wchar_t* hint;
+};
+
+constexpr TacticalButton kTacticalButtons[] {
+    {WindowBattleCommandElementId::ButtonAttack, 0x3B9C4, tactical::Kind::Attack, L"攻击，选择敌方目标。"},
+    {WindowBattleCommandElementId::ButtonDefend, 0x3B9D0, tactical::Kind::Wait, L"待机，结束本次行动。"},
+    {WindowBattleCommandElementId::ButtonSkill, 0x3B9C7, tactical::Kind::Skill, L"打开技能列表。"},
+    {WindowBattleCommandElementId::ButtonItem, 0x3B9D3, tactical::Kind::Wait, L"道具目前不可用。"},
+    {WindowBattleCommandElementId::ButtonPet, 0x3B9CA, tactical::Kind::Wait, L"宠物变更目前不可用。"},
+    {WindowBattleCommandElementId::ButtonFormation, 0x3B9D6, tactical::Kind::Move, L"移动，选择落点。"},
+    {WindowBattleCommandElementId::ButtonEscape, 0x3B9D9, tactical::Kind::Wait, L"逃跑目前不可用。"},
+    {WindowBattleCommandElementId::ButtonRebirth, 0x3B9CD, tactical::Kind::Interrupt, L"消耗 CP，打断敌方咏唱。"},
+    {WindowBattleCommandElementId::ButtonPetSkills, 0x3B9C7, tactical::Kind::Skill, L"打开宠物技能列表。"},
+};
+
+std::int32_t TacticalCommandClick(WindowInstance& window, ElementId id, std::int32_t mouse)
+{
+    auto& session = *window.ownerSession;
+    const auto* actor = tactical::CommandUnit(session);
+    const auto* controls = session.Tactical().controls.get();
+    auto* element = window.FindElementById(id);
+    if (!actor || !controls || !element || !element->data.graphic) {
+        return 0;
+    }
+    const auto button = std::ranges::find(kTacticalButtons,
+        static_cast<WindowBattleCommandElementId>(id), &TacticalButton::id);
+    if (button == std::end(kTacticalButtons)) {
+        return 0;
+    }
+    const bool mapped = button->id != WindowBattleCommandElementId::ButtonItem
+        && button->id != WindowBattleCommandElementId::ButtonPet
+        && button->id != WindowBattleCommandElementId::ButtonEscape;
+    const bool skills = button->kind == tactical::Kind::Skill;
+    const bool enabled = mapped && (skills ? !actor->skills.empty() : tactical::ActionAvailable(session, {button->kind}));
+    const bool hover = (mouse & MouseFlag_Hover) != 0;
+    const bool pressed = (mouse & MouseFlag_LHoldPhysical) != 0;
+    element->data.graphic->imageNo = button->graphic
+        + (!enabled || (skills && controls->skills) || pressed ? 1 : hover ? 2 : 0);
+    if (hover) {
+        session.UiFrame().hoverText = skills && controls->skills ? L"收起技能列表。" : button->hint;
+        if (enabled && !skills) {
+            session.Tactical().controls->hoveredAction = tactical::ActionChoice{button->kind};
+        }
+    }
+    if ((mouse & MouseFlag_LDownEvent) == 0) {
+        return 0;
+    }
+    if (!enabled) {
+        audio::PlaySe_52C450(session, 55, 320);
+    } else if (skills) {
+        audio::PlaySe_52C450(session, 51, 320);
+        tactical::ToggleSkills(session);
+    } else {
+        tactical::ChooseAction(session, {button->kind});
+    }
+    return 1;
+}
+
+void TacticalPetInfo(WindowInstance& window, const tactical::Unit& unit)
+{
+    if (auto* name = window.FindElementById(WindowBattleCommandElementId::Element11); name && name->data.text) {
+        name->data.text->text = unit.name;
+    }
+    if (auto* mp = window.FindElementById(WindowBattleCommandElementId::Element12); mp && mp->data.text) {
+        cg::text::FormatTo(mp->data.text->text, L"{:4}/{:4}", unit.mp, unit.maxMp);
+    }
+}
+
+} // namespace
+
+void OpenTacticalCommands(session::ClientSession& session, const tactical::Unit& unit)
+{
+    auto* window = WindowRuntime_Open(session, WindowId_BattleCommand);
+    if (!window) {
+        return;
+    }
+    window->state &= ~0x8000u;
+    window->release = ReleaseTacticalWindow;
+    const bool pet = unit.id != unit.owner;
+    for (const auto& button : kTacticalButtons) {
+        auto* element = window->FindElementById(button.id);
+        if (!element) {
+            continue;
+        }
+        element->mouseCallback = TacticalCommandClick;
+        element->visible = !pet ? button.id != WindowBattleCommandElementId::ButtonPetSkills
+            : button.id == WindowBattleCommandElementId::ButtonAttack || button.id == WindowBattleCommandElementId::ButtonDefend
+                || button.id == WindowBattleCommandElementId::ButtonFormation || button.id == WindowBattleCommandElementId::ButtonPetSkills;
+        if (element->data.graphic) {
+            element->data.graphic->imageNo = button.graphic;
+        }
+    }
+    if (auto* attack = window->FindElementById(WindowBattleCommandElementId::ButtonAttack)) {
+        attack->y = pet ? 46 : 20;
+    }
+    if (auto* wait = window->FindElementById(WindowBattleCommandElementId::ButtonDefend)) {
+        wait->x = pet ? 83 : 13;
+        wait->y = pet ? 46 : 45;
+    }
+    if (auto* move = window->FindElementById(WindowBattleCommandElementId::ButtonFormation)) {
+        move->x = pet ? 150 : 153;
+        move->y = pet ? 46 : 45;
+    }
+    for (const auto id : {WindowBattleCommandElementId::Element11, WindowBattleCommandElementId::Element12}) {
+        if (auto* element = window->FindElementById(id)) {
+            element->visible = pet;
+        }
+    }
+    for (const auto id : {WindowBattleCommandElementId::ButtonEscape_10, WindowBattleCommandElementId::Element13}) {
+        if (auto* element = window->FindElementById(id)) {
+            element->visible = 0;
+        }
+    }
+    if (auto* panel = window->FindElementById(WindowBattleCommandElementId::Element14); panel && panel->data.graphic) {
+        panel->data.graphic->imageNo = pet ? 0x3B9C3 : 0x3B9C0;
+    }
+    if (pet) {
+        TacticalPetInfo(*window, unit);
+    }
+}
+
 // 窗口函数实现。
 
 // 原函数：0x004966B0。
@@ -265,6 +394,12 @@ static std::int32_t WindowBattleCommand_Update(WindowInstance& callbackWindow, c
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
     auto& session = *currentWindow->ownerSession;
+    if (const auto& controls = session.Tactical().controls; controls && controls->commands) {
+        if (const auto* actor = tactical::CommandUnit(session); actor && actor->id != actor->owner) {
+            TacticalPetInfo(callbackWindow, *actor);
+        }
+        return 1;
+    }
     if (value == -1) {
         WindowRuntime_States(session)[WindowId_BattleCommand].value10 = 0;
         WindowRuntime_States(session)[WindowId_BattleCommand].value14 = 0;
@@ -340,6 +475,9 @@ static std::int32_t WindowBattleCommand_Draw(WindowInstance& callbackWindow, con
     if (!currentWindow) return 0;
     auto& session = *currentWindow->ownerSession;
     WindowRuntime_DrawCurrent(callbackWindow);
+    if (const auto& controls = session.Tactical().controls; controls && controls->commands) {
+        return 1;
+    }
     const auto mode = static_cast<std::uint8_t>(WindowRuntime_States(session)[WindowId_BattleCommand].actionFlags1C);
     if (mode == 3 || mode == 4) {
         std::wstring_view name;

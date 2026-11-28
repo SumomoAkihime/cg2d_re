@@ -20,6 +20,7 @@
 #include "cg/platform/MainLoop.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/tactical/TacticalBattleView.hpp"
 
 #include <imm.h>
 
@@ -411,6 +412,9 @@ LRESULT CALLBACK WindowProcedure(
         if (currentSession == nullptr) return 0;
         const wchar_t unit = static_cast<wchar_t>(wParam);
         if (unit == L'\r' || GetAsyncKeyState(VK_MENU) != 0) {
+            return 0;
+        }
+        if (tactical::ConsumeTacticalCameraCharacter(*currentSession, unit)) {
             return 0;
         }
         // W窗口的WM_CHAR按UTF-16码元发送；跨消息组合代理对，不能截成W8。

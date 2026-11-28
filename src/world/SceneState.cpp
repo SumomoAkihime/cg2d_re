@@ -3052,6 +3052,10 @@ std::int32_t ShouldPlayBattleResultSound_4ED670(session::ClientSession& session)
 // 原函数：0x00504A50。
 void OpenPendingBattleResultWindow_504A50(session::ClientSession& session)
 {
+    // 战棋地图揭幕完成后继续使用原 Gn 结果窗口。
+    if (session.Tactical().Active() || session.Tactical().view) {
+        return;
+    }
     const std::int16_t mode = std::bit_cast<std::int16_t>(session.WorldScene().battleResult.pendingMode);
     if (mode <= 0) {
         return;
@@ -3496,10 +3500,15 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         session.WorldScene().map.surfaceCacheEnabled = 0;
         ApplyPendingMapPaletteReply_51D6F0(session);
         ResetMapActorDrawKeys_4468F0(session);
-        static_cast<void>(UpdateMapMouseTargetAndButtons_46F680(session));
+        const bool mapInputReady = !session.Tactical().view;
+        if (mapInputReady) {
+            static_cast<void>(UpdateMapMouseTargetAndButtons_46F680(session));
+        }
         OpenPendingBattleResultWindow_504A50(session);
         static_cast<void>(NextRotationValue_455C70(session));
-        static_cast<void>(UpdateWorldMapInputAndMovement_469C90(session));
+        if (mapInputReady) {
+            static_cast<void>(UpdateWorldMapInputAndMovement_469C90(session));
+        }
         ResetMapDrawCacheCounts_46BD40();
         SynchronizeTimedMapNoticeWindow_455FC0(session);
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));

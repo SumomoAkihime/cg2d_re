@@ -73,7 +73,7 @@ bool DrawGpuTexture(
     TextureSurface* surface, const std::array<float, 4>& source,
     const std::array<float, 4>& destination, std::uint32_t color,
     LegacyTextureBlend sourceBlend, LegacyTextureBlend destinationBlend,
-    bool linearSampling = false) noexcept;
+    bool linearSampling = false, double angle = 0.0) noexcept;
 bool DrawGpuTriangles(std::span<const ColorVertex> vertices, const TextureRectangle& clip) noexcept;
 bool ClearGpuBack(std::uint32_t color) noexcept;
 bool SynchronizeBackToCpu() noexcept;

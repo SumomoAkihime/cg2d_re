@@ -27,6 +27,8 @@ enum GraphicBatchType : std::uint8_t {
     GraphicBatch_Canvas = 16,
     GraphicBatch_FullscreenBackgroundTrimmed = 17, // 仅按有效 Alpha 范围铺满，去除外围透明行列。
     GraphicBatch_BattleBackground = 18, // 战斗蒙版铺满画布，实际缩放时使用线性采样。
+    GraphicBatch_ZoomedGraphic = 19, // 战棋原图档，value4 保存缩放比例。
+    GraphicBatch_TurnedTile = 20, // 战棋地板，原地图轴到战场轴的变换。
 };
 
 // GraphicDescriptor16::mixFlags 的位值；组合以 U8 保存，保留动画原字节中的未知位。
@@ -191,6 +193,10 @@ std::int32_t DrawRectangle(
 // R03：借原 DrawGraphic 生产战斗背景记录，并标为独立缩放批次。
 std::int32_t DrawBattleBackgroundScaled(
     std::uint8_t layer, std::int32_t imageNo, const GraphicDescriptor16* descriptor = nullptr);
+
+// x/y 为图档像素原点的屏幕坐标；地板模式将原横轴转至屏幕纵轴。
+std::int32_t DrawZoomedGraphic(float x, float y, float zoom, std::uint8_t layer,
+    std::int32_t graphicIndex, const GraphicDescriptor16& descriptor, bool turnTile = false);
 
 // 将成功入队的背景改为全屏批次；保留原索引／失败值、层序与描述符。
 // trimTransparentBorder 仅在需要排除源图外围透明行列时启用，默认完整源图。

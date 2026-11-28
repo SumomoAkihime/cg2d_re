@@ -418,7 +418,7 @@ bool SdlPresenter::DrawTexture(
     TextureSurface* const surface, const std::array<float, 4>& source,
     const std::array<float, 4>& destination, const std::uint32_t color,
     const LegacyTextureBlend sourceBlend, const LegacyTextureBlend destinationBlend,
-    const bool linearSampling) noexcept
+    const bool linearSampling, const double angle) noexcept
 {
     if (!PrepareGpuFrame()) { return false; }
     SDL_BlendMode blend;
@@ -464,7 +464,7 @@ bool SdlPresenter::DrawTexture(
             && SDL_SetTextureColorMod(texture, modRed, modGreen, modBlue)
             && SDL_SetTextureAlphaMod(texture, alpha)
             && SDL_SetTextureBlendMode(texture, blend)
-            && SDL_RenderTextureRotated(impl_->renderer, texture, &input, &output, 0.0, nullptr, flip);
+            && SDL_RenderTextureRotated(impl_->renderer, texture, &input, &output, angle, nullptr, flip);
     }
     if (!drawn) { return FailSdl(L"Draw GPU rectangle"); }
     impl_->gpuModified = true;
@@ -543,10 +543,10 @@ void SdlPresenter::MarkCpuFrameModified() noexcept
 bool DrawGpuTexture(TextureSurface* const surface, const std::array<float, 4>& source,
     const std::array<float, 4>& destination, const std::uint32_t color,
     const LegacyTextureBlend sourceBlend, const LegacyTextureBlend destinationBlend,
-    const bool linearSampling) noexcept
+    const bool linearSampling, const double angle) noexcept
 {
     const bool drawn = gRendererPresenter.DrawTexture(
-        surface, source, destination, color, sourceBlend, destinationBlend, linearSampling);
+        surface, source, destination, color, sourceBlend, destinationBlend, linearSampling, angle);
     if (!drawn) { m_log_iw(L"[render] %ls\n", gRendererPresenter.LastError()); }
     return drawn;
 }

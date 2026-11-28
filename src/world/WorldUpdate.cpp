@@ -40,6 +40,10 @@
 #include <bit>
 #include <cstdio> // 原格式化／扫描接口：0x0053B304；直接沿MSVC CRT。
 
+#include "cg/tactical/TacticalBattleControls.hpp"
+#include "cg/tactical/TacticalBattleView.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
+
 namespace cg::world {
 
 // 原 [0x51C430,0x51C726)，188 条指令、13 项主分发表和 5 项次分发表。
@@ -56,6 +60,12 @@ void Update(session::ClientSession& session)
     }
 
     const std::int32_t sceneType = session.WorldScene().sceneType;
+    const bool canKeepTacticalWindows = sceneType == 9 && session.Connection().TacticalEndpoint() &&
+        session.Connection().IoEnabled() && !session.Disconnected();
+    if (!canKeepTacticalWindows && session.Tactical().controls) {
+        tactical::ResetControls(session);
+    }
+    tactical::UpdateProtocol(session);
     session.WorldScene().map.surfaceCacheEnabled = 0;
     switch (sceneType) {
     case 1: {
@@ -159,7 +169,9 @@ void Update(session::ClientSession& session)
     case 8:
         return;
     case 9:
+        if (tactical::DrawTacticalBattle(session)) { return; }
         detail::DrawNormalScene_51C7D0(session);
+        tactical::DrawTacticalReturnOverlay(session);
         return;
     case 10:
         detail::DrawBattleScene_43CBB0(session);
