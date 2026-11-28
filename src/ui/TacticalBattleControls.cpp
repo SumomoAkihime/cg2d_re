@@ -845,7 +845,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         return (platform::ReadSessionKeyState(session, key) & 2u) != 0;
     };
     const bool typing = !uiFrame.ime.composition.empty() || uiFrame.ime.candidateList != nullptr
-        || uiFrame.focusedInput.windowId >= 0
+        || uiFrame.focusedInput.winId >= 0
         || (uiFrame.inputState.currentContext && (uiFrame.inputState.currentContext != &uiFrame.native.inputs.chat
             || !uiFrame.native.inputs.chat.empty() || uiFrame.native.pointer.focusedElementData != nullptr));
     if (!battle.ending && !state.opening && !typing

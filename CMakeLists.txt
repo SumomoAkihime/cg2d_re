@@ -110,12 +110,20 @@ add_library(cg2d_re_lz4 STATIC 3rd/lz4/lib/lz4.c)
 target_include_directories(cg2d_re_lz4 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/3rd/lz4/lib")
 target_compile_options(cg2d_re_lz4 PRIVATE /utf-8)
 
-# LUM01：用户提供的x64预编译静态库直接链接进客户端，不构建LuaJIT源码。
+# LUM01：使用随仓的 x64 静态库。该归档导出 ROLLING 版本符号，头文件从同仓模板生成。
+set(cg2d_re_luajit_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rd/luajit")
+set(cg2d_re_luajit_include_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/luajit")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cg2d_re_luajit_dir}/luajit_rolling.h")
+file(READ "${cg2d_re_luajit_dir}/luajit_rolling.h" cg2d_re_luajit_header)
+string(REPLACE "#error \"DO NOT USE luajit_rolling.h -- only include build-generated luajit.h\"" ""
+    cg2d_re_luajit_header "${cg2d_re_luajit_header}")
+file(GENERATE OUTPUT "${cg2d_re_luajit_include_dir}/luajit.h" CONTENT "${cg2d_re_luajit_header}")
+
 add_library(cg2d_re_luajit_prebuilt STATIC IMPORTED)
 set_target_properties(cg2d_re_luajit_prebuilt PROPERTIES
-    IMPORTED_LOCATION "${CMAKE_CURRENT_SOURCE_DIR}/3rd/luajit/lua51.lib")
+    IMPORTED_LOCATION "${cg2d_re_luajit_dir}/lua51.lib")
 target_include_directories(cg2d_re_luajit_prebuilt INTERFACE
-    "${CMAKE_CURRENT_SOURCE_DIR}/3rd/luajit")
+    "${cg2d_re_luajit_dir}" "${cg2d_re_luajit_include_dir}")
 
 set(cg2d_re_core_sources
     src/text/Encoding.cpp

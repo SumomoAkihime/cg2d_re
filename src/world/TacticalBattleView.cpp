@@ -825,7 +825,7 @@ bool CameraKeyboardAllowed(session::ClientSession& session)
 {
     const auto& ui = session.UiFrame();
     return platform::IsSessionInputTarget(session) && ui.ime.composition.empty()
-        && ui.ime.candidateList == nullptr && ui.focusedInput.windowId < 0
+        && ui.ime.candidateList == nullptr && ui.focusedInput.winId < 0
         && (ui.inputState.currentContext == nullptr
             || (ui.inputState.currentContext == &ui.native.inputs.chat
                 && ui.native.inputs.chat.empty() && ui.native.pointer.focusedElementData == nullptr))
@@ -1617,7 +1617,6 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
         return;
     }
     const auto& play = *view.playback;
-    snapshot.action = play.after.action;
     for (const auto& effect : play.effects) {
         const int elapsed = play.elapsed - effect.start;
         if (elapsed < 0 || elapsed >= effect.duration) {
@@ -1649,6 +1648,7 @@ Snapshot RenderSnapshot(const ViewState& view)
         return snapshot;
     }
     const auto& play = *view.playback;
+    snapshot.action = play.after.action;
     for (auto& unit : snapshot.units) {
         const auto* after = FindUnit(play.after, unit.id);
         if (after != nullptr && play.elapsed >= ResultTime(play, unit.id)) {
