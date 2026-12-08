@@ -2,6 +2,7 @@
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 
@@ -239,7 +240,11 @@ void WindowPetDetail_InitializeDraft(WindowInstance* callbackWindow)
     const auto& pet = (*callbackWindow->ownerSession->WorldScene().petRecords)[selected];
     const wchar_t* const name = pet.name6BD[0] != '\0' ? pet.name6BD.data() : pet.name6AC.data();
     business.petNameDraftD45E74 = name;
-    if (auto* const indexedElement = window->FindElementById(NativeElementKey(element)); indexedElement) indexedElement->data.text->text = name;
+    if (auto* const indexedElement = window->FindElementById(NativeElementKey(element)); indexedElement) {
+        indexedElement->data.text->text = name;
+        indexedElement->data.text->style.color = pet.nameColor >= 0
+            ? static_cast<std::uint8_t>(pet.nameColor) : 0;
+    }
 }
 
 // 原函数：0x00492350。
@@ -276,6 +281,7 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return 0;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
+    world::PollPetNameColors(*callbackWindow->ownerSession);
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     const auto selectedPet = [&business, callbackWindow]() -> world::PetRuntimeRecord& {
         const auto index = std::bit_cast<std::int16_t>(
@@ -304,6 +310,12 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
     };
     std::wstring buffer;
     if (selectedPet().used != 0) {
+        constexpr std::int32_t nameElements[] {9, 14, 11};
+        if (auto* const nameElement = currentWindow->FindElementById(NativeElementKey(nameElements[currentWindow->id - 16])); nameElement) {
+            const std::int16_t nameColor = selectedPet().nameColor;
+            nameElement->data.text->style.color = nameColor >= 0
+                ? static_cast<std::uint8_t>(nameColor) : 0;
+        }
         constexpr std::int32_t visibleElements[] {9, 11, 12, 13, 14, 15, 16, 17, 20, 10, 18, 19};
         for (const std::int32_t element : visibleElements) {
             if (auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(element)); indexedElement) indexedElement->visible = 1;
@@ -331,7 +343,8 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
             auto* const element102 = currentWindow->FindElementById(WindowPetDetailElementId::Element10);
             if (element102) {
                 auto* const data = element102->data.text;
-                data->style.color = changed ? 6 : 0;
+                data->style.color = changed ? 6
+                    : compared.nameColor >= 0 ? static_cast<std::uint8_t>(compared.nameColor) : 0;
             }
         }
         const auto& compared = selectedPet();

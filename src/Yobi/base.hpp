@@ -153,7 +153,7 @@ struct YobiAction {
         YobiAction** windowCompletionSlot1D0 = nullptr; // 原成员偏移：+0x1D0。 475950/4758D0非拥有完成槽。
     };
     std::int32_t value1D4 = 0; // 原+1D4；共用附件位置、观察队列索引／轨迹计数和效果反向标志，不能统一为单一用途，保留原名。
-    std::int32_t hoverTextColor1D8 = 0; // 原+1D8；507140发布悬停文字色，4731E0消费低BYTE，字段保留完整S32。
+    std::int32_t hoverTextColor1D8 = 0; // 原+1D8；nsY名色/跟随宠物名色，悬停与地图头顶名字共用低BYTE，保留完整S32。
     std::int32_t counter1DC = 0; // 原+1DC；图标／序列计数、观察动画覆盖及部分恢复数值，共用槽而非统一计时器。
     platform::LegacyCryptInt mapX1E0; // 原+1E0/+1F0当前位置；420100族复用为序号/计时。
     platform::LegacyCryptInt mapY1F0; // 原成员偏移：+0x1F0。 46DD90仍按X→Y读取坐标并乘64。

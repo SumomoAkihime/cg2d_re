@@ -984,6 +984,8 @@ void CopyInitialPlayerActionIdentity(
     action->readiness = *hp;
     action = session.WorldScene().player->action;
     action->maxHp = *maxHp;
+    // 初建/重建本角色时恢复最近一次 nsY 名色，后续完整身份包仍覆盖此值。
+    action->hoverTextColor1D8 = session.WorldScene().player->value188;
 }
 
 void UpdateMapActorMode(

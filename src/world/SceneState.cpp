@@ -55,6 +55,7 @@
 #include "ChatHistory.hpp"
 #include "MailState.hpp"
 #include "MapPrefetch.hpp"
+#include "NameColors.hpp"
 #include "PetTechniqueRecord.hpp"
 #include <format>
 #include "PlayerState.hpp"
@@ -6280,6 +6281,8 @@ void InitializePlayerRuntimeState_5199A0(network::CgConnection& connection)
     for (PetRuntimeRecord& record : (*connection.Owner().WorldScene().petRecords)) {
         record.ClearRaw();
     }
+    InvalidatePetNameColors(connection.Owner());
+    ResetBattleNameColors(connection.Owner());
     connection.Owner().WorldScene().petMapSlots.fill({});
     connection.Owner().WorldScene().playerSkills.jobName.clear();
     for (auto& skill : connection.Owner().WorldScene().playerSkills.skills) skill = {};
@@ -7985,6 +7988,7 @@ void PetRuntimeRecord::ClearRaw() noexcept
     for (auto& item : items6E4) { item = {}; }
     updated510C = 0;
     bytes510D.fill(0);
+    nameColor = -1;
 }
 
 } // namespace cg::world
@@ -9560,6 +9564,10 @@ void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, co
                 network::ParseDelimitedInteger_52CFA0(payload, '|', field);
         }
     }
+    // 完整属性、图号或任一名字更新均可能代表栏位更换，旧颜色及在途回复不能沿用。
+    if (flags == 0 || (flags & (1u | 2u | 0x400000u | 0x800000u)) != 0) {
+        InvalidatePetNameColors(connection.Owner(), index);
+    }
     detail::RefreshPetCount_519920(connection.Owner());
     detail::BuildPetDisplayEntries_518580(connection.Owner().WorldScene().petRecords->data(), connection.Owner().WorldScene().petPairs.data(), 5);
     detail::MarkPetDetailDraftChanged_492250(connection.Owner());
@@ -9580,6 +9588,7 @@ void HandlePetSecondaryStatsReply_50AC20(cg::network::CgConnection& connection, 
         record.used = 0;
         record.name6AC.clear();
         record.name6BD.clear();
+        InvalidatePetNameColors(connection.Owner(), index);
     } else {
         record.used = 1;
         const std::array<std::int32_t*, 19> targets {{
@@ -9874,6 +9883,7 @@ void HandleBattleEntryReply_50D120(cg::network::CgConnection& networkConnection,
     if (networkConnection.Owner().WorldScene().gameplayRepliesSuppressed != 0) {
         return;
     }
+    ResetBattleNameColors(session);
     if (networkConnection.Owner().WorldScene().logoutToTownPending != 0) {
         static_cast<void>(detail::DestroyPlayerMapPresence_519D50(networkConnection.Owner()));
         detail::ClearWorldObjectsAndActions_4464D0(networkConnection.Owner());

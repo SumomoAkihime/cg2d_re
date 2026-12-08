@@ -46,6 +46,7 @@ struct PetRuntimeRecord {
     std::array<PlayerItemRecord, 6> items6E4; // 原成员偏移：+0x6E4。 原51B630复用的六条C5C物品。
     std::uint8_t updated510C; // 原成员偏移：+0x510C。 仅50A6B0尾部置1。
     std::array<std::uint8_t, 3> bytes510D; // 原成员偏移：+0x510D。
+    std::int16_t nameColor = -1; // NmClR按原始宠物栏位同步的名色低BYTE；-1保留各窗口原显示。
 };
 
 static_assert(!std::is_trivially_destructible_v<PetRuntimeRecord>);

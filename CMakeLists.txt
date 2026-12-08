@@ -378,6 +378,7 @@ set(cg2d_re_startup_sources
     src/scene/login/LoginState.cpp
     src/world/GameTime.cpp
     src/world/MailState.cpp
+    src/world/NameColors.cpp
     src/world/SceneState.cpp
     src/world/WorldObjectState.cpp
     src/world/MapDrawCache.cpp

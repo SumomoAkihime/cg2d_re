@@ -618,6 +618,9 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
     if (nameMode > 0) {
         const wchar_t* text = nullptr;
         std::int8_t color = 0;
+        // nsY和跟随宠物附加段沿用悬停文字低BYTE；本角色地图名保持原生青色。
+        const auto actorNameColor = std::bit_cast<std::int8_t>(
+            static_cast<std::uint8_t>(action->hoverTextColor1D8));
         if (localPlayer) {
             if (nameMode <= ActorOverheadTextSlot_Text31C) {
                 constexpr std::array<std::int8_t, 6> colors {1, 4, 5, 2, 0, 0};
@@ -629,7 +632,7 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
             if (namedCharacter) {
                 if (action->imageNo != 0) {
                     switch (nameMode) {
-                    case ActorOverheadTextSlot_NameC4: text = action->nameC4.data(); color = 0; break;
+                    case ActorOverheadTextSlot_NameC4: text = action->nameC4.data(); color = remotePlayer ? actorNameColor : 0; break;
                     case ActorOverheadTextSlot_TitleE1: text = action->titleE1.data(); color = 1; break;
                     case ActorOverheadTextSlot_Text144: text = action->text144.data(); color = 4; break;
                     case ActorOverheadTextSlot_Text102: text = action->text102.data(); color = 5; break;
@@ -641,6 +644,7 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
             } else if ((actionFlags & YobiActionMask_PetOrRiderOrFollowPetOverlay) != 0) {
                 text = (actionFlags & YobiActionFlag_PetOrRider) != 0 && !action->titleE1.empty()
                     ? action->titleE1.data() : action->nameC4.data();
+                color = actorNameColor;
             } else if ((actionFlags & YobiActionFlag_OtherMapObjectName) != 0) {
                 if (!action->nameC4.empty() && action->imageNo > 0 && !(action->flags & YobiActionFlag_Hidden)) {
                     text = action->nameC4.data();

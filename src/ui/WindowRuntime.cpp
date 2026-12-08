@@ -21,6 +21,7 @@
 #include "../world/PlayerState.hpp"
 #include "../world/WorldMapState.hpp"
 #include "../world/WorldUpdateDependencies.hpp"
+#include "../world/NameColors.hpp"
 
 #include <cstdio>
 #include <algorithm>
@@ -903,6 +904,7 @@ static std::int32_t WindowPet_DrawTooltip(
     const std::int16_t x, const std::int16_t y, const std::int32_t index,
     const std::uint8_t textLayer, const std::uint8_t graphicLayer, const std::uint32_t color)
 {
+    world::PollPetNameColors(session);
     render::GraphicDescriptor16 descriptor {};
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
@@ -914,30 +916,30 @@ static std::int32_t WindowPet_DrawTooltip(
         static_cast<void>(render::DrawText_456780(
             0, 0, textLayer, 12, 0, L"", 0, 0));
         const auto drawText = [&](const std::wstring_view text, const std::int32_t dx,
-                                  const std::int32_t dy) {
+                                  const std::int32_t dy, const std::int8_t color) {
             static_cast<void>(render::DrawText_456780(
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(originX + dx)),
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(originY + dy)),
-                textLayer, 12, 0, text, 0, 0));
+                textLayer, 12, color, text, 0, 0));
         };
         const wchar_t* const name =
             !pet.name6BD.empty() ? pet.name6BD.data() : pet.name6AC.data();
-        drawText(name, 8, 6);
+        drawText(name, 8, 6, std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(pet.nameColor >= 0 ? pet.nameColor : 0)));
         std::wstring buffer;
         cg::text::FormatTo(buffer, L"{:3}", pet.value08);
-        drawText(buffer, 141, 6);
+        drawText(buffer, 141, 6, 0);
         const std::int16_t tribe = std::bit_cast<std::int16_t>(pet.value04);
         if (tribe >= 0 && tribe < 20) {
-            drawText(gTribeNames57CB54[tribe], 118, 21);
+            drawText(gTribeNames57CB54[tribe], 118, 21, 0);
         }
         const std::int32_t maxHp = static_cast<std::int32_t>(pet.values0C[1]);
         const std::int32_t hp = static_cast<std::int32_t>(pet.values0C[0]);
         cg::text::FormatTo(buffer, L"{:6}/{:6}", hp, maxHp);
-        drawText(buffer, 37, 19);
+        drawText(buffer, 37, 19, 0);
         const std::int32_t maxFp = static_cast<std::int32_t>(pet.values0C[3]);
         const std::int32_t fp = static_cast<std::int32_t>(pet.values0C[2]);
         cg::text::FormatTo(buffer, L"{:6}/{:6}", fp, maxFp);
-        drawText(buffer, 37, 32);
+        drawText(buffer, 37, 32, 0);
         if (WindowPet_HasSkill25600(session, index) == 1) {
             static_cast<void>(render::DrawGraphic3_520970(
                 originX + 244, originY + 26, graphicLayer,
@@ -1876,6 +1878,7 @@ static std::int32_t WindowItemSelector_SelectPet(session::ClientSession& session
 // 原函数：0x004C69B0。
 static void WindowItemSelector_RefreshPetHeader(session::ClientSession& session, WindowItemSelectorState* const state)
 {
+    world::PollPetNameColors(session);
     if (state->selectedPet70 == -1 || !world::IsValidPetIndex_51C410(state->selectedPet70)) {
         return;
     }
@@ -1890,6 +1893,8 @@ static void WindowItemSelector_RefreshPetHeader(session::ClientSession& session,
     if (auto* const nameElement = state->elements00[7].get()) {
         auto* const nameData = nameElement->data.text;
         nameData->text = pet->name6BD[0] != '\0' ? pet->name6BD.data() : pet->name6AC.data();
+        nameData->style.color = pet->nameColor >= 0
+            ? static_cast<std::uint8_t>(pet->nameColor) : 0;
         if (panelElement) {
             const auto font = nameData->style.font;
             const auto width = cg::render::TextMeasure(nameData->text, font);

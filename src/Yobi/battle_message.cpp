@@ -22,6 +22,7 @@
 #include "battle_impact.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "../world/BattleState.hpp"
+#include "../world/NameColors.hpp"
 #include "../world/ChatHistory.hpp"
 
 #include <array>
@@ -3377,6 +3378,7 @@ void TakeBattleCString_4384C0(world::BattleSceneState& battle, char* const desti
 // 原函数：0x00438550。
 void ParseBattleC_438550(session::ClientSession& session)
 {
+    world::BeginBattleNameColorRoster(session);
     auto& battle = session.WorldScene().battle;
     std::uint32_t present = 0;
     battle.cOffset = 2;
@@ -3691,6 +3693,7 @@ void ParseBattleC_438550(session::ClientSession& session)
         static_cast<void>(MarkDeath(*slot));
         *slot = nullptr;
     }
+    world::CompleteBattleNameColorRoster(session);
 }
 
 // BEMS01：固定入口payload、各次取包fresh场景指针；仅CHT/BST消费，见doc/cg2d_battle_exit_message_scan_spec.md。

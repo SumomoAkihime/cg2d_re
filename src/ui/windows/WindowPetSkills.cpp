@@ -5,6 +5,7 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../WindowExtension.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 #include <algorithm>
@@ -222,6 +223,7 @@ static WindowElement* WindowPetSkills_Refresh(WindowInstance* callbackWindow)
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return nullptr;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
+    world::PollPetNameColors(*callbackWindow->ownerSession);
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     const auto selectedPet = [&business, callbackWindow]() -> world::PetRuntimeRecord& {
         const auto index = std::bit_cast<std::int16_t>(
@@ -231,6 +233,10 @@ static WindowElement* WindowPetSkills_Refresh(WindowInstance* callbackWindow)
     const auto& initialPet = selectedPet();
     std::wstring buffer;
     if (initialPet.used != 0) {
+        if (auto* const nameElement = currentWindow->FindElementById(WindowPetSkillsElementId::Element12); nameElement) {
+            nameElement->data.text->style.color = initialPet.nameColor >= 0
+                ? static_cast<std::uint8_t>(initialPet.nameColor) : 0;
+        }
         const bool customName = initialPet.name6BD[0] != '\0';
         input::InputContext* const activeInput = currentWindow->ownerSession->UiFrame().inputState.currentContext;
         if (activeInput == &inputs.petName) {
@@ -261,7 +267,8 @@ static WindowElement* WindowPetSkills_Refresh(WindowInstance* callbackWindow)
             auto* const element123 = currentWindow->FindElementById(WindowPetSkillsElementId::Element12);
             if (element123) {
                 auto* const colorData = element123->data.text;
-                colorData->style.color = changed ? 6 : 0;
+                colorData->style.color = changed ? 6
+                    : initialPet.nameColor >= 0 ? static_cast<std::uint8_t>(initialPet.nameColor) : 0;
             }
         }
         const auto& compared = selectedPet();

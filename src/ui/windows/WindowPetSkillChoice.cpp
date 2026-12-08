@@ -7,6 +7,7 @@
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 
@@ -1304,6 +1305,19 @@ static std::int32_t WindowPetSkillChoice_Update(WindowInstance& callbackWindow, 
     }
     if (WindowProfile_CheckDistance(*callbackWindow.ownerSession, 2, 2) != 0) {
         currentWindow->state |= 0x8000u;
+    }
+    if (choice.mode == 2 || choice.mode == 12) {
+        world::PollPetNameColors(*callbackWindow.ownerSession);
+        // 名字和色号一起按原始栏位刷新，异步回复/排序变化后不保留旧行颜色。
+        for (std::size_t row = 0; row < 5; ++row) {
+            const auto index = callbackWindow.ownerSession->WorldScene().petPairs[row].index;
+            if (index >= 5) continue;
+            const auto& pet = (*callbackWindow.ownerSession->WorldScene().petRecords)[index];
+            if (auto* const nameElement = currentWindow->FindElementById(NativeElementKey(static_cast<std::int32_t>(row) + 34))) {
+                nameElement->data.text->text = pet.used != 0 ? (pet.name6BD.empty() ? pet.name6AC : pet.name6BD) : L"";
+                nameElement->data.text->style.color = pet.nameColor >= 0 ? static_cast<std::uint8_t>(pet.nameColor) : 0;
+            }
+        }
     }
     const std::int32_t dialogType = npcDialog.type;
     if (dialogType != -2 && choice.dialogType != dialogType) {

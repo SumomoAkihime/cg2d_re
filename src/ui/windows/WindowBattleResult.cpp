@@ -5,6 +5,7 @@
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 
 namespace cg::ui {
 
@@ -259,6 +260,7 @@ static std::int32_t WindowBattleResult_Update(WindowInstance& callbackWindow, co
 {
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
+    world::PollPetNameColors(*currentWindow->ownerSession);
     if (value == -1) {
         const auto& results = currentWindow->ownerSession->WorldScene().battleResult.records;
         for (std::int32_t row = 0; row < 4; ++row) {
@@ -275,7 +277,9 @@ static std::int32_t WindowBattleResult_Update(WindowInstance& callbackWindow, co
             if (auto* const indexedElement7 = currentWindow->FindElementById(NativeElementKey(row + 13)); indexedElement7) indexedElement7->visible = 1;
             const std::uint16_t target = result->value00;
             std::wstring name;
+            std::int16_t nameColor = -1;
             if (target == 0xFFFEu) {
+                nameColor = static_cast<std::int16_t>(callbackWindow.ownerSession->WorldScene().player->value188 & 0xFFu);
                 const std::int32_t health = WindowItem_HealthImageLevel(callbackWindow.ownerSession->WorldScene().player->valueF4);
                 WindowInstance* const window = currentWindow;
                 name = world::GetPlayerDisplayText(*callbackWindow.ownerSession, 1);
@@ -296,8 +300,13 @@ static std::int32_t WindowBattleResult_Update(WindowInstance& callbackWindow, co
                 const auto nameSlot = static_cast<std::int16_t>(result->value00);
                 const auto& pet = (*callbackWindow.ownerSession->WorldScene().petRecords)[nameSlot];
                 name = pet.name6BD[0] != '\0' ? pet.name6BD.data() : pet.name6AC.data();
+                nameColor = pet.nameColor;
             }
-            if (auto* const indexedElement8 = currentWindow->FindElementById(NativeElementKey(row + 9)); indexedElement8) indexedElement8->data.text->text = name;
+            if (auto* const indexedElement8 = currentWindow->FindElementById(NativeElementKey(row + 9)); indexedElement8) {
+                indexedElement8->data.text->text = name;
+                indexedElement8->data.text->style.color = nameColor >= 0
+                    ? static_cast<std::uint8_t>(nameColor) : 0;
+            }
             if (result->value02 != 0) {
                 if (auto* const indexedElement9 = currentWindow->FindElementById(NativeElementKey(row + 1)); indexedElement9) indexedElement9->visible = 1;
             }
@@ -376,6 +385,18 @@ static std::int32_t WindowBattleResult_Update(WindowInstance& callbackWindow, co
             if (auto* const indexedElement3 = currentWindow->FindElementById(NativeElementKey(row + 17)); indexedElement3) indexedElement3->visible = 0;
         }
         currentWindow->ownerSession->WorldScene().battleResult.closeTick = platform::ReadTickCount64() + 5000u;
+    }
+    const auto& results = currentWindow->ownerSession->WorldScene().battleResult.records;
+    for (std::int32_t row = 0; row < 4; ++row) {
+        const std::uint16_t target = results[row].value00;
+        if (target == 0xFFFFu) continue;
+        const std::int16_t nameColor = target == 0xFFFEu
+            ? static_cast<std::int16_t>(currentWindow->ownerSession->WorldScene().player->value188 & 0xFFu)
+            : target < 5 ? (*currentWindow->ownerSession->WorldScene().petRecords)[target].nameColor : -1;
+        if (auto* const nameElement = currentWindow->FindElementById(NativeElementKey(row + 9)); nameElement) {
+            nameElement->data.text->style.color = nameColor >= 0
+                ? static_cast<std::uint8_t>(nameColor) : 0;
+        }
     }
     const std::uint64_t now = platform::ReadTickCount64();
     if (currentWindow->ownerSession->WorldScene().battleResult.closeTick < now) {

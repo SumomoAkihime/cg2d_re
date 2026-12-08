@@ -340,6 +340,7 @@ void RecreateMissingWorldObjectActions_446640(session::ClientSession& session)
             const std::int32_t level = record.level2C;
             action->field1D0 = level;
             record.action->nameC4 = record.name54;
+            record.action->hoverTextColor1D8 = record.value40;
         } else if (category == 2 || category == 4) {
             const std::size_t limit = category == 2 ? 28u : 16u;
             if (cg::text::ToGbk(record.nameC9).size() <= limit) {
@@ -973,6 +974,7 @@ void RecreateWorldObjectAction_4467D0(
     action->field1D0 = level;
     record.action->nameC4 = record.name54;
     record.action->titleE1 = record.title65;
+    record.action->hoverTextColor1D8 = record.value40;
     action = record.action;
     const std::uint32_t flags = record.flags114;
     action->flags |= flags;

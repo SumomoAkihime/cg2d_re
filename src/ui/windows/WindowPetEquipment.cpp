@@ -3,6 +3,7 @@
 #include "cg/ui/HitTest.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/WorldMapState.hpp"
+#include "../../world/NameColors.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 #include <iterator>
 
@@ -103,6 +104,7 @@ WindowPrototype gWindowPrototypePetEquipment {0, 4, 365, 83, 245, 306, 0x8001010
 // value10为悬停槽（-1无），value14为说明页，value20记录真实宠物槽；不拥有或复制装备记录。
 static std::int32_t WindowPetEquipment_Update(WindowInstance& callbackWindow, const std::int32_t value)
 {
+    world::PollPetNameColors(*callbackWindow.ownerSession);
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     auto& inputs = callbackWindow.ownerSession->UiFrame().native.inputs;
     WindowInstance* const window = &callbackWindow;
@@ -148,6 +150,8 @@ static std::int32_t WindowPetEquipment_Update(WindowInstance& callbackWindow, co
     }
     if (auto* const element = window->FindElementById(WindowPetEquipmentElementId::Name)) {
         element->data.text->text = pet.name6BD[0] != L'\0' ? pet.name6BD.data() : pet.name6AC.data();
+        element->data.text->style.color = pet.nameColor >= 0
+            ? static_cast<std::uint8_t>(pet.nameColor) : 0;
     }
     if (auto* const element = window->FindElementById(WindowPetEquipmentElementId::PetNumber)) {
         element->data.text->text = std::format(L"{}/5", business.selectedPetCC3E5C + 1);
