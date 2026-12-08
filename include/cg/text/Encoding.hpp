@@ -38,4 +38,11 @@ void StoreGbk(char* destination, std::size_t capacity, std::wstring_view utf16);
 // R06／R07：美元颜色标记的后一字符，0–9／a–z／A–Z对应0–61，否则返回-1。
 [[nodiscard]] std::int32_t InlineColorIndex(wchar_t code) noexcept;
 
+// 道具名只接受十进制颜色；字母色码及其他美元字符保持原样。
+[[nodiscard]] std::int32_t ItemNameColorIndex(wchar_t code) noexcept;
+
+// 道具名按原生逻辑列截行，色码不占列；续行补当前色码，不修改源名称。
+std::int32_t ExtractItemNameLine(std::wstring& destination, std::wstring_view source,
+    std::int32_t requestedLine, std::int32_t width);
+
 } // namespace cg::text

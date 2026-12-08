@@ -496,6 +496,7 @@ static std::int32_t WindowBottomBar_HandleButtons(WindowInstance& callbackWindow
 static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
+    const bool itemNameHover = !uiFrame.itemHoverText.empty() && uiFrame.hoverText == uiFrame.itemHoverText;
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto& interaction = callbackWindow.ownerSession->UiFrame().native.interaction;
@@ -525,6 +526,7 @@ static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const
         if (element12) {
             auto* const mainText = element12->data.text;
             mainText->text = uiFrame.hoverText;
+            mainText->itemNameColors = itemNameHover;
             mainText->style.color = static_cast<std::uint8_t>(interaction.hoverObjectValue);
         }
         if (interaction.hoverTitle.size() != 0) {
@@ -553,6 +555,7 @@ static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const
         text->text = description;
     }
     uiFrame.hoverText.clear();
+    uiFrame.itemHoverText.clear();
     interaction.hoverObjectValue = 0;
     interaction.hoverTitle.clear();
     interaction.hoverTitleValue = 0;

@@ -167,7 +167,8 @@ std::int32_t WindowRuntime_MatchesRuntimePrefix(
 // 原函数：0x00519680。
 std::int32_t WindowItem_HealthImageLevel(const std::int32_t health);
 
-void WindowRuntime_FillTwoTextLines(WindowTextData* const first, WindowTextData* const second, const std::wstring_view contents);
+void WindowRuntime_FillTwoTextLines(WindowTextData* first, WindowTextData* second,
+    std::wstring_view contents, bool itemNameColors = false); // 道具分行不计色码宽度且续接颜色。
 
 void WindowMail_InitializeDeleteConfirmation(session::ClientSession& session, const WindowElementCallback callback);
 

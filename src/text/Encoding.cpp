@@ -128,4 +128,65 @@ std::int32_t InlineColorIndex(const wchar_t code) noexcept
     return -1;
 }
 
+std::int32_t ItemNameColorIndex(const wchar_t code) noexcept
+{
+    return code >= L'0' && code <= L'9' ? code - L'0' : -1;
+}
+
+std::int32_t ExtractItemNameLine(
+    std::wstring& destination, const std::wstring_view source,
+    const std::int32_t requestedLine, const std::int32_t width)
+{
+    if (requestedLine < 0 || width <= 0) { return 0; }
+    std::wstring selected;
+    std::int32_t line = 0;
+    std::int32_t column = 0;
+    wchar_t currentColor = 0;
+    // 只有在首个可见字前补色，避免空行和行首连续色码产生多余可见内容。
+    const auto append = [&](const std::wstring_view value) {
+        if (selected.empty() && currentColor != 0) {
+            selected.push_back(L'$');
+            selected.push_back(currentColor);
+        }
+        selected.append(value);
+    };
+    for (std::size_t offset = 0; offset < source.size();) {
+        const wchar_t current = source[offset];
+        if (current == L'$' && offset + 1 < source.size()
+            && ItemNameColorIndex(source[offset + 1]) >= 0) {
+            currentColor = source[offset + 1];
+            if (line == requestedLine && !selected.empty()) {
+                selected.append(source.substr(offset, 2));
+            }
+            offset += 2;
+            continue;
+        }
+        if (current == L'\r' || current == L'\n' || current == 1) {
+            if (line == requestedLine) { break; }
+            line = current == 1 ? 8 * (line / 8) + 8 : line + 1;
+            column = 0;
+            ++offset;
+            continue;
+        }
+        const std::size_t next = Next(source, offset);
+        const std::int32_t columns = current < 0x80 ? 1 : 2;
+        if (column != 0 && column + columns > width) {
+            if (line == requestedLine) { break; }
+            ++line;
+            column = 0;
+            continue;
+        }
+        if (line == requestedLine) { append(source.substr(offset, next - offset)); }
+        offset = next;
+        column += columns;
+        if (column >= width) {
+            if (line == requestedLine) { break; }
+            ++line;
+            column = 0;
+        }
+    }
+    destination = std::move(selected);
+    return 1;
+}
+
 } // namespace cg::text

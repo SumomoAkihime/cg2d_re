@@ -1055,6 +1055,7 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
             if (!item.memo.empty() && (item.flags & 0x100u) != 0) {
                 uiFrame.hoverText = item.name + L"[kok]";
             } else if ((item.flags & 0x200u) != 0) {
+                uiFrame.itemHoverText = uiFrame.hoverText;
                 uiFrame.hoverText = item.memo + L"[han]";
             }
         }
@@ -1300,6 +1301,7 @@ std::int32_t WindowInventory_HandleEquipment(WindowInstance& callbackWindow, con
             if (!item->memo.empty() && (item->flags & 0x100u) != 0) {
                 uiFrame.hoverText = item->name + L"[kok]";
             } else if ((item->flags & 0x200u) != 0) {
+                uiFrame.itemHoverText = uiFrame.hoverText;
                 uiFrame.hoverText = item->memo + L"[han]";
             }
         }
