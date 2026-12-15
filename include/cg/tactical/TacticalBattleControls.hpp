@@ -1,40 +1,106 @@
 #pragma once
 
 #include "cg/tactical/TacticalBattle.hpp"
+#include "cg/tactical/TacticalControl.hpp"
+
+#include <array>
 
 namespace cg::tactical {
 
-inline constexpr int kTimelineWidth = 92;
 inline constexpr int kPartyHeight = 100;
 
 struct Highlight {
-    std::bitset<kBoardCells> movement, range, area;
+    std::bitset<kBoardCells> movement, range, area, reviveTargets;
+    std::bitset<kBoardCells> centeredRow, returnRisk, targetCells, affected;
+    std::bitset<kBoardCells> craftCore; // 箭雨的高威力内圈，不扩大受击范围。
+    std::bitset<kBattleSlots> craftSupport; // 选择出手位置时的支援候选，不是结算结果。
+    bool earlyWarning = false;
+    int resonanceElement = 0; // 当前操作角色收到的预测系别，1 地、2 水、3 火、4 风。
     std::vector<int> path;
     int hoverCell = -1;
+    int areaCenter = -1;
     int targetUnit = -1;
     int originCell = -1;
+    int firstStrikeCell = -1;
+    int linkedCell = -1;
     bool friendly = false;
     bool ground = false;
+    bool centeredOnUnit = false;
     float circleRadius = -1.0f;
 };
 
 struct ActionChoice {
     Kind kind = Kind::Attack;
     int tech = 0;
+    std::uint64_t key = 0;
+    int bagPage = -1;
+};
+
+struct SkillMenuEntry {
+    ActionChoice choice;
+    int group = -1;
+
+};
+
+struct ControlBounds {
+    int left = 0;
+    int top = 0;
+    int right = 0;
+    int bottom = 0;
+
+    bool Contains(int x, int y) const
+    {
+        return x >= left && x < right && y >= top && y < bottom;
+    }
+
+    bool Overlaps(const ControlBounds& rect) const
+    {
+        return left < right && top < bottom
+            && left < rect.right && right > rect.left && top < rect.bottom && bottom > rect.top;
+    }
 };
 
 struct ControlsState {
     Highlight highlight;
     std::optional<ActionChoice> selection;
     std::optional<ActionChoice> hoveredAction;
+    std::optional<Kind> optionMenu;
+    std::optional<Kind> retryMenu;
     std::uint64_t lease = 0;
+    std::uint64_t wave = 0;
     std::uint64_t sequence = 0;
+    std::uint64_t modeEpoch = 0;
+    std::uint64_t controllerId = 0;
+    // 选择、悬停与菜单只在这一来源身份及上方回合键有效。
+    std::optional<ControlIdentity> commandIdentity;
     int active = -1;
+    bool centralized = false;
+    SkillMenu skillMenu = SkillMenu::Crafts;
+    int magicSchool = 0;
+    int commandFocus = 0;
+    bool optionReturnToCrafts = false;
     int skillGroup = -1;
     int skillScroll = 0;
     int skillHover = -1;
-    std::vector<int> skillRows;
+    int skillFocus = 0;
+    int skillDetailScroll = 0;
+    int skillParentScroll = 0;
+    int skillParentFocus = 0;
+    int menuPointerX = -1, menuPointerY = -1;
+    bool menuKeyboardFocus = false;
+    int petPage = 0;
+    std::vector<SkillMenuEntry> skillRows;
     int timelineScroll = 0;
+    ControlBounds timeline;
+    ControlBounds timelineDetail;
+    std::array<ControlBounds, 5> partyCards;
+    ControlBounds partyDetail;
+    ControlBounds statusDetail;
+    int statusUnit = -1;
+    int statusScroll = 0;
+    int inspectCell = -1;
+    ControlBounds returnToController;
+    bool timelineExpanded = false;
     int timerSecond = 10;
     bool pointerCaptured = false;
     bool ready = false;
@@ -43,21 +109,45 @@ struct ControlsState {
 };
 
 void UpdateControls(session::ClientSession& session, bool ready, int hoverCell);
-void DrawControls(session::ClientSession& session, const Snapshot& visual);
+void DrawControls(session::ClientSession& session, const Snapshot& visual, const Snapshot& schedule);
 void ResetControls(session::ClientSession& session);
+int TacticalPartyTop() noexcept;
+bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom);
 bool ControlsCover(session::ClientSession& session, int x, int y);
 const Highlight& CurrentHighlight(session::ClientSession& session);
 bool IsTargeting(session::ClientSession& session);
 std::bitset<kBoardCells> TacticalAreaCells(const Area& area, int origin, int target, int reach,
     int lockedDirection = -1, int legacyRadius = 0);
 float TacticalCircleRadius(const Area& area, int legacyRadius = -1);
+std::array<int, 2> PiercingFistTargets(const Snapshot& state, const Unit& actor, int target, int reach,
+    std::bitset<kBoardCells>* path = nullptr);
+bool ReliefBladeHasTarget(const Snapshot& state, const Unit& center);
+const Cast* EarlyWarningCast(const Snapshot& state, const Unit& actor, const Unit& enemy);
+bool HasOtherCraftAlly(const Snapshot& state, const Unit& actor, const Skill& skill);
 
 // 原版指令窗口和技能窗口通过这些入口读取并提交当前回合。
+session::ClientSession* CommandSession(session::ClientSession& session);
 const Unit* CommandUnit(session::ClientSession& session);
 bool ActionAvailable(session::ClientSession& session, ActionChoice choice);
+bool CommandFrameReady(session::ClientSession& session);
+bool InputClockRunning(const BattleSession& battle);
+bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, int target);
+
+enum class MenuAction { Commands, Skills, Crafts, Magic, Back, Attack, Move, Skill, Items, Pets };
+enum class MenuActionResult { Applied, NotReady, Unavailable, AutomaticTarget };
+// 沿当前原窗口状态打开菜单或进入手选目标，不提交行动。
+MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction action, int tech = 0);
 void ChooseAction(session::ClientSession& session, ActionChoice choice);
-void ToggleSkills(session::ClientSession& session);
+void ToggleSkills(session::ClientSession& session, SkillMenu menu = SkillMenu::Crafts);
 void BackFromSkills(session::ClientSession& session);
-std::wstring SkillCostText(session::ClientSession& session, const Skill& skill);
+bool OptionMenuAvailable(session::ClientSession& session, Kind kind);
+void ToggleOptionMenu(session::ClientSession& session, Kind kind);
+const ItemOption* ItemForSlot(session::ClientSession& session, int slot);
+const PetOption* PetForSlot(session::ClientSession& session, int slot);
+void HoverOption(session::ClientSession& session, ActionChoice choice);
+std::wstring SkillCostText(session::ClientSession& session, const Skill& skill, bool showUnknown = false);
+std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoice choice);
+// 与棋盘选择共用ReadSelection及服务端Forecast覆盖，不另猜技能范围。
+std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choice);
 
 } // namespace cg::tactical

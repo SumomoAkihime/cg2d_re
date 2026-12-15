@@ -32,6 +32,17 @@ std::int32_t PlaySe(
     return audio::PlaySe_52C450(session, seNo, screenX);
 }
 
+void CompleteLoginMessageConfirmation(network::CgConnection& connection)
+{
+    auto& message = connection.LoginMessages();
+    PlaySe(connection.Owner(), 79, 320, 240);
+    if (message.action != nullptr) {
+        cg::yobi::MarkDeath(message.action);
+        message.action = nullptr;
+    }
+    message.confirmationPresented = false;
+}
+
 } // namespace detail
 
 // 原 0x55C5D4：“確定”，4 字节正文，字符串字面量隐式追加唯一 NUL。
@@ -52,7 +63,9 @@ static std::int32_t RoundMessageWidth(std::int32_t textWidth)
 // 原函数：0x0045CE00。
 void ResetLoginMessage(network::CgConnection& connection)
 {
-    connection.LoginMessages().phase = 0;
+    auto& message = connection.LoginMessages();
+    message.phase = 0;
+    message.confirmationPresented = false;
 }
 
 // 原函数：0x0045CE10。
@@ -246,11 +259,7 @@ std::int32_t UpdateLoginMessage(network::CgConnection& connection, const std::ws
         const std::uint8_t mouseClickState =
             static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(connection.Owner()));
         if ((mouseClickState & 1U) != 0) {
-            detail::PlaySe(connection.Owner(), 79, 320, 240);
-            if (message.action != nullptr) {
-                cg::yobi::MarkDeath(message.action);
-                message.action = nullptr;
-            }
+            detail::CompleteLoginMessageConfirmation(connection);
             return 1;
         }
     }
@@ -284,6 +293,7 @@ std::int32_t UpdateLoginMessage(network::CgConnection& connection, const std::ws
             hovered ? 243050 : 243048,
             0,
             &kGraphicDescriptor);
+        message.confirmationPresented = true;
     }
     return 0;
 }

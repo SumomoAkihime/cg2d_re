@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "id": 97023,
+  "label": "无相弹",
+  "duration": 1010,
+  "impact": 520,
+  "title": [20, 465],
+  "motion": [
+    {"at": 0, "pose": "cast", "forward": 0, "side": 0, "lift": 0},
+    {"at": 152, "pose": "shoot", "forward": 0, "side": -0.03, "lift": 0},
+    {"at": 244, "pose": "shoot", "forward": 0, "side": 0.09, "lift": 1},
+    {"at": 445, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1010, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.04, "shake": 0},
+    {"at": 140, "anchor": "actor", "zoom": 1.14, "shake": 0},
+    {"at": 233, "anchor": "flight", "zoom": 1.04, "shake": 0},
+    {"at": 408, "anchor": "flight", "zoom": 1.02, "shake": 0},
+    {"at": 515, "anchor": "target", "zoom": 1.06, "shake": 0},
+    {"at": 536, "anchor": "target", "zoom": 1.1, "shake": 1.4},
+    {"at": 620, "anchor": "target", "zoom": 1.04, "shake": 0},
+    {"at": 1010, "anchor": "target", "zoom": 1.03, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 0, "end": 239, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 21, "angle": -30, "color": "DEDFEBF7"},
+    {"begin": 190, "end": 610, "shape": "orb", "anchor": "target", "trigger": "always", "count": 1, "size": 9, "angle": 0, "color": "FAF9FEFF"},
+    {"begin": 520, "end": 976, "shape": "halo", "anchor": "target", "trigger": "hit", "count": 2, "size": 37, "angle": 0, "color": "FFECF5FF"},
+    {"begin": 520, "end": 768, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 6, "size": 28, "angle": 20, "color": "E8FFFFFF"}
+  ],
+  "sounds": [
+    {"at": 190, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 520, "id": 143, "anchor": "target", "trigger": "hit"}
+  ]
+}

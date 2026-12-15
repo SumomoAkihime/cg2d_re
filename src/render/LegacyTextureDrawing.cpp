@@ -217,11 +217,8 @@ std::uint32_t FillRect_44C9A0(
         nullptr, destination, 0.0f, 0.0f, 0.0f, 0.0f, mixFlags, color));
 }
 
-// 原函数：0x0044D520。
-std::int32_t RenderTextureToSurface_44D520(
-    const std::int32_t x, const std::int32_t y, TextureRectangle rectangle,
-    TextureSurface* surface, const std::int32_t /*imageNo*/, const std::int16_t /*paletteIndex*/,
-    const std::uint8_t mixFlags, const std::uint32_t color)
+bool ClipIntegerTexture(const std::int32_t x, const std::int32_t y,
+    TextureRectangle& rectangle, const std::uint8_t mixFlags, TextureRectangle& destination) noexcept
 {
     auto& left = rectangle[0];
     auto& top = rectangle[1];
@@ -232,7 +229,7 @@ std::int32_t RenderTextureToSurface_44D520(
     const std::int32_t lowY = static_cast<std::int16_t>(y);
     if (lowX >= GetRendererLogicalWidth() || lowX - left + right <= 0
         || lowY >= GetRendererLogicalHeight() || lowY - top + bottom <= 0) {
-        return 0;
+        return false;
     }
 
     std::int32_t destinationX = lowX;
@@ -279,10 +276,21 @@ std::int32_t RenderTextureToSurface_44D520(
         }
     }
 
-    const TextureRectangle destination {
+    destination = {
         destinationX, destinationY,
         destinationX + (right - left), destinationY + (bottom - top)
     };
+    return true;
+}
+
+// 原函数：0x0044D520。
+std::int32_t RenderTextureToSurface_44D520(
+    const std::int32_t x, const std::int32_t y, TextureRectangle rectangle,
+    TextureSurface* surface, const std::int32_t /*imageNo*/, const std::int16_t /*paletteIndex*/,
+    const std::uint8_t mixFlags, const std::uint32_t color)
+{
+    TextureRectangle destination;
+    if (!ClipIntegerTexture(x, y, rectangle, mixFlags, destination)) return 0;
     return RenderLegacyImageTexture(surface, rectangle, destination, mixFlags, color);
 }
 

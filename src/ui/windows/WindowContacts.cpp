@@ -491,7 +491,6 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
 
         // 原类别未覆盖时沿用未定义/旧借用；正常三类每行只绑定指针，不缓存字段值。
         MailContactView record;
-        std::int32_t privileged;
         std::wstring numberText;
         for (std::int32_t row = 0; row < 3; ++row) {
             const std::int32_t rowCategory = business.valuesD67B40[6];
@@ -564,7 +563,6 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
             }
             case 1: {
                 const auto* const member = &callbackWindow->ownerSession->WorldScene().guild.orderedRecords[recordIndex];
-                privileged = WindowGuildDetails_CanEditRank(*callbackWindow->ownerSession, member->value00, 0x80);
                 const std::int32_t rank = member->value00;
                 const wchar_t* const text = rank == -1
                     ? L"" : cg::world::GetGuildRankText(*callbackWindow->ownerSession, rank);
@@ -594,7 +592,9 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
                     WindowMail_SetUnreadGraphic(callbackWindow, 27 + row * 8);
                 }
                 break;
-            case 1:
+            case 1: {
+                const auto& member = callbackWindow->ownerSession->WorldScene().guild.orderedRecords[recordIndex];
+                const auto privileged = WindowGuildDetails_CanEditRank(*callbackWindow->ownerSession, member.value00, 0x80);
                 if (WindowGuildDetails_CanEdit(*callbackWindow->ownerSession, 2) != 0) {
                     if (auto* const indexedElement4 = currentWindow->FindElementById(NativeElementKey(29 + row * 8)); indexedElement4) indexedElement4->visible = privileged == 0 ? 1 : 0;
                 } else {
@@ -606,6 +606,7 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
                     WindowMail_SetUnreadGraphic(callbackWindow, 27 + row * 8);
                 }
                 break;
+            }
             case 2:
                 if (world::detail::HasUnreadMiniMail_519170(*callbackWindow->ownerSession, recordIndex) != 0) {
                     WindowMail_SetUnreadGraphic(callbackWindow, 27 + row * 8);
@@ -1545,12 +1546,12 @@ static void WindowContacts_ClampScroll(WindowInstance* callbackWindow)
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
-    // 原无效模式/类别读取入口寄存器暂存；不补默认计数或模拟异常结果。
     std::int32_t maximum;
     std::int32_t position;
     const std::int32_t mode = WindowRuntime_Settings(*callbackWindow->ownerSession).contactsPreviewMode;
+    const std::int32_t category = business.valuesD67B40[6];
+    if (category < 0 || category > 2 || (mode != 0 && mode != 1)) return;
     if (mode == 0) {
-        const std::int32_t category = business.valuesD67B40[6];
         if (business.valuesD67B40[category] < 0) {
             business.valuesD67B40[category] = 0;
         }
@@ -1575,10 +1576,11 @@ static void WindowContacts_ClampScroll(WindowInstance* callbackWindow)
                 business.valuesD67B40[2] = maximum;
             }
             break;
+        default:
+            return;
         }
         position = business.valuesD67B40[category];
-    } else if (mode == 1) {
-        const std::int32_t category = business.valuesD67B40[6];
+    } else {
         if (business.valuesD67B40[3 + category] < 0) {
             business.valuesD67B40[3 + category] = 0;
         }
@@ -1603,6 +1605,8 @@ static void WindowContacts_ClampScroll(WindowInstance* callbackWindow)
                 business.valuesD67B40[5] = maximum;
             }
             break;
+        default:
+            return;
         }
         position = business.valuesD67B40[3 + category];
     }
@@ -1620,7 +1624,6 @@ static void WindowContacts_Sort(session::ClientSession& session)
     for (std::int32_t index = 0; index < 200; ++index) {
         business.mailIndicesC9FCE4[index] = index;
     }
-    // 原异常类别的入口寄存器暂存不专项模拟，不补默认项数。
     std::uint32_t count;
     switch (business.valuesD67B40[6]) {
     case 0:
@@ -1632,6 +1635,8 @@ static void WindowContacts_Sort(session::ClientSession& session)
     case 2:
         count = 20;
         break;
+    default:
+        return;
     }
     WindowMail_SortIndices(session, business.mailIndicesC9FCE4.data(), count, WindowContacts_CompareRecords);
 }
@@ -1867,9 +1872,11 @@ static std::int32_t WindowContacts_DragScroll(WindowInstance* callbackWindow, co
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return 0;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
-    // 类别0/1/2均有真实计数；无效类别的入口寄存器值不专项模拟。
+    const std::int32_t category = business.valuesD67B40[6];
+    const auto mode = WindowRuntime_Settings(*callbackWindow->ownerSession).contactsPreviewMode;
+    if (category < 0 || category > 2 || (mode != 0 && mode != 1)) return 0;
     std::int32_t count;
-    switch (business.valuesD67B40[6]) {
+    switch (category) {
     case 0:
         count = 60;
         break;
@@ -1882,19 +1889,19 @@ static std::int32_t WindowContacts_DragScroll(WindowInstance* callbackWindow, co
     case 2:
         count = 20;
         break;
+    default:
+        return 0;
     }
     auto* elementsWindow = currentWindow;
     auto* const handleVerticalScrollElement = elementsWindow->FindElementById(WindowContactsElementId::HandleVerticalScroll);
     if (handleVerticalScrollElement) {
         auto* const mouse = handleVerticalScrollElement->data.mouse;
         if ((mouse->flags & 1) != 0) {
-            if (WindowRuntime_Settings(*callbackWindow->ownerSession).contactsPreviewMode == 0) {
+            if (mode == 0) {
                 count = WindowScroll_ReadPosition(handleVerticalScrollElement, count - 3);
-                const std::int32_t category = business.valuesD67B40[6];
                 business.valuesD67B40[category] = count;
             } else {
                 count = WindowScroll_ReadPosition(handleVerticalScrollElement, count - 9);
-                const std::int32_t category = business.valuesD67B40[6];
                 business.valuesD67B40[3 + category] = count;
             }
         }

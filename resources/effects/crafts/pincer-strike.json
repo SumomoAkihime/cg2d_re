@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": 97017,
+  "label": "夹影袭",
+  "duration": 930,
+  "impact": 430,
+  "title": [20, 375],
+  "motion": [
+    {"at": 0, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 132, "pose": "rush", "forward": 0.03, "side": -0.14, "lift": 2},
+    {"at": 275, "pose": "strike", "forward": 0.5, "side": -0.25, "lift": 5},
+    {"at": 454, "pose": "strike", "forward": 0.66, "side": 0.05, "lift": 1},
+    {"at": 579, "pose": "rush", "forward": 0.51, "side": 0.15, "lift": 0},
+    {"at": 796, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 930, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.03, "shake": 0},
+    {"at": 167, "anchor": "actor", "zoom": 1.08, "shake": 0},
+    {"at": 360, "anchor": "target", "zoom": 1.05, "shake": 0},
+    {"at": 446, "anchor": "target", "zoom": 1.1, "shake": 1.8},
+    {"at": 518, "anchor": "target", "zoom": 1.05, "shake": 0},
+    {"at": 930, "anchor": "group", "zoom": 1, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 35, "end": 326, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 1, "size": 24, "angle": 0, "color": "B39253D4"},
+    {"begin": 130, "end": 449, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 5, "size": 55, "angle": 0, "color": "CB9550ED"},
+    {"begin": 315, "end": 656, "shape": "slash", "anchor": "target", "trigger": "always", "count": 1, "size": 42, "angle": 33, "color": "E1AF85FF"},
+    {"begin": 430, "end": 689, "shape": "slash", "anchor": "triggers", "trigger": "always", "count": 1, "size": 42, "angle": 213, "color": "FFEEDBFF"},
+    {"begin": 430, "end": 718, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 6, "size": 25, "angle": 18, "color": "DBCC8CFF"},
+    {"begin": 569, "end": 806, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 3, "size": 29, "angle": 180, "color": "8BA688D7"}
+  ],
+  "sounds": [
+    {"at": 128, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 430, "id": 143, "anchor": "target", "trigger": "hit"},
+    {"at": 482, "id": 133, "anchor": "triggers", "trigger": "always"}
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": 97018,
+  "label": "解围刃",
+  "duration": 1340,
+  "impact": 710,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 170, "pose": "shoot", "forward": 0, "side": -0.12, "lift": 1},
+    {"at": 343, "pose": "shoot", "forward": 0, "side": 0.03, "lift": 2},
+    {"at": 517, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1340, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1, "shake": 0},
+    {"at": 323, "anchor": "target", "zoom": 1.1, "shake": 0},
+    {"at": 471, "anchor": "target", "zoom": 1.09, "shake": 0},
+    {"at": 682, "anchor": "group", "zoom": 0.93, "shake": 0},
+    {"at": 727, "anchor": "group", "zoom": 0.94, "shake": 1},
+    {"at": 833, "anchor": "group", "zoom": 0.92, "shake": 0},
+    {"at": 1340, "anchor": "group", "zoom": 0.95, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 58, "end": 316, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 5, "size": 25, "angle": 0, "color": "BED6F0FF"},
+    {"begin": 280, "end": 730, "shape": "ripple", "anchor": "target", "trigger": "always", "count": 1, "size": 25, "angle": 0, "color": "D3DAF6FF"},
+    {"begin": 353, "end": 920, "shape": "relief", "anchor": "group", "trigger": "always", "count": 1, "size": 38, "angle": 0, "color": "E0BAD6F9"},
+    {"begin": 710, "end": 1005, "shape": "burst", "anchor": "group", "trigger": "hit", "count": 4, "size": 24, "angle": 22, "color": "EFFFFFFF"},
+    {"begin": 752, "end": 1308, "shape": "sever", "anchor": "triggers", "trigger": "always", "count": 1, "size": 22, "angle": 0, "color": "F6FE786B"}
+  ],
+  "sounds": [
+    {"at": 258, "id": 254, "anchor": "origin", "trigger": "always"},
+    {"at": 560, "id": 254, "anchor": "target", "trigger": "always"},
+    {"at": 710, "id": 143, "anchor": "group", "trigger": "hit"},
+    {"at": 773, "id": 133, "anchor": "triggers", "trigger": "always"}
+  ]
+}

@@ -123,6 +123,7 @@ enum WindowId : std::int32_t {
     WindowId_CrystalShop = 69, // 窗口69：晶石商店69。
     WindowId_CrystalExchangeShop = 70, // 窗口70：晶石商店70。
     WindowId_BigMap = 71, // BMWP01：大地图，仅运行期窗口，不写入旧窗口存档。
+    WindowId_Arcane = 73, // 奥术星盘，仅运行期窗口。
     WindowId_PetEquipment = 72, // 宠物装备页，与详情三页共用当前宠物；仅运行期窗口。
 };
 static_assert(sizeof(WindowId) == sizeof(std::int32_t));
@@ -153,6 +154,8 @@ void WindowRuntime_SetInventoryPages(session::ClientSession& session,
 // WPL01：完整创建/载荷owner合同，见doc/cg2d_window_payload_creation_spec.md。
 // 原函数：0x00471440。
 WindowInstance* WindowRuntime_Open(session::ClientSession& session, std::int32_t id); // 完整七类创建；原型表绑定仍是外部依赖。
+void WindowArcane_Open(session::ClientSession& session, bool workshop = false);
+void WindowArcane_ArrangeWithInventory(session::ClientSession& session);
 void WindowBigMap_Open(session::ClientSession& session); // 小地图按钮唯一入口，复用原生原型与各会话单实例生命周期。
 // 原函数：0x005342E0。
 WindowInstance* WindowProfileReply_Open(session::ClientSession& session); // DpSY回复打开窗口64，透传借用实例指针。
@@ -184,6 +187,13 @@ std::int32_t WindowRuntime_CloseAll(session::ClientSession& session); // 完整�
 void WindowRuntime_ProcessScene(session::ClientSession& session); // 场景切换的标记、关闭、保存和三路重开；原caller弃返回。
 // 原函数：0x00473F80。
 std::int32_t WindowRuntime_Update(session::ClientSession& session); // 完整鼠标/窗口/快捷键/预设输入父循环，返回1。
+bool WindowRuntime_UsesTacticalHud(session::ClientSession& session) noexcept;
+bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t id) noexcept;
+void WindowRuntime_SyncTacticalHud(session::ClientSession& session);
+bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowInstance& window,
+    std::int32_t& left, std::int32_t& top, std::int32_t& right, std::int32_t& bottom) noexcept;
+bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
+    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept;
 // 原函数：0x00504120。
 std::int32_t WindowRuntime_Render(session::ClientSession& session); // 转生计时到期发送/清标志后，透传完整窗口更新返回。
 // 原函数：0x00472240。

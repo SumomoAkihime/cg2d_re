@@ -1,5 +1,6 @@
 #include "cg/resource/ResourcePaths.hpp"
 
+#include "cg/resource/BinInput.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/resource/GraphicRead.hpp"
 #include "cg/render/Palette.hpp"
@@ -13,8 +14,12 @@
 #include <sys/stat.h>
 #include <bit>
 #include <array>
+#include <charconv>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <cstring>
 #include <cstdio> // 原CRT：0x0053B1D0、0x0053B2F1、0x0053BCCD、0x0053C680；直接沿MSVC文件流。 // 原格式化／扫描接口：0x0053B304；直接沿MSVC CRT。
 
@@ -37,6 +42,58 @@ struct BinSet {
     std::wstring coordinateInfo;
 };
 static std::array<BinSet, BinLoaderMaxGroups> gBinSets;
+
+static std::optional<bool> MatchesBinSetWindowFilter(
+    std::string_view expression, const std::int32_t width, const std::int32_t height)
+{
+    const auto skipWhitespace = [&expression] {
+        constexpr std::string_view whitespace = " \t\r\n";
+        const auto start = expression.find_first_not_of(whitespace);
+        expression.remove_prefix(start == std::string_view::npos ? expression.size() : start);
+    };
+
+    skipWhitespace();
+    if (expression.empty()) {
+        return true;
+    }
+    bool matches = true;
+    for (;;) {
+        if (expression.empty() || (expression.front() != 'w' && expression.front() != 'h')) {
+            return std::nullopt;
+        }
+        const std::int64_t dimension = expression.front() == 'w' ? width : height;
+        expression.remove_prefix(1);
+        skipWhitespace();
+        if (expression.empty() || (expression.front() != '>' && expression.front() != '<')) {
+            return std::nullopt;
+        }
+        const bool greater = expression.front() == '>';
+        expression.remove_prefix(1);
+        const bool inclusive = expression.starts_with('=');
+        if (inclusive) {
+            expression.remove_prefix(1);
+        }
+        skipWhitespace();
+        const char* const begin = expression.data();
+        std::uint32_t threshold;
+        const auto number = std::from_chars(begin, begin + expression.size(), threshold);
+        if (number.ec != std::errc{}) {
+            return std::nullopt;
+        }
+        expression.remove_prefix(static_cast<std::size_t>(number.ptr - begin));
+        const bool ordered = greater ? dimension > threshold : dimension < threshold;
+        matches = matches && (ordered || (inclusive && dimension == threshold));
+        skipWhitespace();
+        if (expression.empty()) {
+            return matches;
+        }
+        if (!expression.starts_with("and")) {
+            return std::nullopt;
+        }
+        expression.remove_prefix(3);
+        skipWhitespace();
+    }
+}
 
 // 45A290/45A420 的共同采样顺序；只有首文件缺失或查询失败才终止。
 static bool ReadAutoMapFileTimes(wchar_t* const* const paths, std::int32_t (&times)[3])
@@ -188,7 +245,14 @@ int BuildResourcePaths()
 {
     try {
         VM_HARD2_START
-        const YAML::Node config = YAML::LoadFile("cgmsv.yml");
+        YAML::Node config;
+        if (!MountBinPack(config)) {
+            platform::ShowWideMessage(L"资源包无法加载，请核对资源包、cgmsv.yml、调色板及 DBF。", L"资源加载", 0);
+            return -1;
+        }
+        if (BinPackStamp().empty()) {
+            config = YAML::LoadFile("cgmsv.yml");
+        }
         const YAML::Node sets = config["BinLoader"];
         if (!sets.IsSequence() || sets.size() == 0 || sets.size() > BinLoaderMaxGroups) {
             throw std::runtime_error("BinLoader requires 1-32 resource groups.");
@@ -198,6 +262,27 @@ int BuildResourcePaths()
             set = {};
             if (slot < sets.size()) {
                 const YAML::Node entry = sets[slot];
+                bool enabled = true;
+                if (const YAML::Node filter = entry["Filter"]; filter.IsDefined() && !filter.IsNull()) {
+                    const auto matches = filter.IsScalar()
+                        ? MatchesBinSetWindowFilter(filter.Scalar(), platform::gWindowWidth, platform::gWindowHeight)
+                        : std::nullopt;
+                    if (!matches.has_value()) {
+                        throw std::runtime_error("BinLoader group " + std::to_string(slot + 1)
+                            + ": invalid Filter expression.");
+                    }
+                    enabled = *matches;
+                }
+                if (RuntimePackMounted()) {
+                    if (enabled != RuntimeSlotEnabled(slot)) {
+                        platform::ShowWideMessage(L"当前游戏分辨率选用的资源组与运行包不匹配。\n"
+                            L"请使用打包时的资源配置或更换匹配的运行包。", L"资源加载", 0);
+                        return -1;
+                    }
+                    gGraphicStartIndices[slot] = static_cast<std::int32_t>(RuntimeSlotBase(slot));
+                    continue;
+                }
+                if (!enabled) continue; // 跳过整组文件，保留原配置槽号。
                 set.graphic = text::FromUtf8Wide(entry["Graphic"].as<std::string>(""));
                 set.graphicInfo = text::FromUtf8Wide(entry["GraphicInfo"].as<std::string>(""));
                 set.anime = text::FromUtf8Wide(entry["Anime"].as<std::string>(""));

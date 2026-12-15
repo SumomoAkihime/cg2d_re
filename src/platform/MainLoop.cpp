@@ -1,4 +1,5 @@
 #include "cg/network/CgConnection.hpp"
+#include "cg/automation/ClientAutomation.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "../scene/login/LoginStateDependencies.hpp"
@@ -8,6 +9,8 @@
 #include "ClientShutdown.hpp"
 #include "MainLoopDependencies.hpp"
 #include "SessionWindow.hpp"
+#include "../world/MapPrefetch.hpp"
+#include "cg/render/SdlPresenter.hpp"
 
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/network/NetworkRuntime.hpp"
@@ -105,9 +108,10 @@ void ShowModeChange_458A40(session::ClientSession& session)
 }
 
 // NSM01：每项完整消费共享工作区后才交给下一会话，业务来源始终显式传入。
-static void AdvanceSessionFrame(session::ClientSession& session)
+static void AdvanceSessionFrame(session::ClientSession& session, const bool captureFrame)
 {
     const bool isCurrent = cg::session::GetClientHost().CurrentSession() == &session;
+    const bool wasMapScene = session.WorldScene().sceneType == 9;
     auto& connection = session.Connection();
     KeepAlive_457AB0(connection);
     world::UpdateGameTime(session, &session.WorldScene().gameTime.value);
@@ -134,10 +138,16 @@ static void AdvanceSessionFrame(session::ClientSession& session)
     UpdateAudioAndSkipMciClose_52CD30(session, -1);
     world::Update(session);
     script::UpdateLuaScene(session);
+    if (isCurrent && wasMapScene && session.WorldScene().sceneType != 9) {
+        world::detail::InvalidateMapPrefetch();
+    }
     if (gWindowActiveState != 0 || !isCurrent) {
         UpdateCursor_506E00(session);
         render::SortTextures_520790();
         UpdateQueuedTextAndGraphicHover_507140(session);
+    } else if (captureFrame) {
+        // 仅恢复离屏帧需要的绘制顺序，不恢复失焦时关闭的鼠标和悬停处理。
+        render::SortTextures_520790();
     }
     if (isCurrent) {
         render::UpdatePalette_450BB0();
@@ -149,12 +159,13 @@ static void AdvanceSessionFrame(session::ClientSession& session)
 }
 
 // 当前项独占宿主等待、追帧与呈现帧号，原两处continue只结束这一项。
-static void FinishCurrentSessionFrame(session::ClientSession& session, const bool presentationReady)
+static bool FinishCurrentSessionFrame(session::ClientSession& session, const bool presentationReady,
+    const bool captureFrame)
 {
     const auto getTickCount = &ReadTickCount64;
     if (session.WorldScene().forceRender == 0) {
         const std::int32_t windowActiveState = gWindowActiveState;
-        if (windowActiveState == 0) {
+        if (windowActiveState == 0 && !captureFrame) {
             auto tick = getTickCount();
             // 原 x87 非“大于”包含 unordered，不能改成 <=。
             while (!(static_cast<double>(tick) > gLastRenderDt)) {
@@ -169,20 +180,22 @@ static void FinishCurrentSessionFrame(session::ClientSession& session, const boo
             const double deadline = gFrameIncrement + gLastRenderDt;
             gCatchUpCount = 1;
             gLastRenderDt = deadline;
-            return;
+            return false;
         }
-        if (windowActiveState == 1) {
-            gWindowActiveState = 2;
-        }
-        const double threshold = gFrameThreshold + gLastRenderDt;
-        const auto tick = getTickCount();
-        if (static_cast<double>(tick) > threshold) {
-            const std::uint32_t catchUpCount = gCatchUpCount;
-            if (std::bit_cast<std::int32_t>(catchUpCount) < 20) {
-                const double deadline = gFrameIncrement + gLastRenderDt;
-                gCatchUpCount = catchUpCount + 1u;
-                gLastRenderDt = deadline;
-                return;
+        if (windowActiveState != 0) {
+            if (windowActiveState == 1) {
+                gWindowActiveState = 2;
+            }
+            const double threshold = gFrameThreshold + gLastRenderDt;
+            const auto tick = getTickCount();
+            if (static_cast<double>(tick) > threshold) {
+                const std::uint32_t catchUpCount = gCatchUpCount;
+                if (std::bit_cast<std::int32_t>(catchUpCount) < 20) {
+                    const double deadline = gFrameIncrement + gLastRenderDt;
+                    gCatchUpCount = catchUpCount + 1u;
+                    gLastRenderDt = deadline;
+                    return false;
+                }
             }
         }
     }
@@ -199,11 +212,14 @@ static void FinishCurrentSessionFrame(session::ClientSession& session, const boo
     }
     render::DrawAllQueued_520DD0(session);
     world::CopyWorldProjectionState_468FF0(session);
-    if (presentationReady) {
-        render::Flip_44C560();
-    }
+    const bool frameReady = presentationReady && render::Flip_44C560();
 
     auto tick = getTickCount();
+    if (frameReady && !captureFrame && gWindowActiveState != 0 && !gRendererLost
+        && gCatchUpCount == 1 && session.WorldScene().sceneType == 9) {
+        render::PrepareNextSceneTextures(gLastRenderDt - static_cast<double>(tick));
+        tick = getTickCount();
+    }
     while (!(static_cast<double>(tick) > gLastRenderDt)) {
         Sleep(1);
         tick = getTickCount();
@@ -219,6 +235,7 @@ static void FinishCurrentSessionFrame(session::ClientSession& session, const boo
     gFrameCount = frame + 1;
     gLastRenderDt = deadline;
     render::BackupValues_5208F0(session);
+    return frameReady;
 }
 
 static void FinishBackgroundSessionFrame(session::ClientSession& session)
@@ -234,7 +251,7 @@ static void FinishBackgroundSessionFrame(session::ClientSession& session)
 }
 
 // 原 [0x457020,0x4574DA)，当前呈现分支见 doc/cg2d_main_loop.md；宿主扩展见NSM01。
-int MainLoop(session::ClientSession& initialSession)
+int MainLoop(session::ClientSession& initialSession, std::wstring_view automationPipeName)
 {
     auto& host = cg::session::GetClientHost();
     if (InitializeClient_4576B0(initialSession) == 0) {
@@ -244,6 +261,7 @@ int MainLoop(session::ClientSession& initialSession)
         return 0;
     }
     host.Sessions().front().initialized = true;
+    host.TacticalControl().LoadMode();
     std::uint64_t startupGroup = 0;
     while (FindNextAutoLoginSessionIndex(startupGroup)) {
         const auto createdId = CreateClientSession();
@@ -252,10 +270,19 @@ int MainLoop(session::ClientSession& initialSession)
     }
     RefreshSessionWindow();
 
+    cg::automation::ClientAutomation automation;
+    if (const auto error = automation.Start(automationPipeName); error != ERROR_SUCCESS) {
+        static_cast<void>(login::detail::AppendSystemLog_44B5C0(
+            std::format(L"MCP 本机管道无法开启，已关闭本实例自动化，Windows 错误码 {}。", error)));
+    }
+    const auto shutdown = [&automation] {
+        automation.Stop();
+        static_cast<void>(ShutdownClient_457A40());
+    };
     for (;;) {
         auto* current = host.CurrentSession();
         if (current == nullptr) {
-            static_cast<void>(ShutdownClient_457A40());
+            shutdown();
             return 0;
         }
         if (gRendererMode != gSupportedRenderMode) {
@@ -275,31 +302,40 @@ int MainLoop(session::ClientSession& initialSession)
         }
 
         if (PumpWindowMessages() == 0) {
-            ShutdownClient_457A40();
+            shutdown();
             return 0;
         }
         if (!ProcessSessionWindowCommands()) {
-            ShutdownClient_457A40();
+            shutdown();
             DestroyWindow(reinterpret_cast<HWND>(gLegacyWindow));
             return 0;
         }
+        host.TacticalControl().Refresh(host, gWindowActiveState != 0, ReadTickCount64());
+        bool capturePending = automation.Pump(host);
         RefreshSessionWindow();
         current = host.CurrentSession();
         if (current == nullptr) {
-            static_cast<void>(ShutdownClient_457A40());
+            shutdown();
             return 0;
         }
         const bool paletteReady = render::PrepareSessionPalette(*current);
         const bool presentationReady = paletteReady && world::PrepareSessionBackground(*current);
         for (auto& entry : host.Sessions()) {
             if (!entry.initialized) continue;
-            AdvanceSessionFrame(entry.session);
-            if (&entry.session == current) {
-                FinishCurrentSessionFrame(entry.session, presentationReady);
+            const bool isCurrent = &entry.session == current;
+            const bool captureFrame = capturePending && isCurrent && presentationReady;
+            AdvanceSessionFrame(entry.session, captureFrame);
+            if (isCurrent) {
+                const bool frameReady = FinishCurrentSessionFrame(entry.session, presentationReady, captureFrame);
+                if (capturePending) {
+                    automation.FinishFrame(host, frameReady);
+                    capturePending = false;
+                }
             } else {
                 FinishBackgroundSessionFrame(entry.session);
             }
         }
+        if (capturePending) automation.FinishFrame(host, false);
     }
 }
 

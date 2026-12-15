@@ -90,17 +90,25 @@ std::int32_t AnimeInit_45BB20(
 // RAC01：只扫描最终动画的帧／共享坐标依赖，不发布播放缓存或图形元数据。
 bool RetainAnimationGraphicReferences();
 
-// 原[45C040,45C146)；BLM01每个成功坐标文件替换全部配置组的共享来源。
-void CoordLoadInit_45C040(wchar_t* const* dataPaths, wchar_t* const* infoPaths);
+// 原[45C040,45C146)；BLM01每个成功坐标文件替换全部配置组的共享来源。包内指定坐标加载失败返回 false。
+bool CoordLoadInit_45C040(wchar_t* const* dataPaths, wchar_t* const* infoPaths);
 
-// BLM01：关闭唯一共享坐标FILE并清空全部别名，供来源替换和退出共同调用。
+// BLM01：关闭唯一共享坐标句柄并清空全部别名，供来源替换和退出共同调用。
 void CloseCoordinateFiles();
 
 // 原 [45B760,45BB1F)：复用或领取主索引槽，读 action/帧，再加载坐标并发布计数。
-// index 须对应已初始化主表；不增加索引/文件判空，失败按原路径保留或清理已发布前缀。
+// 定位失败或短读时不发布缺损的动作与坐标，已占用的缓存槽可继续复用。
 std::int32_t AnimeLoadAction_45B760(std::int32_t index);
 
-// 原退出链；BLM01动画文件扩为32槽，同时关闭坐标共享FILE，再清理活动槽。
+// 读取失败返回 false，未命中时返回 true 且 selected 为空。重复动作按原序取首条。
+bool ResolveAnimationAction(std::int32_t index, std::int32_t direction, std::int32_t action,
+    const detail::ActionEntry*& selected);
+
+// 在已装入的动画段中查任意全局图号，允许坐骑引用其他动画的图。未命中返回空。
+// 返回值和动作指针都只在当前动画缓存槽有效期内可用。
+const detail::CoordinateEntry* FindAnimationCoordinate(std::int32_t index, std::uint32_t graphicIndex);
+
+// 原退出链；BLM01动画文件扩为32槽，同时关闭坐标共享句柄，再清理活动槽。
 // 原函数：0x0045BEF0。
 std::int32_t AnimeUnload_45BEF0(); // 32槽文件关闭后256主槽清理，真实末返回。
 // 原函数：0x0045BF20。

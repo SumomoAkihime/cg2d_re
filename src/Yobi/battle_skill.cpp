@@ -310,49 +310,19 @@ static std::int32_t ReadBattleMSkillHeader(
     // E01／42AD06、42AD1A：在原技能／等级归一化前保留报文双 ID。
     CaptureBattleSkillMeta(*scene->ownerSession, initialTechnique, scene->ownerSession->WorldScene().battle.mSkill);
     scene->ownerSession->WorldScene().battle.mSkillLevel = TakeBattleMInteger_438F70(scene);
-    std::int32_t requestedLevel = TakeBattleMInteger_438F70(scene);
-    if (scene->ownerSession->WorldScene().battle.mTechnique >= 205000) {
-        const std::int32_t remainder = scene->ownerSession->WorldScene().battle.mSkillLevel % 30;
-        const bool belowOne = remainder < 1;
-        scene->ownerSession->WorldScene().battle.mSkillLevel = remainder;
-        if (belowOne) {
-            scene->ownerSession->WorldScene().battle.mSkillLevel = 1;
-        } else if (remainder >= 15) {
-            scene->ownerSession->WorldScene().battle.mSkillLevel = 15;
-        }
-        if (requestedLevel < 1) {
-            requestedLevel = 1;
-        } else if (requestedLevel >= 15) {
-            requestedLevel = 15;
-        }
-        scene->ownerSession->WorldScene().battle.mSkillLevelIndex = requestedLevel - 1;
-        return scene->ownerSession->WorldScene().battle.mSkill;
+    const std::int32_t requestedLevel = TakeBattleMInteger_438F70(scene);
+    auto& battle = scene->ownerSession->WorldScene().battle;
+    if (initialTechnique >= kExtendedTechnique) {
+        battle.mSkillLevel = ClampBattleSkillLevel(battle.mSkillLevel % 30);
+        battle.mSkillLevelIndex = BattleSkillAnimationLevel(initialTechnique, requestedLevel);
+        return battle.mSkill;
     }
-    const std::int32_t skill = initialTechnique / 100;
-    std::int32_t technique = initialTechnique % 100;
-    scene->ownerSession->WorldScene().battle.mSkill = skill;
-    const bool reduceByFifty = technique >= 50;
-    scene->ownerSession->WorldScene().battle.mTechnique = technique;
-    scene->ownerSession->WorldScene().battle.mSkillLevelIndex = technique;
-    if (reduceByFifty) {
-        technique %= 50;
-        scene->ownerSession->WorldScene().battle.mTechnique = technique;
-        scene->ownerSession->WorldScene().battle.mSkillLevelIndex = technique;
-    } else if (technique >= 30) {
-        technique %= 30;
-        scene->ownerSession->WorldScene().battle.mTechnique = technique;
-        scene->ownerSession->WorldScene().battle.mSkillLevelIndex = technique;
-    }
-    if (technique >= 14) {
-        scene->ownerSession->WorldScene().battle.mTechnique = 14;
-        technique = 14;
-        scene->ownerSession->WorldScene().battle.mSkillLevelIndex = 14;
-    } else if (technique <= 0) {
-        scene->ownerSession->WorldScene().battle.mTechnique = 0;
-        technique = 0;
-        scene->ownerSession->WorldScene().battle.mSkillLevelIndex = 0;
-    }
-    scene->ownerSession->WorldScene().battle.mSkillLevel = technique + 1;
+    const std::int32_t skill = BattleSkillAnimationGroup(initialTechnique, battle.mSkill);
+    const std::int32_t index = BattleSkillAnimationLevel(initialTechnique, requestedLevel);
+    battle.mSkill = skill;
+    battle.mTechnique = index;
+    battle.mSkillLevelIndex = index;
+    battle.mSkillLevel = index + 1;
     return skill;
 }
 

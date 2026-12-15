@@ -17,6 +17,7 @@ void ShutdownIme_459040(session::ClientSession& session);
 // 切换先取消原实际会话的未提交组合/候选，再关联目标；失败不发布新的当前项。
 // 通知按窗口实际句柄匹配稳定会话，不回退菜单当前项。
 [[nodiscard]] bool AssociateSessionIme(session::ClientSession& session) noexcept;
+[[nodiscard]] bool CancelSessionIme(session::ClientSession& session) noexcept;
 [[nodiscard]] session::ClientSession* FindWindowImeSession() noexcept;
 
 // 原 sub_459090@[0x459090,0x45909F)：保留 ImmIsIME 的完整 Win32 BOOL 位值。

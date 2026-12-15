@@ -153,13 +153,9 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
         const std::int32_t result =
             login::ProcessCapability4Input_464E30(connection);
         if (result == 1) {
-            if (!login::SaveCapability4InputSlot(connection)) {
+            if (!login::detail::CompleteInitialLoginForm(connection, login::detail::InitialLoginPage::Capability4, true)) {
                 return DrawCapability4Base();
             }
-            login::detail::SaveCredentialRecordsWithoutPasswords_533730(connection.Owner());
-            static_cast<void>(login::detail::PlaySe(connection.Owner(), 53, 320, 240));
-            static_cast<void>(render::SelectSessionPalette(connection.Owner(), 30, 30));
-            connection.Owner().WorldScene().sceneState = 4;
         } else if (result == 2) {
             static_cast<void>(login::detail::PlaySe(connection.Owner(), 54, 320, 240));
             static_cast<void>(::PostMessageW(

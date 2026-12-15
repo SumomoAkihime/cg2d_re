@@ -37,6 +37,9 @@ void InvalidatePaletteColorCaches() noexcept;
 PaletteCacheItem* TakeIndexCacheFromPool_44E150(std::int32_t imageNo) noexcept;
 // 原 44E230：帧末扫描动态池并按脏计数失效 DX 调色板引用。
 void AgeGraphicPaletteCache_44E230() noexcept;
+// 跨正式绘制和预上传共用，写入调用方提供的颜色表，不申请动态池槽位。
+void ExpandGraphicPalette(PaletteCacheItem& item, const std::uint8_t* bgr,
+    std::size_t stride, bool applyTone) noexcept;
 // 原 44E290 的 32 位分支；动态 triple/quad 源分别为 BGR/BGRX，非空源须提供 256 项。
 PaletteCacheItem* LoadGraphicPalette32_44E290(
     std::int32_t imageNo, std::uint8_t mode, std::uint8_t applyTone,

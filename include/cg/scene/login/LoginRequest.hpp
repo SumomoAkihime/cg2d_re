@@ -7,6 +7,7 @@ namespace cg::network { class CgConnection; }
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <type_traits>
 
 namespace cg::login {
@@ -51,6 +52,20 @@ std::int32_t HasCharacterInSlot_51B110(network::CgConnection& connection, std::u
 // 原 sub_51B140@[0x51B140,0x51B1A1)：按名字查找两条角色记录。
 std::int32_t CharacterNameExists_51B140(network::CgConnection& connection, std::wstring_view name);
 
+enum class CharacterLoginFailure : std::uint8_t {
+    None,
+    AuthorizationRequired,
+    AlreadyLoggedIn,
+    Locked,
+    LoadFailed,
+    EmptyResource,
+    EntrySetupFailed,
+    ServerRejected,
+    Timeout,
+};
+
+[[nodiscard]] std::string_view CharacterLoginFailureCode(CharacterLoginFailure failure) noexcept;
+
 // NSM01：登录/角色/登出请求共用的状态随连接实例保留，重连不清。
 struct LoginRequestState {
     CharacterRecordArray characters {}; // 原 0xFF03E0，两条角色列表记录。
@@ -78,6 +93,8 @@ struct LoginRequestState {
     std::wstring account; // 原 0xDA3A5C，账号登录第3文本。
     bool autoLoginPending = false; // 命令行只为发起连接请求一次自动选角。
     std::int32_t autoLoginCharacterSlot = -1; // 后建会话不继承首会话的命令行角色槽。
+    std::uint64_t characterLoginAttempt = 0; // 本会话的原角色登录请求序号。
+    CharacterLoginFailure characterLoginFailure = CharacterLoginFailure::None;
 };
 
 // 原 sub_508AF0@0x508AF0；前置条件是有符号选择值位于 [0, 1]。
@@ -87,7 +104,7 @@ std::uint32_t StartLoginRequest(network::CgConnection& connection);
 // 原 sub_508B50@0x508B50；轮询完成、失败或 600000 ms 超时。
 std::int32_t PollLoginRequest(network::CgConnection& connection);
 
-// 原 sub_508BC0@[0x508BC0,0x508C39)：caller 压三参，本体只读前两项。
-void HandleLoginResponse_508BC0(cg::network::CgConnection& networkConnection, const char* result, const char* unusedText);
+// 原 sub_508BC0@[0x508BC0,0x508C39)；失败原因仅映射为诊断枚举。
+void HandleLoginResponse_508BC0(cg::network::CgConnection& networkConnection, const char* result, const char* reason);
 
 } // namespace cg::login

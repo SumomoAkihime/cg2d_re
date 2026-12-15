@@ -11,7 +11,8 @@ static session::ClientSession& WindowOwner(const WindowInstance& window) {
 
 bool WindowRuntime_IsElementInteractive(const WindowInstance& window, const WindowElement& element) {
     if (element.removed || element.detaching || !element.hitable || (window.state & WIN_STATE_CLOSE)
-        || window.scriptHidden || element.visible != 1 || (window.id >= WIN_MAX && !(window.state & WIN_STATE_ACTIVE))) return false;
+        || window.scriptHidden || WindowRuntime_HidesHudWindow(WindowOwner(window), window.id)
+        || element.visible != 1 || (window.id >= WIN_MAX && !(window.state & WIN_STATE_ACTIVE))) return false;
     for (ElementId parentId = element.parentId; parentId != 0;) {
         const auto* parent = window.FindElementById(parentId);
         if (!parent || parent->removed || parent->detaching || !parent->hitable || parent->visible != 1) return false;

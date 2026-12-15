@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": 1,
+  "label": "破咏击",
+  "duration": 850,
+  "impact": 340,
+  "title": [20, 300],
+  "motion": [
+    {"at": 0,   "forward": 0,    "side": 0,     "lift": 0, "pose": "ready"},
+    {"at": 160, "forward": 0,    "side": -0.08, "lift": 0, "pose": "rush"},
+    {"at": 260, "forward": 0.64, "side": -0.04, "lift": 4, "pose": "strike"},
+    {"at": 340, "forward": 0.82, "side": 0,     "lift": 2, "pose": "strike"},
+    {"at": 460, "forward": 0.80, "side": 0,     "lift": 0, "pose": "rush"},
+    {"at": 690, "forward": 0,    "side": 0,     "lift": 0, "pose": "idle"},
+    {"at": 850, "forward": 0,    "side": 0,     "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0,   "anchor": "origin", "zoom": 1.00, "shake": 0},
+    {"at": 150, "anchor": "actor",  "zoom": 1.08, "shake": 0},
+    {"at": 315, "anchor": "target", "zoom": 1.07, "shake": 0},
+    {"at": 350, "anchor": "target", "zoom": 1.08, "shake": 1.6},
+    {"at": 440, "anchor": "target", "zoom": 1.08, "shake": 0},
+    {"at": 640, "anchor": "target", "zoom": 1.03, "shake": 0},
+    {"at": 850, "anchor": "target", "zoom": 1.00, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 0,   "end": 285, "shape": "charge",  "anchor": "actor",  "trigger": "always",    "count": 7,  "size": 34, "angle": 0,   "color": "E59CDEFF"},
+    {"begin": 240, "end": 405, "shape": "slash",   "anchor": "actor",  "trigger": "always",    "count": 1,  "size": 30, "angle": -52, "color": "C1BAEAFF"},
+    {"begin": 340, "end": 480, "shape": "slash",   "anchor": "target", "trigger": "hit",       "count": 1,  "size": 47, "angle": -52, "color": "FFF5FCFF"},
+    {"begin": 340, "end": 580, "shape": "burst",   "anchor": "target", "trigger": "hit",       "count": 6,  "size": 30, "angle": -34, "color": "E491D9FF"},
+    {"begin": 340, "end": 820, "shape": "shatter", "anchor": "target", "trigger": "interrupt", "count": 12, "size": 46, "angle": -20, "color": "FFF2B9FF"}
+  ],
+  "sounds": [
+    {"at": 110, "id": 110, "anchor": "actor",  "trigger": "always"},
+    {"at": 360, "id": 263, "anchor": "target", "trigger": "interrupt"}
+  ]
+}

@@ -16,6 +16,47 @@ void InitializeSurfaceTransformCache62A630_44CD30();
 // 原 Graphic::LoadGraphic@522570：读共享索引图，发布 DX 尺寸并领取节点链。
 // 5222D0 按用户裁决仅实现恒空第二参数路径；部分建链也不改写本函数的成功返回。
 std::int32_t LoadGraphic_522570(std::int32_t imageNo);
+bool HasGraphicTexture(std::uint32_t imageNo) noexcept;
+
+// 统计图档节点、预上传暂存，以及图集页和色表的 GPU 字节及实际提交的上传量。
+// GPU 按纹理逻辑尺寸计算，待上传量按合并后的脏矩形计算。由渲染线程读取。
+struct GraphicTextureStats {
+    std::uint64_t budgetBytes = 0;
+    std::uint64_t cpuBytes = 0;
+    std::uint64_t peakCpuBytes = 0;
+    std::uint64_t gpuBytes = 0;
+    std::uint64_t peakGpuBytes = 0;
+    std::uint64_t pendingBytes = 0;
+    std::uint64_t peakPendingBytes = 0;
+    std::uint64_t evictions = 0;
+    std::uint64_t budgetMisses = 0;
+    std::uint64_t allocationFailures = 0;
+    std::uint64_t gpuCreates = 0;
+    std::uint64_t gpuRebuilds = 0; // 此表面曾完成上传，设备失效后再次上传成功。
+    std::uint64_t uploadBytes = 0;
+    std::uint64_t uploads = 0;
+    std::uint64_t uploadFailures = 0;
+    std::uint64_t overBudgetFrames = 0;
+    std::uint32_t nodeCount = 0;
+    std::uint32_t frame = 0;
+    std::uint64_t frameUploadBytes = 0;
+    std::uint64_t frameUploads = 0;
+    std::uint32_t lastUploadFrame = 0; // 最近有过成功上传的帧，可能就是当前帧。
+    std::uint64_t lastFrameUploadBytes = 0;
+    std::uint64_t lastFrameUploads = 0;
+};
+inline constexpr std::uint64_t kSceneFrameUploads = 2;
+inline constexpr std::uint64_t kSceneFrameUploadBytes = 128 * 1024;
+GraphicTextureStats GetGraphicTextureStats() noexcept;
+
+struct IndexedSpriteStats {
+    bool available{};
+    std::uint32_t pages{}, entries{};
+    std::uint64_t gpuBytes{}, peakGpuBytes{}, indexUploads{}, indexBytes{};
+    std::uint64_t paletteUploads{}, paletteBytes{}, sprites{}, batches{};
+    std::uint64_t evictions{}, fallbacks{}, failures{};
+};
+IndexedSpriteStats GetIndexedSpriteStats() noexcept;
 
 // NSM01：切换共享色盘后强制下次上传；不解绑节点、尺寸、表面或借用。
 void InvalidateGraphicTexturePalettes() noexcept;

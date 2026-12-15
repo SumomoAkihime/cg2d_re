@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": 97007,
+  "label": "誓约守护",
+  "duration": 960,
+  "impact": 450,
+  "title": [20, 365],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 156, "forward": 0, "side": 0, "lift": 0, "pose": "guard"},
+    {"at": 705, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 960, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.02, "shake": 0},
+    {"at": 206, "anchor": "group", "zoom": 1, "shake": 0},
+    {"at": 426, "anchor": "group", "zoom": 1.06, "shake": 0},
+    {"at": 746, "anchor": "group", "zoom": 1.03, "shake": 0},
+    {"at": 960, "anchor": "group", "zoom": 1.03, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 35, "end": 412, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 7, "size": 31, "angle": 0, "color": "CB8FCEFF"},
+    {"begin": 235, "end": 655, "shape": "wind", "anchor": "allies", "trigger": "always", "count": 1, "size": 27, "angle": 0, "color": "D1ABE6FF"},
+    {"begin": 450, "end": 935, "shape": "shield", "anchor": "allies", "trigger": "always", "count": 1, "size": 27, "angle": 0, "color": "EB7BCDFF"},
+    {"begin": 454, "end": 840, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 1, "size": 31, "angle": 0, "color": "B2BEEBFF"}
+  ],
+  "sounds": [
+    {"at": 128, "id": 260, "anchor": "actor", "trigger": "always"},
+    {"at": 450, "id": 262, "anchor": "allies", "trigger": "always"}
+  ]
+}

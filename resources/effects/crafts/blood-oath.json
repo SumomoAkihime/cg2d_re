@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": 97019,
+  "label": "血誓斩",
+  "duration": 1170,
+  "impact": 620,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 176, "pose": "ready", "forward": -0.04, "side": 0.12, "lift": 1},
+    {"at": 342, "pose": "rush", "forward": 0.08, "side": 0.18, "lift": 3},
+    {"at": 449, "pose": "strike", "forward": 0.43, "side": 0.08, "lift": 9},
+    {"at": 620, "pose": "strike", "forward": 0.59, "side": -0.08, "lift": 0},
+    {"at": 779, "pose": "rush", "forward": 0.43, "side": -0.08, "lift": 0},
+    {"at": 1030, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1170, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.08, "shake": 0},
+    {"at": 184, "anchor": "actor", "zoom": 1.16, "shake": 0},
+    {"at": 336, "anchor": "actor", "zoom": 1.13, "shake": 0},
+    {"at": 566, "anchor": "target", "zoom": 1.08, "shake": 0},
+    {"at": 642, "anchor": "target", "zoom": 1.13, "shake": 3.1},
+    {"at": 787, "anchor": "target", "zoom": 1.05, "shake": 0},
+    {"at": 1170, "anchor": "group", "zoom": 1, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 0, "end": 730, "shape": "veil", "anchor": "origin", "trigger": "always", "count": 1, "size": 1, "angle": 0, "color": "3B210827"},
+    {"begin": 15, "end": 310, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 9, "size": 32, "angle": 12, "color": "E1FF374C"},
+    {"begin": 200, "end": 490, "shape": "slash", "anchor": "actor", "trigger": "always", "count": 1, "size": 26, "angle": -54, "color": "C3CA2347"},
+    {"begin": 353, "end": 643, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 4, "size": 43, "angle": 0, "color": "BEAA2951"},
+    {"begin": 448, "end": 892, "shape": "slash", "anchor": "target", "trigger": "always", "count": 2, "size": 60, "angle": 54, "color": "FDEA3353"},
+    {"begin": 620, "end": 1010, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 11, "size": 46, "angle": 54, "color": "FFF77758"},
+    {"begin": 620, "end": 1120, "shape": "ripple", "anchor": "target", "trigger": "hit", "count": 1, "size": 49, "angle": 0, "color": "B59F2E5F"}
+  ],
+  "sounds": [
+    {"at": 200, "id": 133, "anchor": "actor", "trigger": "always"},
+    {"at": 418, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 620, "id": 143, "anchor": "target", "trigger": "hit"}
+  ]
+}

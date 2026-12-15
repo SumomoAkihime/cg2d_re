@@ -3,8 +3,10 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../TacticalBattleWindows.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
@@ -124,6 +126,66 @@ static WindowElementPrototype gWindowElements56C430[22] { // 原全局：0x0056C
 // 原型：窗口27；原全局：0x0054E7E0。
 WindowPrototype gWindowPrototypeBattleItems {0, 4, 100, 100, 276, 253, 0x80010101u, 22, gWindowElements56C430, &WindowBattleItems_Update, &WindowBattleItems_Draw, &WindowRuntime_ReleaseDefault}; // 27: 54E7E0
 
+void OpenTacticalItems(session::ClientSession& session)
+{
+    if (auto* window = WindowRuntime_Open(session, WindowId_BattleItems)) {
+        window->state &= ~0x8000u;
+        window->release = ReleaseTacticalWindow;
+    }
+}
+
+static bool IsTacticalItems(const WindowInstance& window)
+{
+    return window.release == ReleaseTacticalWindow || WindowRuntime_UsesTacticalHud(*window.ownerSession);
+}
+
+static constexpr int kBombType = 51;
+
+struct BombQualification {
+    const world::SkillRuntimeRecord* skill = nullptr;
+    int usableLevel = -1;
+    bool emptyHands = false;
+
+    template<class ReadFp>
+    bool Allows(int level, ReadFp readFp) const
+    {
+        // 原 +24+94H*等级：等级 0 为 experience，等级 1 起为前一技术的 FP 字段。
+        const int cost = !skill || level < 0 || level > world::kTechniqueSlotCount ? 0
+            : level == 0 ? skill->experience : skill->techniques3C[level - 1].value7C;
+        return usableLevel >= level && emptyHands && readFp() >= cost;
+    }
+};
+
+static BombQualification ReadBombQualification(session::ClientSession& session)
+{
+    const auto& scene = session.WorldScene();
+    BombQualification result;
+    result.emptyHands = scene.playerItems[2].used == 0 && scene.playerItems[3].used == 0;
+    for (const auto& skill : scene.playerSkills.skills) {
+        if (skill.skillId != 2002) continue;
+        result.skill = &skill;
+        for (int technique = 0; technique < world::kTechniqueSlotCount; ++technique) {
+            if (skill.techniques3C[technique].value8C <= 0) break;
+            result.usableLevel = technique + 1;
+        }
+        break;
+    }
+    static constexpr int levelLimits[] {9, 19, 29, 39, 49, 59, 69, 79, 89, 99, 109, 119, 129, 139, 149};
+    const int playerLevel = scene.player->level;
+    int levelLimit = 1;
+    while (levelLimit < 15 && playerLevel > levelLimits[levelLimit - 1]) ++levelLimit;
+    result.usableLevel = (std::min)(result.usableLevel, levelLimit);
+    return result;
+}
+
+bool TacticalBombAvailable(session::ClientSession& session, int slot, int fp)
+{
+    const auto& item = session.WorldScene().playerItems[slot];
+    return item.used == 1 && item.itemType == kBombType && item.hasDescription != 0 &&
+        (*reinterpret_cast<const unsigned char*>(&item.battleUseFlag) & 1u) != 0 &&
+        session.WorldScene().player && ReadBombQualification(session).Allows(item.level, [fp] { return fp; });
+}
+
 // 窗口函数实现。
 
 // 原函数：0x00499930。
@@ -151,22 +213,35 @@ static std::int32_t WindowBattleItems_RotatePreview(WindowInstance& callbackWind
 // 原函数：0x00499B00。
 static std::int32_t WindowBattleItems_RefreshMoney(WindowInstance& callbackWindow, const ElementId, const std::int32_t)
 {
-    auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
-    cg::text::FormatTo(inventory.battleMoneyText, L"{:10}", callbackWindow.ownerSession->WorldScene().player->valueFC);
+    auto& display = *callbackWindow.ownerSession;
+    auto& text = display.UiFrame().native.inventory.battleMoneyText;
+    auto* source = IsTacticalItems(callbackWindow) ? tactical::CommandSession(display) : &display;
+    if (source && source->WorldScene().player) {
+        cg::text::FormatTo(text, L"{:10}", source->WorldScene().player->valueFC);
+    } else {
+        text.clear();
+    }
     return 0;
 }
 
 // 原函数：0x00499B20。
 static std::int32_t WindowBattleItems_RefreshExtraValue(WindowInstance& callbackWindow, const ElementId, const std::int32_t)
 {
-    auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
-    cg::text::FormatTo(inventory.battleValueText, L"{:10}", callbackWindow.ownerSession->WorldScene().player->value15BCC);
+    auto& display = *callbackWindow.ownerSession;
+    auto& text = display.UiFrame().native.inventory.battleValueText;
+    auto* source = IsTacticalItems(callbackWindow) ? tactical::CommandSession(display) : &display;
+    if (source && source->WorldScene().player) {
+        cg::text::FormatTo(text, L"{:10}", source->WorldScene().player->value15BCC);
+    } else {
+        text.clear();
+    }
     return 0;
 }
 
 // 原函数：0x00499B40。
 static std::int32_t WindowBattleItems_TabEquipment(WindowInstance& callbackWindow, const ElementId, const std::int32_t state)
 {
+    if (IsTacticalItems(callbackWindow)) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
     static_cast<void>(WindowItemSelector_HandleTab(&callbackWindow, &inventory.battleSelector, 0, state));
     return 0;
@@ -176,6 +251,7 @@ static std::int32_t WindowBattleItems_TabEquipment(WindowInstance& callbackWindo
 // 原函数：0x00499B60。
 static std::int32_t WindowBattleItems_TabPet(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (IsTacticalItems(callbackWindow)) return 0;
     const std::int32_t index = static_cast<std::int32_t>(elementId) - 1; // 原生业务索引，独立于元素排序。
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
@@ -218,7 +294,10 @@ static std::int32_t WindowBattleItems_TabPet(WindowInstance& callbackWindow, con
 // 原函数：0x00499990。
 static std::int32_t WindowBattleItems_Update(WindowInstance& callbackWindow, const std::int32_t value)
 {
-    auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
+    auto& session = *callbackWindow.ownerSession;
+    auto& inventory = session.UiFrame().native.inventory;
+    const bool tactical = IsTacticalItems(callbackWindow);
+    inventory.battleHover = -1;
     if (value == -1) {
         if (auto* const element = callbackWindow.FindElementById(WindowBattleItemsElementId::RefreshMoney); element) {
             element->data.number->text = &inventory.battleMoneyText;
@@ -226,13 +305,66 @@ static std::int32_t WindowBattleItems_Update(WindowInstance& callbackWindow, con
         if (auto* const element = callbackWindow.FindElementById(WindowBattleItemsElementId::RefreshExtraValue); element) {
             element->data.number->text = &inventory.battleValueText;
         }
-        WindowItemSelector_BindElements(&callbackWindow, &inventory.battleSelector, 1);
-        inventory.battleSelector.initialized3E8 = 0;
         inventory.battleTooltipPage = 0;
+        if (tactical) {
+            for (auto id = static_cast<ElementId>(WindowBattleItemsElementId::Element5);
+                id <= static_cast<ElementId>(WindowBattleItemsElementId::HandleSideArea); ++id) {
+                if (auto* element = callbackWindow.FindElementById(id)) element->visible = 0;
+            }
+        } else {
+            WindowItemSelector_BindElements(&callbackWindow, &inventory.battleSelector, 1);
+            inventory.battleSelector.initialized3E8 = 0;
+        }
     }
-    inventory.battleHover = -1;
-    WindowItemSelector_Update(*callbackWindow.ownerSession, &callbackWindow, &inventory.battleSelector);
+    if (!tactical) WindowItemSelector_Update(session, &callbackWindow, &inventory.battleSelector);
     return 1;
+}
+
+static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    const auto* element = window.FindElementById(id);
+    auto* source = tactical::CommandSession(session);
+    if (!element || !source) return 0;
+    auto& frame = session.UiFrame();
+    const auto& items = source->WorldScene().playerItems;
+    const int page = source->UiFrame().native.business.bagCurrentPage;
+    const bool hover = (events & MouseFlag_Hover) != 0;
+    const bool doubleClick = (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDblClick) != 0;
+    render::GraphicDescriptor16 graphic {};
+    graphic.mixFlags = render::GraphicMixFlag_OriginalPalette;
+    std::wstring count;
+    std::optional<tactical::ActionChoice> selection;
+    for (int position = 0; position < 20; ++position) {
+        const int slot = position + 8;
+        const auto& item = items[slot];
+        if (item.used == 0) continue;
+        const int left = window.x + element->x + 15 + 50 * (position % 5);
+        const int top = window.y + element->y + 48 + 50 * (position / 5);
+        const auto* option = tactical::ItemForSlot(session, slot);
+        if (hover && HitTestMouseRect_5049A0(session, left, top, left + 48, top + 48, -1) != 0) {
+            frame.native.inventory.battleHover = slot;
+            render::DrawGraphicHover(static_cast<std::uint16_t>(left), static_cast<std::uint16_t>(top),
+                static_cast<std::uint16_t>(left + 48), static_cast<std::uint16_t>(top + 48),
+                223, frame.hoverFramePaletteIndex, 0);
+            if (option) {
+                const tactical::ActionChoice choice{tactical::Kind::Item, slot, option->key, page};
+                tactical::HoverOption(session, choice);
+                if (doubleClick) selection = choice;
+            } else if (doubleClick) {
+                static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
+            }
+        }
+        graphic.color = option ? 0xFFFFFFFFu : 0x80FFFFFFu;
+        static_cast<void>(render::DrawGraphic(left + 24, top + 25, 223, item.imageNo, 0, &graphic));
+        if (item.count > 0) {
+            cg::text::FormatTo(count, L"{:3}", item.count);
+            static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(left + 21),
+                static_cast<std::int16_t>(top + 32), 3, 1, 1, count, 0, 0));
+        }
+    }
+    if (selection) tactical::ChooseAction(session, *selection);
+    return hover && ((events & MouseFlag_LDownEvent) != 0 || doubleClick) ? 1 : 0;
 }
 
 // 原函数：0x004999D0。
@@ -242,6 +374,31 @@ static std::int32_t WindowBattleItems_Draw(WindowInstance& callbackWindow, const
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
     const std::int32_t hovered = inventory.battleHover;
+    auto& session = *callbackWindow.ownerSession;
+    if (IsTacticalItems(callbackWindow)) {
+        auto* source = tactical::CommandSession(session);
+        if (!source) return 1;
+        if (!source->Tactical().pendingBagPage && hovered >= 8 && hovered <= 27
+            && session.UiFrame().mouse.state) {
+            const auto& item = source->WorldScene().playerItems[hovered];
+            if (item.used != 0) static_cast<void>(WindowItem_DrawEquipmentTooltip(session, hovered, 0, &item));
+        }
+        WindowRuntime_DrawCurrent(callbackWindow);
+        const auto& battle = source->Tactical();
+        const auto& state = battle.latest;
+        const bool available = state && state->items && std::ranges::any_of(*state->items, [&](const auto& item) {
+            return tactical::ItemForSlot(session, item.slot) != nullptr;
+        });
+        const auto* option = hovered >= 8 && hovered <= 27 ? tactical::ItemForSlot(session, hovered) : nullptr;
+        const bool remote = option && option->type == tactical::ItemKind::Recovery && option->range == 5;
+        const wchar_t* hint = battle.pendingBagPage ? L"正在同步背包页……"
+            : remote && option->diameter == 3 ? L"群体施药 · 5 格 · 目标与上下左右"
+            : remote ? L"远程施药 · 射程 5 格 · 双击使用"
+            : available ? L"双击可用道具，再选择目标" : L"本页没有可用道具";
+        static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(callbackWindow.x + 26),
+            static_cast<std::int16_t>(callbackWindow.y + 10), 3, 8, 0, hint, 0, 0));
+        return 1;
+    }
     if (hovered >= 0) {
         static_cast<void>(WindowItem_DrawEquipmentTooltip(*callbackWindow.ownerSession, hovered, inventory.battleTooltipPage));
     } else {
@@ -301,15 +458,12 @@ static std::int32_t WindowBattleItems_Draw(WindowInstance& callbackWindow, const
 // 原函数：0x00499C30。
 std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (IsTacticalItems(callbackWindow)) return TacticalInventory(callbackWindow, elementId, state);
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
-    constexpr std::int32_t kBombType = 51;
     constexpr std::int32_t kMedicineType = 43;
-    static constexpr std::int32_t levelLimits[] {
-        9, 19, 29, 39, 49, 59, 69, 79, 89, 99, 109, 119, 129, 139, 149,
-    };
     static constexpr wchar_t noSpace[] = L"物品栏位不足！";
     static constexpr wchar_t unidentified[] =
         L"无法装备未鉴定物品！";
@@ -318,35 +472,10 @@ std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, c
     static constexpr wchar_t canUse[] = L"可使用此物品。";
     static constexpr wchar_t cannotUse[] =
         L"无法使用此物品。";
-    std::int32_t skillIndex = -1;
-    std::int32_t usableLevel = -1;
-    for (std::int32_t position = 0; position < world::kSkillSlotCount; ++position) {
-        const auto& skill = callbackWindow.ownerSession->WorldScene().playerSkills.skills[position];
-        if (skill.skillId != 2002) {
-            continue;
-        }
-        skillIndex = position;
-        for (std::int32_t technique = 0; technique < world::kTechniqueSlotCount; ++technique) {
-            if (skill.techniques3C[technique].value8C <= 0) {
-                break;
-            }
-            usableLevel = technique + 1;
-        }
-        break;
-    }
-    const std::int32_t playerLevel = callbackWindow.ownerSession->WorldScene().player->level;
-    std::int32_t levelLimit = 1;
-    while (levelLimit < 15 && playerLevel > levelLimits[levelLimit - 1]) {
-        ++levelLimit;
-    }
-    if (usableLevel > levelLimit) {
-        usableLevel = levelLimit;
-    }
-    // 原+24+94H*等级：等级0为experience，等级1起为前一技术的FP字段。
-    const auto readBombCost = [skillIndex, &callbackWindow](const std::int32_t level) {
-        if (skillIndex < 0 || skillIndex >= world::kSkillSlotCount || level < 0 || level > world::kTechniqueSlotCount) return 0;
-        const auto& skill = callbackWindow.ownerSession->WorldScene().playerSkills.skills[skillIndex];
-        return level == 0 ? skill.experience : skill.techniques3C[level - 1].value7C;
+    const auto bomb = ReadBombQualification(*callbackWindow.ownerSession);
+    const auto allowsBomb = [&](int level) {
+        const auto& scene = callbackWindow.ownerSession->WorldScene();
+        return bomb.Allows(level, [&] { return static_cast<int>(scene.player->fp); }) && scene.battle.modeFlag != 1;
     };
     render::GraphicDescriptor16 descriptor {};
     render::GraphicDescriptor16 dimmed {};
@@ -487,10 +616,7 @@ std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, c
                     } else if (type == kBombType) {
                         const std::int32_t level = item.level;
                         callbackWindow.ownerSession->WorldScene().battle.bombLevel = level;
-                        const std::int32_t cost = readBombCost(level);
-                        if (usableLevel >= level && items[2].used == 0 && items[3].used == 0
-                            && !(callbackWindow.ownerSession->WorldScene().player->fp < cost)
-                            && callbackWindow.ownerSession->WorldScene().battle.modeFlag != 1) {
+                        if (allowsBomb(level)) {
                             hint = canUse;
                         }
                     } else {
@@ -514,10 +640,7 @@ std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, c
             if (item.used != 1) {
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
             } else if ((*reinterpret_cast<const unsigned char*>(&item.battleUseFlag) & 1u) != 0 && item.itemType == kBombType) {
-                const std::int32_t cost = readBombCost(items[hovered + 8].level);
-                if (usableLevel < item.level || items[2].used != 0 || items[3].used != 0
-                    || (callbackWindow.ownerSession->WorldScene().player->fp < cost)
-                    || callbackWindow.ownerSession->WorldScene().battle.modeFlag == 1) {
+                if (!allowsBomb(item.level)) {
                     static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
                 } else {
                     useItem = true;
@@ -588,10 +711,7 @@ std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, c
             const auto& item = items[hovered + 8];
             bool canDrag;
             if (item.itemType == kBombType) {
-                const std::int32_t cost = readBombCost(items[hovered + 8].level);
-                canDrag = usableLevel >= item.level && items[2].used == 0 && items[3].used == 0
-                    && !(callbackWindow.ownerSession->WorldScene().player->fp < cost)
-                    && callbackWindow.ownerSession->WorldScene().battle.modeFlag != 1;
+                canDrag = allowsBomb(item.level);
             } else {
                 canDrag = item.used != 0;
             }
@@ -702,11 +822,7 @@ std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, c
             const std::int32_t windowY = window->y;
             const std::int32_t y = elementY + 50 * (position / 5) + windowY + 73;
             if (item.itemType == kBombType) {
-                const std::int32_t level = item.level;
-                const std::int32_t cost = readBombCost(level);
-                if (usableLevel < level || items[2].used != 0 || items[3].used != 0
-                    || (callbackWindow.ownerSession->WorldScene().player->fp < cost)
-                    || callbackWindow.ownerSession->WorldScene().battle.modeFlag == 1) {
+                if (!allowsBomb(item.level)) {
                     static_cast<void>(cg::render::DrawGraphic(
                         x + 105, y + 93, 223, 22738, 0, nullptr));
                 }
@@ -754,6 +870,7 @@ static std::int32_t WindowBattleItems_ShowExtraAttributes(WindowInstance& callba
 // 原函数：0x0049AC40。
 std::int32_t WindowBattleItems_HandleEquipment(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (IsTacticalItems(callbackWindow)) return 0;
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     const std::int32_t index = static_cast<std::int32_t>(elementId) - 1; // 原生业务索引，独立于元素排序。
     WindowInstance* const currentWindow = &callbackWindow;

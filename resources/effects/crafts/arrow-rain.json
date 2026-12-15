@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "id": 3,
+  "label": "箭雨",
+  "duration": 1970,
+  "impact": 1210,
+  "title": [35, 395],
+  "motion": [
+    {"at": 0,    "forward": 0, "side": 0,     "lift": 0, "pose": "ready"},
+    {"at": 170,  "forward": 0, "side": -0.08, "lift": 0, "pose": "shoot"},
+    {"at": 355,  "forward": 0, "side": -0.13, "lift": 3, "pose": "shoot"},
+    {"at": 410,  "forward": 0, "side": -0.06, "lift": 5, "pose": "shoot"},
+    {"at": 590,  "forward": 0, "side": 0,     "lift": 0, "pose": "ready"},
+    {"at": 840,  "forward": 0, "side": 0,     "lift": 0, "pose": "idle"},
+    {"at": 1970, "forward": 0, "side": 0,     "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0,    "anchor": "origin", "zoom": 1.00, "shake": 0},
+    {"at": 270,  "anchor": "actor",  "zoom": 1.11, "shake": 0},
+    {"at": 405,  "anchor": "origin", "zoom": 1.01, "shake": 0},
+    {"at": 545,  "anchor": "flight", "zoom": 0.87, "shake": 0},
+    {"at": 805,  "anchor": "flight", "zoom": 0.75, "shake": 0},
+    {"at": 1050, "anchor": "group",  "zoom": 0.72, "shake": 0},
+    {"at": 1140, "anchor": "group",  "zoom": 0.78, "shake": 0},
+    {"at": 1225, "anchor": "group",  "zoom": 0.81, "shake": 1.2},
+    {"at": 1320, "anchor": "group",  "zoom": 0.81, "shake": 0},
+    {"at": 1590, "anchor": "group",  "zoom": 0.81, "shake": 0},
+    {"at": 1970, "anchor": "group",  "zoom": 0.89, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 35,   "end": 420,  "shape": "charge", "anchor": "actor",  "trigger": "always", "count": 8,  "size": 39,  "angle": 0,   "color": "DFBFE5FF"},
+    {"begin": 370,  "end": 585,  "shape": "burst",  "anchor": "origin", "trigger": "always", "count": 6,  "size": 25,  "angle": -66, "color": "DFFFE8A9"},
+    {"begin": 400,  "end": 1570, "shape": "volley", "anchor": "group",  "trigger": "always", "count": 18, "size": 110, "angle": -66, "color": "F5FFE7A2"},
+    {"begin": 1210, "end": 1900, "shape": "ripple", "anchor": "group",  "trigger": "hit",    "count": 2,  "size": 36,  "angle": 0,   "color": "BEA5E2FF"},
+    {"begin": 1210, "end": 1450, "shape": "burst",  "anchor": "group",  "trigger": "hit",    "count": 6,  "size": 23,  "angle": 22,  "color": "E9FFF4CF"}
+  ],
+  "sounds": [
+    {"at": 400,  "id": 254, "anchor": "origin", "trigger": "always"},
+    {"at": 930,  "id": 110, "anchor": "group",  "trigger": "always"},
+    {"at": 1210, "id": 143, "anchor": "group",  "trigger": "hit"},
+    {"at": 1400, "id": 143, "anchor": "group",  "trigger": "hit"}
+  ]
+}

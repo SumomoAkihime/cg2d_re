@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": 97010,
+  "label": "推山掌",
+  "duration": 900,
+  "impact": 400,
+  "title": [20, 340],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 116, "forward": -0.07, "side": 0.13, "lift": 0, "pose": "ready"},
+    {"at": 187, "forward": 0.02, "side": 0.11, "lift": 0, "pose": "rush"},
+    {"at": 287, "forward": 0.17, "side": 0.05, "lift": 0, "pose": "strike"},
+    {"at": 400, "forward": 0.48, "side": 0, "lift": 0, "pose": "strike"},
+    {"at": 501, "forward": 0.51, "side": 0, "lift": 0, "pose": "strike"},
+    {"at": 628, "forward": 0.2, "side": 0.04, "lift": 0, "pose": "ready"},
+    {"at": 793, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 900, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1, "shake": 0},
+    {"at": 200, "anchor": "actor", "zoom": 1.08, "shake": 0},
+    {"at": 367, "anchor": "target", "zoom": 1.02, "shake": 0},
+    {"at": 412, "anchor": "target", "zoom": 1.05, "shake": 2.2},
+    {"at": 493, "anchor": "target", "zoom": 0.96, "shake": 0},
+    {"at": 749, "anchor": "target", "zoom": 0.98, "shake": 0},
+    {"at": 900, "anchor": "target", "zoom": 0.98, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 32, "end": 331, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 28, "angle": 0, "color": "BAB3EDFF"},
+    {"begin": 277, "end": 476, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 4, "size": 37, "angle": 0, "color": "D4C1EEFF"},
+    {"begin": 372, "end": 645, "shape": "palm", "anchor": "target", "trigger": "always", "count": 1, "size": 36, "angle": 0, "color": "E5F5FFFF"},
+    {"begin": 400, "end": 683, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 7, "size": 35, "angle": 0, "color": "F9CDEEFF"}
+  ],
+  "sounds": [
+    {"at": 264, "id": 110, "anchor": "actor", "trigger": "always"},
+    {"at": 400, "id": 133, "anchor": "target", "trigger": "hit"}
+  ]
+}

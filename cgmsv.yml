@@ -1,0 +1,155 @@
+BinLoader:
+  - Name: "[BASE]"
+    Graphic: bin\graphic_66.bin
+    GraphicInfo: bin\graphicinfo_66.bin
+    Anime: bin\Anime_4.bin
+    AnimeInfo: bin\AnimeInfo_4.bin
+    Coordinate: bin\coordinatev3_11.bin
+    CoordinateInfo: bin\coordinateinfov3_11.bin
+  - Name: "[EX]"
+    Graphic: bin\GraphicEx_5.bin
+    GraphicInfo: bin\GraphicInfoEx_5.bin
+    Anime: bin\AnimeEx_1.Bin
+    AnimeInfo: bin\AnimeInfoEx_1.Bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[V1]"
+    Graphic: bin\GraphicV1_1.bin
+    GraphicInfo: bin\GraphicInfoV1_1.bin
+    Anime: bin\AnimeV1_1.bin
+    AnimeInfo: bin\AnimeInfoV1_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[V2]"
+    Graphic: bin\GraphicV2_1.bin
+    GraphicInfo: bin\GraphicInfoV2_1.bin
+    Anime: bin\AnimeV2_1.bin
+    AnimeInfo: bin\AnimeInfoV2_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[V3]"
+    Graphic: bin\GraphicV3_19.bin
+    GraphicInfo: bin\GraphicInfoV3_19.bin
+    Anime: bin\AnimeV3_8.bin
+    AnimeInfo: bin\AnimeInfoV3_8.bin
+    Coordinate: bin\Coordinatev3_11.bin
+    CoordinateInfo: bin\Coordinateinfov3_11.bin
+  - Name: "[Joy]"
+    Graphic: bin\Graphic_Joy_125.bin
+    GraphicInfo: bin\GraphicInfo_Joy_125.bin
+    Anime: bin\Anime_Joy_91.bin
+    AnimeInfo: bin\AnimeInfo_Joy_91.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Joy_EX]"
+    Graphic: bin\Graphic_Joy_EX_110.bin
+    GraphicInfo: bin\GraphicInfo_Joy_EX_110.bin
+    Anime: bin\Anime_Joy_EX_106.bin
+    AnimeInfo: bin\AnimeInfo_Joy_EX_106.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[exp1]"
+    Graphic: bin\cgmsv\Graphic_exp1_2.bin
+    GraphicInfo: bin\cgmsv\Graphicinfo_exp1_2.bin
+    Anime: bin\cgmsv\Anime_exp1_2.bin
+    AnimeInfo: bin\cgmsv\Animeinfo_exp1_2.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[exp2]"
+    Graphic: bin\cgmsv\Graphic_exp2_2.bin
+    GraphicInfo: bin\cgmsv\Graphicinfo_exp2_2.bin
+    Anime: bin\cgmsv\Anime_exp2_2.bin
+    AnimeInfo: bin\cgmsv\Animeinfo_exp2_2.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[exp3]"
+    Graphic: bin\cgmsv\Graphic_exp3_2.bin
+    GraphicInfo: bin\cgmsv\Graphicinfo_exp3_2.bin
+    Anime: bin\cgmsv\Anime_exp3_2.bin
+    AnimeInfo: bin\cgmsv\Animeinfo_exp3_2.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk1]"
+    Graphic: bin\Puk1\Graphic_PUK1_1.bin
+    GraphicInfo: bin\Puk1\GraphicInfo_PUK1_1.bin
+#    Anime: bin\Puk1\Anime_PUK1_1.bin
+#    AnimeInfo: bin\Puk1\AnimeInfo_PUK1_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk2]"
+    Graphic: bin\Puk2\Graphic_PUK2_2.bin
+    GraphicInfo: bin\Puk2\GraphicInfo_PUK2_2.bin
+    Anime: bin\Puk2\Anime_PUK2_4.bin
+    AnimeInfo: bin\Puk2\AnimeInfo_PUK2_4.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk3]"
+    Graphic: bin\Puk3\Graphic_PUK3_1.bin
+    GraphicInfo: bin\Puk3\GraphicInfo_PUK3_1.bin
+    Anime: bin\Puk3\Anime_PUK3_2.bin
+    AnimeInfo: bin\Puk3\AnimeInfo_PUK3_2.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk5]"
+    Graphic: bin\Puk5\Graphic_Puk5_1.bin
+    GraphicInfo: bin\Puk5\GraphicInfo_Puk5_1.bin
+    Anime: bin\Puk5\Anime_Puk5_1.bin
+    AnimeInfo: bin\Puk5\AnimeInfo_Puk5_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk6]"
+    Graphic: bin\Puk6\Graphic_Puk6_1.bin
+    GraphicInfo: bin\Puk6\GraphicInfo_Puk6_1.bin
+    Anime: bin\Puk6\Anime_Puk6_1.bin
+    AnimeInfo: bin\Puk6\AnimeInfo_Puk6_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk7]"
+    Graphic: bin\Puk7\Graphic_Puk7_1.bin
+    GraphicInfo: bin\Puk7\GraphicInfo_Puk7_1.bin
+    Anime: bin\Puk7\Anime_Puk7_1.bin
+    AnimeInfo: bin\Puk7\AnimeInfo_Puk7_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk8]"
+    Graphic: bin\Puk8\Graphic_Puk8_1.bin
+    GraphicInfo: bin\Puk8\GraphicInfo_Puk8_1.bin
+    Anime: bin\Puk8\Anime_Puk8_1.bin
+    AnimeInfo: bin\Puk8\AnimeInfo_Puk8_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Puk9]"
+    Graphic: bin\Puk9\Graphic_Puk9_1.bin
+    GraphicInfo: bin\Puk9\GraphicInfo_Puk9_1.bin
+    Anime: bin\Puk9\Anime_Puk9_1.bin
+    AnimeInfo: bin\Puk9\AnimeInfo_Puk9_1.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[A1]"
+    Graphic: bin\Graphic_v999.bin
+    GraphicInfo: bin\GraphicInfo_v999.bin
+    Anime: ""
+    AnimeInfo: ""
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[A2]"
+    Graphic: bin\testbin\ID101524\Graphic_101524.bin
+    GraphicInfo: bin\testbin\ID101524\GraphicInfo_101524.bin
+    Anime: bin\testbin\ID101524\Anime_101524.bin
+    AnimeInfo: bin\testbin\ID101524\AnimeInfo_101524.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[A3]"
+    Graphic: bin\testbin\ID101813\Graphic_101813.bin
+    GraphicInfo: bin\testbin\ID101813\GraphicInfo_101813.bin
+    Anime: bin\testbin\ID101813\Anime_101813.bin
+    AnimeInfo: bin\testbin\ID101813\AnimeInfo_101813.bin
+    Coordinate: ""
+    CoordinateInfo: ""
+  - Name: "[Cast-v999]"
+    Graphic: effects\cast-v999\Graphic_v999.bin
+    GraphicInfo: effects\cast-v999\GraphicInfo_v999.bin
+    Anime: effects\cast-v999\Anime_v999.bin
+    AnimeInfo: effects\cast-v999\AnimeInfo_v999.bin
+    Coordinate: ""
+    CoordinateInfo: ""

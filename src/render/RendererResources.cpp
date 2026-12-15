@@ -1,6 +1,7 @@
 #include "cg/render/RendererResources.hpp"
 
 #include "CanvasInternal.hpp"
+#include "cg/render/SpatialEffects.hpp"
 #include "GraphicDxCacheState.hpp"
 #include "LegacyTextureDrawing.hpp"
 #include "PngImageInternal.hpp"
@@ -360,6 +361,7 @@ void ReleaseRendererResources() noexcept
 {
     ReleasePngImageResources();
     ReleaseCanvasBatches();
+    ReleaseSpatialEffectBatches();
     ResetFontGlyphCache();
     delete gRenderer;
     gRenderer = nullptr;

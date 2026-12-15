@@ -242,6 +242,16 @@ std::int32_t UpdateCharacterCreationRequest_45E7D0(network::CgConnection& connec
     return 0;
 }
 
+static void PrepareCreationRequest(network::CgConnection& connection)
+{
+    const std::int32_t selected = connection.LoginRequests().selectedCharacterIndex;
+    connection.Owner().WorldScene().sceneState = 30;
+    cg::login::ClearCharacterSlot_51B3B0(connection, static_cast<std::uint32_t>(selected));
+    cg::core::NullSub_509080();
+    cg::login::detail::SaveCurrentLoginRecord_520200(connection.Owner());
+    input::SetContext_44B330(connection.Owner(), nullptr);
+}
+
 // 原函数：0x004626A0。
 void ProcessCreationScene_4626A0(network::CgConnection& connection, const std::int32_t entryGate)
 {
@@ -299,14 +309,7 @@ void ProcessCreationScene_4626A0(network::CgConnection& connection, const std::i
             }
             gate = UpdateCharacterCreationAttributes_4631D0(connection);
             if (gate == 1) {
-                const std::int32_t selected = connection.LoginRequests().selectedCharacterIndex;
-                connection.Owner().WorldScene().sceneState = 30;
-                cg::login::ClearCharacterSlot_51B3B0(connection, static_cast<std::uint32_t>(selected));
-                const std::int32_t unusedSelected = connection.LoginRequests().selectedCharacterIndex;
-                static_cast<void>(unusedSelected);
-                cg::core::NullSub_509080();
-                cg::login::detail::SaveCurrentLoginRecord_520200(connection.Owner());
-                input::SetContext_44B330(connection.Owner(), nullptr);
+                PrepareCreationRequest(connection);
                 sceneState = connection.Owner().WorldScene().sceneState;
             } else if (gate == 2) {
                 sceneState = gate;
@@ -674,6 +677,80 @@ std::uint32_t InitializeCharacterCreationAttributes_463100(network::CgConnection
     return version;
 }
 
+// 返回原创建页提示阶段；10 表示可以确认。
+static int CharacterCreationNamePhase(network::CgConnection& connection, std::wstring_view name)
+{
+    if (name.empty()) return 100;
+    std::string stored;
+    try {
+        stored = cg::text::ToGbk(name);
+    } catch (const std::system_error&) {
+        return 108;
+    }
+    if (stored.size() >= 24) return 108;
+    if (login::CharacterNameExists_51B140(connection, name) != 0) return 102;
+    if (name.find(L' ') != std::wstring_view::npos || stored.find("\x81\x40") != std::string::npos
+        || input::IsRejectedInputText_404060(name)) return 108;
+    if (input::ContainsPipeOrBackslash_45E770(name) == 1) return 110;
+    return 10;
+}
+
+static void BuildCharacterCreationSubmission(network::CgConnection& connection)
+{
+    auto& draft = connection.CharacterSelectUi().creationDraft;
+    auto* const attributeBytes = reinterpret_cast<std::uint8_t*>(&draft.attributePointBytes9A5FD4);
+    const std::array<std::uint8_t*, 5> attributes {{
+        attributeBytes, attributeBytes + 1, attributeBytes + 2, attributeBytes + 3,
+        &draft.fifthAttributePoints9A5FD8,
+    }};
+    const auto* const elements = reinterpret_cast<const std::uint8_t*>(&draft.elementPointBytes9A50D0);
+    const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
+    const std::uint8_t mode = draft.graphicGeneration9A4B88;
+    const std::int32_t character = static_cast<std::int8_t>(draft.characterIndex9A4CFC);
+    const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
+    draft.attributePhase9A5AFC = 11;
+    if (mode == 0) {
+        connection.CharacterSelectUi().previewToggleState = 0;
+        connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = kCreationMotion54DDB0[28 * version + character] + 6 * variant;
+    } else {
+        connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = kCreationMotion54DDB0[28 * version + character + 14] + 6 * variant;
+        connection.CharacterSelectUi().previewToggleState = 1;
+    }
+    // 原ESI沿用上方四项互斥循环终值，未知模式不是零图号。
+    std::int32_t graphic = 4;
+    if (mode == 2) {
+        const std::int32_t style = static_cast<std::int8_t>(draft.styleIndex9A5668);
+        graphic = kCreationGraphic55C354[14 * version + character];
+        const std::int32_t color = static_cast<std::int8_t>(draft.colorIndex9A4B80);
+        graphic += 5 * (5 * variant + style) + color;
+    } else if (mode == 1 || mode == 0) {
+        graphic = MapCreationGraphic(draft, kCreationGraphic55C354[14 * version + character], mode);
+    }
+
+    const std::int32_t attribute0 = static_cast<std::int8_t>(*attributes[0]);
+    const std::int32_t attribute1 = static_cast<std::int8_t>(*attributes[1]);
+    const std::int32_t attribute2 = static_cast<std::int8_t>(*attributes[2]);
+    auto& submission = connection.CharacterSelectUi().creationSubmission;
+    submission.attribute0F633EC = attribute0;
+    submission.attribute1F633F0 = attribute1;
+    const std::int32_t attribute3 = static_cast<std::int8_t>(*attributes[3]);
+    const std::int32_t attribute4 = static_cast<std::int8_t>(*attributes[4]);
+    submission.attribute3DE0AF8 = attribute3;
+    const std::uint32_t elementSnapshot = draft.elementPointBytes9A50D0;
+    submission.attribute2DE03F4 = attribute2;
+    submission.attribute4F7CA00 = attribute4;
+    const std::int32_t element2 = static_cast<std::int8_t>(elements[2]);
+    submission.element0F7C948 = static_cast<std::int8_t>(elementSnapshot);
+    connection.CharacterSelectUi().selectedGraphicNo = graphic;
+    const std::int32_t element3 = static_cast<std::int8_t>(elements[3]);
+    submission.element1FF03D0 = static_cast<std::int8_t>(elementSnapshot >> 8);
+    submission.element2F633F4 = element2;
+    submission.element3DE0B04 = element3;
+    connection.Owner().WorldScene().initialDuelPoints = 0;
+    cg::audio::BeginBgmFadeOut_52B990(connection.Owner());
+    SaveCharacterCreationDraftSnapshot_4642C0(connection);
+}
+
 // 原函数：0x004631D0。
 std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& connection)
 {
@@ -885,28 +962,10 @@ std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& con
                 } else {
                     const std::wstring utf16Name(draft.input9A51E8.text, 0,
                         cg::text::Prefix(draft.input9A51E8.text, static_cast<std::size_t>(cursor)));
-                    std::optional<std::string> stored;
-                    try { stored = cg::text::ToGbk(utf16Name); }
-                    catch (const std::system_error&) { draft.attributePhase9A5AFC = 108; }
-                    if (stored) {
-                        if (stored->size() >= 24) {
-                            draft.attributePhase9A5AFC = 108;
-                        } else {
-                            connection.CharacterSelectUi().creationSubmission.nameFF0D18 = utf16Name;
-                            const auto& name = connection.CharacterSelectUi().creationSubmission.nameFF0D18;
-                            if (login::CharacterNameExists_51B140(connection, name) != 0) {
-                                draft.attributePhase9A5AFC = 102;
-                            } else if (name.find(L' ') != std::wstring::npos
-                                || stored->find("\x81\x40") != std::string::npos
-                                || input::IsRejectedInputText_404060(utf16Name)) {
-                                draft.attributePhase9A5AFC = 108;
-                            } else if (input::ContainsPipeOrBackslash_45E770(utf16Name) == 1) {
-                                draft.attributePhase9A5AFC = 110;
-                            } else {
-                                draft.attributePhase9A5AFC = 10;
-                                audio::PlaySe_52C450(connection.Owner(), 53, 320);
-                            }
-                        }
+                    draft.attributePhase9A5AFC = CharacterCreationNamePhase(connection, utf16Name);
+                    if (draft.attributePhase9A5AFC == 10) {
+                        connection.CharacterSelectUi().creationSubmission.nameFF0D18 = utf16Name;
+                        audio::PlaySe_52C450(connection.Owner(), 53, 320);
                     }
                 }
             }
@@ -932,52 +991,8 @@ std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& con
         const std::int32_t answer = ProcessDefaultConfirmationDialog_45E090(
             connection, 320, 240, L"可以吗？" /* 原常量参考：0x0055C9B0。 */, 0);
         if (answer == 1) {
-            const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
-            const std::uint8_t mode = draft.graphicGeneration9A4B88;
             result = 1;
-            const std::int32_t character = static_cast<std::int8_t>(draft.characterIndex9A4CFC);
-            const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
-            draft.attributePhase9A5AFC = 11;
-            if (mode == 0) {
-                connection.CharacterSelectUi().previewToggleState = 0;
-                connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = kCreationMotion54DDB0[28 * version + character] + 6 * variant;
-            } else {
-                connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = kCreationMotion54DDB0[28 * version + character + 14] + 6 * variant;
-                connection.CharacterSelectUi().previewToggleState = 1;
-            }
-            // 原ESI沿用上方四项互斥循环终值，未知模式不是零图号。
-            std::int32_t graphic = 4;
-            if (mode == 2) {
-                const std::int32_t style = static_cast<std::int8_t>(draft.styleIndex9A5668);
-                graphic = kCreationGraphic55C354[14 * version + character];
-                const std::int32_t color = static_cast<std::int8_t>(draft.colorIndex9A4B80);
-                graphic += 5 * (5 * variant + style) + color;
-            } else if (mode == 1 || mode == 0) {
-                graphic = MapCreationGraphic(draft, kCreationGraphic55C354[14 * version + character], mode);
-            }
-
-            const std::int32_t attribute0 = static_cast<std::int8_t>(*attributes[0]);
-            const std::int32_t attribute1 = static_cast<std::int8_t>(*attributes[1]);
-            const std::int32_t attribute2 = static_cast<std::int8_t>(*attributes[2]);
-            auto& submission = connection.CharacterSelectUi().creationSubmission;
-            submission.attribute0F633EC = attribute0;
-            submission.attribute1F633F0 = attribute1;
-            const std::int32_t attribute3 = static_cast<std::int8_t>(*attributes[3]);
-            const std::int32_t attribute4 = static_cast<std::int8_t>(*attributes[4]);
-            submission.attribute3DE0AF8 = attribute3;
-            const std::uint32_t elementSnapshot = draft.elementPointBytes9A50D0;
-            submission.attribute2DE03F4 = attribute2;
-            submission.attribute4F7CA00 = attribute4;
-            const std::int32_t element2 = static_cast<std::int8_t>(elements[2]);
-            submission.element0F7C948 = static_cast<std::int8_t>(elementSnapshot);
-            connection.CharacterSelectUi().selectedGraphicNo = graphic;
-            const std::int32_t element3 = static_cast<std::int8_t>(elements[3]);
-            submission.element1FF03D0 = static_cast<std::int8_t>(elementSnapshot >> 8);
-            submission.element2F633F4 = element2;
-            submission.element3DE0B04 = element3;
-            connection.Owner().WorldScene().initialDuelPoints = 0;
-            cg::audio::BeginBgmFadeOut_52B990(connection.Owner());
-            SaveCharacterCreationDraftSnapshot_4642C0(connection);
+            BuildCharacterCreationSubmission(connection);
         } else if (answer == 2) {
             draft.attributePhase9A5AFC = 1;
             skipMessages = true;
@@ -1221,6 +1236,87 @@ static void ClearPreviewActions(network::CgConnection& connection)
     }
 }
 
+static void EnterCharacterCreation(network::CgConnection& connection, std::uint32_t slot)
+{
+    connection.LoginRequests().selectedCharacterIndex = static_cast<std::int16_t>(slot);
+    world::ClearCurrentCharacterAlbum_518BE0(connection.Owner());
+    cg::world::detail::ClearCurrentCharacterContactMail_519290(connection.Owner());
+    cg::world::detail::ClearCurrentCharacterGuildMail_5194C0(connection.Owner());
+    cg::world::detail::SaveContactMailFile_519300(connection.Owner());
+    cg::world::detail::SaveGuildMailFile_519550(connection.Owner());
+    world::SetCurrentSceneType(connection.Owner(), 4);
+    login::detail::PlaySe(connection.Owner(), 53, 320, 240);
+    cg::yobi::YobiClearUp_404D30(connection.Owner());
+    ClearPreviewActions(connection);
+}
+
+int DefaultCharacterFamily(network::CgConnection& connection)
+{
+    return connection.PukVersion() >= 5 ? 1 : 0;
+}
+
+int MaximumCharacterFamily(network::CgConnection& connection)
+{
+    return connection.PukVersion() >= 8 ? 2 : DefaultCharacterFamily(connection);
+}
+
+bool CharacterAppearanceAvailable(network::CgConnection& connection, int family, int character)
+{
+    if (family < 0 || family > MaximumCharacterFamily(connection) || character < 0 || character >= 14) return false;
+    // 第三组的占位图会使外观页将 7 至 13（10 除外）复位到 0。
+    return family != 2 || character < 7 || character == 10;
+}
+
+bool BeginCharacterCreation(network::CgConnection& connection, std::uint32_t slot)
+{
+    const auto& scene = connection.Owner().WorldScene();
+    if (slot >= login::CharacterRecordCount || scene.sceneType != 3 || scene.sceneState != 11
+        || scene.pendingSceneType >= 0 || connection.LoginRequests().status != 0
+        || !connection.LoginRequests().characters[slot].name.empty()) return false;
+    EnterCharacterCreation(connection, slot);
+    return true;
+}
+
+CreationFormResult ConfirmCharacterCreation(
+    network::CgConnection& connection, std::uint32_t slot, const CharacterCreationForm& form)
+{
+    auto& scene = connection.Owner().WorldScene();
+    if (slot >= login::CharacterRecordCount || scene.sceneType != 4 || scene.sceneState != 3
+        || scene.pendingSceneType >= 0 || connection.LoginRequests().status != 0
+        || connection.LoginRequests().selectedCharacterIndex != static_cast<int>(slot)
+        || !connection.LoginRequests().characters[slot].name.empty()) return CreationFormResult::Unavailable;
+    if (!CharacterAppearanceAvailable(connection, form.family, form.character)
+        || form.variant < 0 || form.variant > 3 || form.style < 0 || form.style > 4
+        || form.color < 0 || form.color > 4) return CreationFormResult::InvalidAppearance;
+
+    const auto namePhase = detail::CharacterCreationNamePhase(connection, form.name);
+    if (namePhase != 10) {
+        return namePhase == 102 ? CreationFormResult::DuplicateName : CreationFormResult::InvalidName;
+    }
+    const auto& attributes = form.attributes;
+    const auto& elements = form.elements;
+    auto& draft = connection.CharacterSelectUi().creationDraft;
+    draft.characterFamily9A57E0 = static_cast<std::uint8_t>(form.family);
+    draft.characterIndex9A4CFC = static_cast<std::uint8_t>(form.character);
+    draft.variantIndex9A5B00 = static_cast<std::uint8_t>(form.variant);
+    detail::InitializeCharacterCreationAttributes_463100(connection);
+    draft.styleIndex9A5668 = static_cast<std::uint8_t>(form.style);
+    draft.colorIndex9A4B80 = static_cast<std::uint8_t>(form.color);
+    const auto pack = [](std::uint8_t a, std::uint8_t b, std::uint8_t c, std::uint8_t d) {
+        return std::uint32_t{a} | (std::uint32_t{b} << 8) | (std::uint32_t{c} << 16) | (std::uint32_t{d} << 24);
+    };
+    draft.attributePointBytes9A5FD4 = pack(attributes[0], attributes[1], attributes[2], attributes[3]);
+    draft.fifthAttributePoints9A5FD8 = attributes[4];
+    draft.elementPointBytes9A50D0 = pack(elements[0], elements[1], elements[2], elements[3]);
+    draft.remainingAttributePoints9A4D04 = 0;
+    draft.remainingElementPoints9A50C8 = 0;
+    draft.input9A51E8.setText(form.name);
+    connection.CharacterSelectUi().creationSubmission.nameFF0D18 = form.name;
+    detail::BuildCharacterCreationSubmission(connection);
+    detail::PrepareCreationRequest(connection);
+    return CreationFormResult::Queued;
+}
+
 // CUN01：原460FF0角色进入分支，供Debug直入及非Debug确认后共用，调用顺序保持。
 static void EnterSelectedCharacter(network::CgConnection& connection)
 {
@@ -1249,19 +1345,35 @@ thread_local cg::platform::LegacyCryptInt state2(std::random_device().operator()
 #define MIXVL 0x1a57b94f
 #define MXTRUE 0x8ef61
 
+static constexpr std::array<std::wstring_view, 6> kUsageNoticeLines {{
+    L"本程序仅供学习研究使用，严禁用于任何商业用途。",
+    L"本程序所涉及的所有版权均归官方所有，未经官方正式授权，",
+    L"任何单位或个人不得将本程序用于商业盈利活动。",
+    L"若您因误信非官方渠道信息，为使用本程序支付了相关费用，",
+    L"请您及时与收费方沟通并申请退款，     ",
+    L"由此产生的一切纠纷与本程序提供方无关。",
+}};
+
+static void CloseUsageNotice(network::CgConnection& connection)
+{
+    auto*& action = connection.CharacterSelectUi().characterModalAction;
+    login::detail::PlaySe(connection.Owner(), 79, 320, 240);
+    cg::yobi::MarkDeath(action);
+    action = nullptr;
+    connection.CharacterSelectUi().usageNoticeDrawn = false;
+}
+
+static void AcceptUsageNotice(network::CgConnection& connection)
+{
+    CloseUsageNotice(connection);
+    EnterSelectedCharacter(connection);
+}
+
 // CUN01：沿现有游戏模态动作与文字按钮，返回0等待、1同意、2退出。
 static std::int32_t ProcessUsageNotice(network::CgConnection& connection)
 {
     std::int32_t iRet = 0;
     VM_DOLPHIN_WHITE_START
-    std::array<std::wstring_view, 6> lines {{
-        L"本程序仅供学习研究使用，严禁用于任何商业用途。",
-        L"本程序所涉及的所有版权均归官方所有，未经官方正式授权，",
-        L"任何单位或个人不得将本程序用于商业盈利活动。",
-        L"若您因误信非官方渠道信息，为使用本程序支付了相关费用，",
-        L"请您及时与收费方沟通并申请退款，     ",
-        L"由此产生的一切纠纷与本程序提供方无关。",
-    }};
     std::array<detail::CharacterModalUiRecord, 2> buttons {{
         {264-12, 368, 240, 366, 64, 24, L"同意"},
         {360-12, 368, 336, 366, 64, 24, L"结束"},
@@ -1269,6 +1381,7 @@ static std::int32_t ProcessUsageNotice(network::CgConnection& connection)
 
     auto*& action = connection.CharacterSelectUi().characterModalAction;
     if (action == nullptr) {
+        connection.CharacterSelectUi().usageNoticeDrawn = false;
         action = cg::yobi::CreateModalAction_5044E0(connection.Owner(), 32, 72, 576, 336, 4, 1);
         goto RET; // 创建当帧不消费人物选择的点击；失败时下一帧重试。
     }
@@ -1278,28 +1391,66 @@ static std::int32_t ProcessUsageNotice(network::CgConnection& connection)
 
     for (std::size_t index = 0; index < buttons.size(); ++index) {
         if ((detail::ReadCharacterModalButtonMouseState_503990(connection.Owner(), &buttons[index]) & 1) != 0) {
-            login::detail::PlaySe(connection.Owner(), 79, 320, 240);
-            cg::yobi::MarkDeath(action);
-            action = nullptr;
+            if (index != 0) CloseUsageNotice(connection);
             iRet = static_cast<std::int32_t>(index) + 1;
             goto RET;
         }
     }
 
     cg::render::DrawText_456780(304, 96, 2, 0, 4, L"提示", 0, 0);
-    for (std::size_t index = 0; index < lines.size(); ++index) {
+    for (std::size_t index = 0; index < kUsageNoticeLines.size(); ++index) {
         cg::render::DrawText_456780(
             56, static_cast<std::int16_t>(128 + index * 24),
-            2, 0, 0, lines[index], 0, 0);
+            2, 0, 0, kUsageNoticeLines[index], 0, 0);
     }
     for (const auto& button : buttons) {
         detail::DrawCharacterModalButton_503A20(connection.Owner(), &button, 2, 4, 1, connection.Owner().UiFrame().hoverFramePaletteIndex, 214);
     }
+    connection.CharacterSelectUi().usageNoticeDrawn = true;
 RET:
     VM_DOLPHIN_WHITE_END
     return iRet;
 }
 #endif
+
+std::span<const std::wstring_view> CharacterEntryNotice(network::CgConnection& connection)
+{
+#ifndef _DEBUG
+    const auto& scene = connection.Owner().WorldScene();
+    if (scene.sceneType == 3 && scene.sceneState == kUsageNoticeState) return kUsageNoticeLines;
+#else
+    static_cast<void>(connection);
+#endif
+    return {};
+}
+
+bool CharacterEntryNoticeReady(network::CgConnection& connection)
+{
+#ifndef _DEBUG
+    const auto& ui = connection.CharacterSelectUi();
+    return !CharacterEntryNotice(connection).empty() && ui.usageNoticeDrawn && ui.characterModalAction != nullptr
+        && cg::yobi::IsYobiActionReady(ui.characterModalAction, 1);
+#else
+    static_cast<void>(connection);
+    return false;
+#endif
+}
+
+bool ConfirmCharacterEntry(network::CgConnection& connection, std::uint32_t slot)
+{
+#ifndef _DEBUG
+    const auto& request = connection.LoginRequests();
+    if (slot >= login::CharacterRecordCount || request.selectedCharacterIndex != static_cast<int>(slot)
+        || request.characters[slot].name.empty() || connection.Owner().WorldScene().pendingSceneType >= 0
+        || !CharacterEntryNoticeReady(connection)) return false;
+    AcceptUsageNotice(connection);
+    return true;
+#else
+    static_cast<void>(connection);
+    static_cast<void>(slot);
+    return false;
+#endif
+}
 
 static void UpdateCharacterGraphic(
     network::CgConnection& connection, login::CharacterRecord& record,
@@ -1571,7 +1722,7 @@ std::int32_t ProcessScene_460FF0(network::CgConnection& connection)
             else if (mainState == kUsageNoticeState) {
                 const std::int32_t choice = ProcessUsageNotice(connection);
                 if (choice == 1) {
-                    EnterSelectedCharacter(connection);
+                    AcceptUsageNotice(connection);
                 } else if (choice == 2) {
                     // CUN02：直接结束进程，跳过存在纹理寿命冲突的CRT静态析构。
                     std::_Exit(cg::platform::Rand16());
@@ -1603,16 +1754,7 @@ std::int32_t ProcessScene_460FF0(network::CgConnection& connection)
             }
 
             if (actionIndex == 0u) {
-                connection.LoginRequests().selectedCharacterIndex = static_cast<std::int16_t>(slot);
-                world::ClearCurrentCharacterAlbum_518BE0(connection.Owner());
-                cg::world::detail::ClearCurrentCharacterContactMail_519290(connection.Owner());
-                cg::world::detail::ClearCurrentCharacterGuildMail_5194C0(connection.Owner());
-                cg::world::detail::SaveContactMailFile_519300(connection.Owner());
-                cg::world::detail::SaveGuildMailFile_519550(connection.Owner());
-                world::SetCurrentSceneType(connection.Owner(), 4);
-                login::detail::PlaySe(connection.Owner(), 53, 320, 240);
-                cg::yobi::YobiClearUp_404D30(connection.Owner());
-                ClearPreviewActions(connection);
+                EnterCharacterCreation(connection, slot);
             } else if (actionIndex == 1u) {
                 connection.LoginRequests().selectedCharacterIndex = static_cast<std::int16_t>(slot);
                 // CUN01：连接阶段已校验索引；服务器记录保留地址映射前的名称。

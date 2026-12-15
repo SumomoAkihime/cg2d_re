@@ -55,20 +55,26 @@ ImeRuntimeState::~ImeRuntimeState()
     std::free(candidateList);
 }
 
-static bool CancelSessionIme(session::ClientSession& session) noexcept
+bool CancelSessionIme(session::ClientSession& session) noexcept
 {
     auto& ime = session.UiFrame().ime;
     const HIMC context = reinterpret_cast<HIMC>(ime.context);
     if (context == nullptr) return false;
-    const bool hasComposition = !ime.composition.empty()
-        || ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0) > 0;
+    // 候选和预编辑快照可能落后于系统，已结束的输入不再要求取消成功。
+    const auto compositionBytes = [&] { return ImmGetCompositionStringW(context, GCS_COMPSTR, nullptr, 0); };
+    const auto stillComposing = [&] {
+        const LONG bytes = compositionBytes();
+        return bytes > 0 || (bytes == IMM_ERROR_GENERAL && !ime.composition.empty());
+    };
+    const bool hasComposition = stillComposing();
     if (hasComposition
-        && ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0) == FALSE) {
+        && ImmNotifyIME(context, NI_COMPOSITIONSTR, CPS_CANCEL, 0) == FALSE && stillComposing()) {
         return false;
     }
     // 取消可能同步派发关闭通知；重读所属候选指针，不重复释放旧快照。
     if (ime.candidateList != nullptr
-        && ImmNotifyIME(context, NI_CLOSECANDIDATE, 0, 0) == FALSE) {
+        && ImmNotifyIME(context, NI_CLOSECANDIDATE, 0, 0) == FALSE
+        && ImmGetCandidateListW(context, 0, nullptr, 0) != 0) {
         return false;
     }
     ime.composition.clear();
@@ -89,7 +95,12 @@ bool AssociateSessionIme(session::ClientSession& session) noexcept
         if (!CancelSessionIme(*previousSession)) return false;
     }
     const HIMC previous = ImmAssociateContext(reinterpret_cast<HWND>(gLegacyWindow), context);
-    if (ReadWindowImeContext() != context) return false;
+    if (ReadWindowImeContext() != context) {
+        if (previous != nullptr && ReadWindowImeContext() == nullptr) {
+            ImmAssociateContext(reinterpret_cast<HWND>(gLegacyWindow), previous);
+        }
+        return false;
+    }
     if (!gWindowDefaultImeContextCaptured) {
         gWindowDefaultImeContext = previous;
         gWindowDefaultImeContextCaptured = true;

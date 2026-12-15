@@ -1,6 +1,8 @@
 #pragma once
 
+#include <array>
 #include <cstdint>
+#include <span>
 #include <string_view>
 
 namespace cg::network {
@@ -82,5 +84,30 @@ std::int32_t ProcessCharacterSlot_461B30(
     network::CgConnection& connection,
     std::uint32_t slot,
     std::int32_t mode);
+
+
+// 按当前版本可选的原角色形象范围及默认版本。
+int DefaultCharacterFamily(network::CgConnection& connection);
+int MaximumCharacterFamily(network::CgConnection& connection);
+bool CharacterAppearanceAvailable(network::CgConnection& connection, int family, int character);
+
+struct CharacterCreationForm {
+    std::wstring_view name;
+    std::array<std::uint8_t, 5> attributes;
+    std::array<std::uint8_t, 4> elements;
+    int family;
+    int character;
+    int variant;
+    int style;
+    int color;
+};
+
+enum class CreationFormResult { Queued, Unavailable, InvalidAppearance, InvalidName, DuplicateName };
+bool BeginCharacterCreation(network::CgConnection& connection, std::uint32_t slot);
+std::span<const std::wstring_view> CharacterEntryNotice(network::CgConnection& connection);
+bool CharacterEntryNoticeReady(network::CgConnection& connection);
+bool ConfirmCharacterEntry(network::CgConnection& connection, std::uint32_t slot);
+CreationFormResult ConfirmCharacterCreation(
+    network::CgConnection& connection, std::uint32_t slot, const CharacterCreationForm& form);
 
 } // namespace cg::character_select

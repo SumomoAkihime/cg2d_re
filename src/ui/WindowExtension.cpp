@@ -175,6 +175,7 @@ bool CloseTopmostNonDefaultWindow(session::ClientSession& session)
     UIWindowInstance* target = nullptr;
     const auto consider = [&](UIWindowInstance& window) {
         if ((window.state & WIN_STATE_CLOSE) || window.scriptHidden
+            || WindowRuntime_HidesHudWindow(session, window.id)
             || (window.category & (1 | 2 | 4 | 8)) == 0) return;
         if (!target || IsWindowAbove(state, window, *target)) target = &window;
     };
@@ -236,7 +237,9 @@ void PrepareWindowFrame(session::ClientSession& session)
 
     int nextFocus = -1;
     const auto track = [&](UIWindowInstance& window) {
-        if (window.state & WIN_STATE_CLOSE) return;
+        if ((window.state & WIN_STATE_CLOSE) || window.scriptHidden
+            || WindowRuntime_HidesHudWindow(session, window.id)
+            || (window.id >= WIN_MAX && !(window.state & WIN_STATE_ACTIVE))) return;
         if (!state.windowOrder.contains(window.id)) state.windowOrder[window.id] = ++state.orderSequence;
         if (window.state & WIN_STATE_FOCUS) {
             state.windowOrder[window.id] = ++state.orderSequence;
@@ -262,9 +265,11 @@ std::vector<ScheduledWindow> MergeWindowOrder(session::ClientSession& session, i
     auto& windows = detail::WindowRuntime_Windows(session);
     std::vector<ScheduledWindow> result;
     for (int i = 0; i < nativeCount; ++i)
-        if (!windows[i]->scriptHidden) result.push_back({windows[i]->id, windows[i], {}});
+        if (!windows[i]->scriptHidden && !WindowRuntime_HidesHudWindow(session, windows[i]->id))
+            result.push_back({windows[i]->id, windows[i], {}});
     for (const auto& entry : state.windows) {
-        if (!(entry->window.state & WIN_STATE_CLOSE) && (entry->window.state & WIN_STATE_ACTIVE))
+        if (!(entry->window.state & WIN_STATE_CLOSE) && (entry->window.state & WIN_STATE_ACTIVE)
+            && !WindowRuntime_HidesHudWindow(session, entry->window.id))
             result.push_back({entry->window.id, &entry->window, entry});
     }
     std::stable_sort(result.begin(), result.end(), [&state](const auto& a, const auto& b) {
@@ -275,11 +280,14 @@ std::vector<ScheduledWindow> MergeWindowOrder(session::ClientSession& session, i
 
 void FinishWindowFrame(session::ClientSession& session)
 {
-    script::LuaProcessWinMgrKeyPress(session);
+    const bool tactical = WindowRuntime_UsesTacticalHud(session);
+    if (!tactical) script::LuaProcessWinMgrKeyPress(session);
     WindowRuntime_EndPointerDragFrame(session);
     WindowConsumeMouseWheelDelta(session);
-    script::AutoBattleProc(session);
-    script::CopilotProc(session);
+    if (!tactical) {
+        script::AutoBattleProc(session);
+        script::CopilotProc(session);
+    }
 }
 
 void ShutdownExtensionWindows(session::ClientSession& session)

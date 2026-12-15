@@ -2,6 +2,7 @@
 
 #include "GraphicDxCacheState.hpp"
 #include "LegacyTextureDrawing.hpp"
+#include "cg/render/PngImage.hpp"
 
 #include <span>
 
@@ -18,6 +19,10 @@ struct PngImageBatch {
     TextureRectangle source;
     TextureRectangle destination;
     std::uint32_t color;
+    PngImageStyle style {};
+    PngRectangle clip {};
+    bool styled = false;
+    bool clipActive = false;
     std::int32_t graphicIndex = -1; // BMUI01：资源缩略图在消费时装载调色板，普通像素图为-1。
 };
 

@@ -81,7 +81,8 @@ static_assert(offsetof(GraphicInfoRecord, mapNo) == 0x24);
 // RAC01：原SeqNo只作查询键，记录紧凑存储；发布后借用地址稳定至Clear。
 class GraphicInfoTable final {
 public:
-    void Assign(std::vector<GraphicInfo> records, std::size_t indexCount);
+    void Assign(std::vector<GraphicInfo> records, std::size_t indexCount, bool alreadyRetained = false);
+    std::int32_t IndexOf(std::uint32_t index) const noexcept;
     const GraphicInfo* Find(std::uint32_t index) const noexcept;
     const GraphicInfo& operator[](std::uint32_t index) const noexcept;
     explicit operator bool() const noexcept { return !indices_.empty(); }

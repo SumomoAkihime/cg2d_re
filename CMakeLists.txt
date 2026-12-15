@@ -110,6 +110,11 @@ add_library(cg2d_re_lz4 STATIC 3rd/lz4/lib/lz4.c)
 target_include_directories(cg2d_re_lz4 PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/3rd/lz4/lib")
 target_compile_options(cg2d_re_lz4 PRIVATE /utf-8)
 
+# facebook/zstd v1.5.7 (f8745da6)，仅用官方 build/single_file_libs 生成的解码器。
+add_library(cg2d_re_zstd STATIC 3rd/zstd/zstddeclib.c)
+target_include_directories(cg2d_re_zstd PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/3rd/zstd")
+target_compile_options(cg2d_re_zstd PRIVATE /utf-8)
+
 # LUM01：使用随仓的 x64 静态库。该归档导出 ROLLING 版本符号，头文件从同仓模板生成。
 set(cg2d_re_luajit_dir "${CMAKE_CURRENT_SOURCE_DIR}/3rd/luajit")
 set(cg2d_re_luajit_include_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/luajit")
@@ -127,7 +132,10 @@ target_include_directories(cg2d_re_luajit_prebuilt INTERFACE
 
 set(cg2d_re_core_sources
     src/text/Encoding.cpp
-        src/resource/ResourcePaths.cpp
+    src/resource/ResourcePaths.cpp
+    src/resource/BinInput.cpp
+    src/resource/RuntimeGraphic.cpp
+    src/resource/RuntimeAnimation.cpp
     src/resource/GraphicDecode.cpp
     src/resource/GraphicInfo.cpp
     src/resource/AnimationRuntime.cpp
@@ -139,7 +147,12 @@ set(cg2d_re_core_sources
     src/render/Font.cpp
     src/render/GraphicCacheState.cpp
     src/render/GraphicDxCache.cpp
+    src/render/IndexedSpriteAtlas.cpp
+    src/render/HdSprites.cpp
+    src/render/SceneTextureUploads.cpp
     src/render/PngImage.cpp
+    src/render/SpatialRenderer.cpp
+    src/render/SpatialEffects.cpp
     src/render/Canvas.cpp
     src/render/GraphicPaletteCache.cpp
     src/render/RendererResources.cpp
@@ -308,6 +321,8 @@ set(cg2d_re_startup_sources
     src/ui/windows/WindowShopChoice.cpp
     src/ui/windows/WindowShortcutBar.cpp
     src/ui/windows/WindowSkill.cpp
+    src/ui/windows/WindowTacticalMenus.cpp
+    src/ui/windows/WindowArcane.cpp
     src/ui/windows/WindowSkillResult.cpp
     src/ui/windows/WindowSpectator.cpp
     src/ui/windows/WindowStall.cpp
@@ -322,6 +337,17 @@ set(cg2d_re_startup_sources
     src/network/NetworkRuntime.cpp
     src/network/CgConnection.cpp
     src/tactical/TacticalBattle.cpp
+    src/tactical/TacticalControl.cpp
+    src/tactical/TacticalSkillMenu.cpp
+    src/tactical/Arcane.cpp
+    src/tactical/SoraPresentation.cpp
+    src/tactical/CraftPresentation.cpp
+    src/tactical/CraftTimeline.cpp
+    src/tactical/CraftEffects.cpp
+    src/tactical/SpatialPresentation.cpp
+    src/tactical/SpatialModel.cpp
+    src/tactical/SpatialParticles.cpp
+    src/tactical/StatusPresentation.cpp
     src/tactical/TacticalProtocol.cpp
     src/ui/TacticalBattleControls.cpp
     src/world/TacticalBattleView.cpp
@@ -367,6 +393,9 @@ set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/FixedMusic.rc" PROPERTI
 add_executable(cg2d_re_client WIN32
     ${cg2d_re_core_sources}
     ${cg2d_re_startup_sources}
+    src/automation/ClientAutomation.cpp
+    src/automation/FrameCapture.cpp
+    src/automation/GameAutomation.cpp
     src/render/SdlPresenter.cpp
     src/platform/ClientEntry.cpp
     "${CMAKE_CURRENT_BINARY_DIR}/FixedMusic.rc"
@@ -387,13 +416,40 @@ set_source_files_properties(${cg2d_re_startup_sources} src/platform/ClientEntry.
 # 保留原 sprintf/fopen 的行为；有效缓冲区等调用前提在各还原接口中记录。
 target_compile_definitions(cg2d_re_client PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(cg2d_re_client PRIVATE
-    cg2d_re_lz4 cg2d_re_luajit_prebuilt cg2d_re_tmd
+    cg2d_re_lz4 cg2d_re_zstd cg2d_re_luajit_prebuilt cg2d_re_tmd
     SDL3::SDL3-static SDL3_mixer::SDL3_mixer-static yaml-cpp::yaml-cpp
+    d3d11 dxgi
     user32 shell32 gdi32 gdiplus windowscodecs shlwapi imm32
-    ws2_32 winmm iphlpapi ole32 bcrypt dbghelp wininet dnsapi)
+    ws2_32 winmm iphlpapi ole32 bcrypt dbghelp wininet dnsapi advapi32)
+# 首批三维魔法的着色器随普通客户端构建，运行时无需编译器 DLL。
+file(GLOB cg2d_fxc_directories LIST_DIRECTORIES true
+    "C:/Program Files (x86)/Windows Kits/10/bin/*/x64")
+list(SORT cg2d_fxc_directories COMPARE NATURAL ORDER DESCENDING)
+find_program(CG2D_FXC NAMES fxc.exe HINTS
+    "$ENV{WindowsSdkDir}/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
+    ${cg2d_fxc_directories}
+    "C:/Program Files (x86)/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64"
+    REQUIRED)
+set(cg2d_spatial_generated "${CMAKE_CURRENT_BINARY_DIR}/generated/spatial")
+file(MAKE_DIRECTORY "${cg2d_spatial_generated}")
+function(cg2d_spatial_shader name entry profile symbol)
+    set(output "${cg2d_spatial_generated}/Spatial${name}Shader.h")
+    add_custom_command(OUTPUT "${output}"
+        COMMAND "${CG2D_FXC}" /nologo /O3 /T "${profile}" /E "${entry}"
+            /Vn "${symbol}" /Fh "${output}" "${CMAKE_CURRENT_SOURCE_DIR}/src/render/SpatialEffect.hlsl"
+        DEPENDS src/render/SpatialEffect.hlsl VERBATIM)
+    target_sources(cg2d_re_client PRIVATE "${output}")
+endfunction()
+cg2d_spatial_shader(Vertex VSMain vs_4_0 gSpatialVS)
+cg2d_spatial_shader(Pixel PSMain ps_4_0 gSpatialPS)
+cg2d_spatial_shader(Additive PSAdditive ps_4_0 gSpatialAddPS)
+cg2d_spatial_shader(Multiply PSMultiply ps_4_0 gSpatialMulPS)
+set_property(SOURCE src/render/SpatialRenderer.cpp APPEND PROPERTY
+    INCLUDE_DIRECTORIES "${cg2d_spatial_generated}")
+
 # LUM01：预编译LuaJIT使用Release静态CRT；参与客户端链接的源码目标在Debug也须匹配/MT。
 # 保留各配置的调试信息与优化设置；SDL静态目标已在其子目录作用域匹配/MT。
-set_target_properties(cg2d_re_client cg2d_re_lz4 yaml-cpp
+set_target_properties(cg2d_re_client cg2d_re_lz4 cg2d_re_zstd yaml-cpp
     PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 # 保留链接映射及EXE导出符号，仅停止生成额外的导入库／导出描述文件。
 target_link_options(cg2d_re_client PRIVATE /NOIMPLIB /NOEXP
@@ -457,7 +513,7 @@ target_compile_options(cg2d_re_midi_to_wav PRIVATE /GR- /utf-8 /W4)
 target_link_libraries(cg2d_re_midi_to_wav PRIVATE SDL3::SDL3-static)
 set_target_properties(cg2d_re_midi_to_wav PROPERTIES MSVC_RUNTIME_LIBRARY MultiThreaded)
 
-# 业务开关覆盖全部自有目标，不传播至SDL、yaml-cpp和LZ4，避免切换时重编依赖。
+# 业务开关覆盖全部自有目标，不传播至SDL、yaml-cpp、LZ4和Zstd，避免切换时重编依赖。
 foreach(cg2d_re_target IN ITEMS cg2d_re_client cg2d_re_midi_to_wav)
     target_compile_definitions(${cg2d_re_target} PRIVATE
         "$<$<BOOL:${TAOMOLI}>:TAOMOLI>"

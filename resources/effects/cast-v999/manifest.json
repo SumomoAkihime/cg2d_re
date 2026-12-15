@@ -1,0 +1,73 @@
+{
+  "format": 1,
+  "source_archive": {
+    "filename": "v999.rar",
+    "sha256": "290f05a25e0cc851c963cadcb040549d2df2d463bf4ac137de87aba3f029e52d"
+  },
+  "graphic_info_records": 513,
+  "graphic_info_original_sha256": "e74471ec4f06c8879f42c444a21c1913a49e83771302cb4f149470beaccc9baf",
+  "graphic_info_deployed_sha256": "510baa8ab0242bf838d2c0cc6124f29bf0997b5ba4643d908a2a29b91d73d337",
+  "disabled_map_nos": [
+    60074,
+    60075,
+    60076,
+    88888,
+    99999,
+    244290,
+    244291,
+    244292,
+    244293,
+    244306,
+    640134,
+    640135,
+    640136,
+    640186,
+    640187,
+    640188,
+    640213,
+    640214,
+    641500,
+    641501,
+    641502,
+    641503,
+    641504
+  ],
+  "anime_nos": [
+    210060,
+    210061,
+    210062,
+    210063,
+    210064,
+    210065,
+    210066,
+    210067,
+    210068,
+    210069,
+    210100,
+    210101,
+    210102,
+    210103,
+    210104
+  ],
+  "default_anime_no": 210100,
+  "files": {
+    "Graphic_v999.bin": {
+      "size": 37480417,
+      "sha256": "f18afb5a2ecde7467418092776f6c6689d623bd0193ed932c41c7ed55cc315ce"
+    },
+    "Anime_v999.bin": {
+      "size": 5080,
+      "sha256": "d9e73c644b4d1e409236d509a8fc25623bf7246dd8606ac8cc698d3240875c13"
+    },
+    "AnimeInfo_v999.bin": {
+      "size": 180,
+      "sha256": "b2963542ee7fe231742929fc60f21a0bdc40b35c787c3512256c0369f2ffffcf"
+    },
+    "GraphicInfo_v999.bin": {
+      "size": 20520,
+      "sha256": "510baa8ab0242bf838d2c0cc6124f29bf0997b5ba4643d908a2a29b91d73d337"
+    }
+  },
+  "base_config_sha256": "f3ca367d6f1214a4b20af251677b8826d7875c654f3fb6180fc8ca61416e7e5e",
+  "project_config_sha256": "ed18b9fa15953b3b13be469784b0b8ee067ab6ea17166f0c735c875a5647786f"
+}

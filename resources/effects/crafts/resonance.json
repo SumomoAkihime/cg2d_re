@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": 97024,
+  "label": "四象共鸣",
+  "duration": 2260,
+  "impact": 1420,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "cast"},
+    {"at": 275, "forward": 0, "side": -0.06, "lift": 2, "pose": "cast"},
+    {"at": 635, "forward": 0, "side": 0.06, "lift": 5, "pose": "cast"},
+    {"at": 867, "forward": 0, "side": 0, "lift": 3, "pose": "cast"},
+    {"at": 1180, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 2260, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.03, "shake": 0},
+    {"at": 305, "anchor": "actor", "zoom": 1.13, "shake": 0},
+    {"at": 754, "anchor": "actor", "zoom": 1.12, "shake": 0},
+    {"at": 1130, "anchor": "group", "zoom": 0.88, "shake": 0},
+    {"at": 1390, "anchor": "group", "zoom": 0.88, "shake": 0},
+    {"at": 1443, "anchor": "group", "zoom": 0.92, "shake": 1.7},
+    {"at": 1560, "anchor": "group", "zoom": 0.91, "shake": 0},
+    {"at": 2260, "anchor": "group", "zoom": 0.95, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 0, "end": 1620, "shape": "veil", "anchor": "origin", "trigger": "always", "count": 1, "size": 1, "angle": 0, "color": "302A2239"},
+    {"begin": 34, "end": 975, "shape": "prism", "anchor": "actor", "trigger": "always", "count": 4, "size": 35, "angle": 0, "color": "F4FFFFFF"},
+    {"begin": 755, "end": 1085, "shape": "burst", "anchor": "actor", "trigger": "always", "count": 6, "size": 31, "angle": 27, "color": "BDFFFFFF"},
+    {"begin": 1125, "end": 1950, "shape": "pillar", "anchor": "group", "trigger": "always", "count": 1, "size": 24, "angle": 0, "color": "D9FFFFFF"},
+    {"begin": 1420, "end": 2105, "shape": "ripple", "anchor": "group", "trigger": "hit", "count": 2, "size": 39, "angle": 0, "color": "D4FFFFFF"},
+    {"begin": 1420, "end": 1798, "shape": "burst", "anchor": "group", "trigger": "hit", "count": 6, "size": 31, "angle": 18, "color": "D6FFFFFF"}
+  ],
+  "sounds": [
+    {"at": 92, "id": 133, "anchor": "actor", "trigger": "always"},
+    {"at": 765, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 1420, "id": 143, "anchor": "group", "trigger": "hit"}
+  ]
+}

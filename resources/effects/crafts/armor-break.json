@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "id": 97008,
+  "label": "凿甲",
+  "duration": 1080,
+  "impact": 590,
+  "title": [20, 365],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 168, "forward": -0.1, "side": -0.16, "lift": 0, "pose": "ready"},
+    {"at": 304, "forward": -0.07, "side": -0.14, "lift": 0, "pose": "rush"},
+    {"at": 423, "forward": 0.2, "side": -0.09, "lift": 5, "pose": "strike"},
+    {"at": 590, "forward": 0.48, "side": 0.08, "lift": 0, "pose": "strike"},
+    {"at": 667, "forward": 0.46, "side": 0.09, "lift": 0, "pose": "strike"},
+    {"at": 786, "forward": 0.36, "side": 0.06, "lift": 0, "pose": "rush"},
+    {"at": 960, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 1080, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1, "shake": 0},
+    {"at": 286, "anchor": "actor", "zoom": 1.12, "shake": 0},
+    {"at": 485, "anchor": "actor", "zoom": 1.04, "shake": 0},
+    {"at": 572, "anchor": "target", "zoom": 1.1, "shake": 0},
+    {"at": 603, "anchor": "target", "zoom": 1.07, "shake": 2.7},
+    {"at": 688, "anchor": "target", "zoom": 1.06, "shake": 0},
+    {"at": 947, "anchor": "target", "zoom": 1, "shake": 0},
+    {"at": 1080, "anchor": "target", "zoom": 1, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 111, "end": 471, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 36, "angle": 0, "color": "EEC87638"},
+    {"begin": 395, "end": 611, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 4, "size": 40, "angle": 0, "color": "CDC48750"},
+    {"begin": 475, "end": 707, "shape": "slash", "anchor": "target", "trigger": "always", "count": 2, "size": 49, "angle": 77, "color": "DBF8C17C"},
+    {"begin": 590, "end": 831, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 9, "size": 44, "angle": 21, "color": "FFE8A253"},
+    {"begin": 684, "end": 1068, "shape": "armor", "anchor": "triggers", "trigger": "always", "count": 1, "size": 26, "angle": 0, "color": "FFFF792E"}
+  ],
+  "sounds": [
+    {"at": 396, "id": 210, "anchor": "actor", "trigger": "always"},
+    {"at": 590, "id": 133, "anchor": "target", "trigger": "hit"},
+    {"at": 733, "id": 143, "anchor": "triggers", "trigger": "always"}
+  ]
+}

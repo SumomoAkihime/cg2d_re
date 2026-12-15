@@ -2,11 +2,15 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/core/m_log.hpp"
 #include "cg/platform/KeyState.hpp"
+#include "cg/tactical/Arcane.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/scene/login/LoginRequest.hpp"
 #include "../scene/login/LoginSavedState.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "WindowRuntimeInternal.hpp"
+#include "WindowComponentHost.hpp"
 #include "WindowComponents.hpp"
 #include "../script/LuaUI.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
@@ -442,14 +446,16 @@ static std::array<WindowDragPrototype, 42> gDragPrototypes {{
 }};
 
 // 原54EFE8的71项S8类别及扩展窗口；仅作为新建原生窗口的category初值。
-static constexpr std::array<std::int8_t, kWindowCount> kWindowCategories {
+static constexpr auto kWindowCategories = std::to_array<std::int8_t>({
     0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 4, 1, 1, 1, 1, 1,
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 8, 8, 8, 8, 8,
     8, 4, 4, 0, 1, 2, 2, 0, 1, 2, 4, 2, 2, 2, 2, 2,
     1, 1, 2, 4, 2, 2, 2, 1, 2, 0, 1, 1, 1, 1, 1, 1,
     1, 1, 1, 2, 2, 2, 2, 4, // 大地图与小地图同为4类，入口关闭其它非默认窗口。
     1, // 72：宠物装备与其它宠物详情页同类。
-};
+    4, // 73：个人星盘与普通背包共存；工房模式在开窗时设置类别。
+});
+static_assert(kWindowCategories.size() == kWindowCount);
 
 static constexpr std::array<std::int32_t, 52> kNumberDigitImages54F0D8 { // 原常量参考：0x0054F0D8。
     243300, 243310, 243320, 243330, 243340, 243350, 243360,
@@ -484,7 +490,7 @@ static std::array<std::int32_t, 4> gNumberAdvancesD67AC4 {}; // 原全局：0x00
 
 
 // 原71槽逐项绑定；下标仅用于静态初始化，不是对象句柄。
-static std::array<WindowDragPrototype*, kWindowCount> gWindowDragPrototypes57C24C { // 原全局：0x0057C24C。
+static auto gWindowDragPrototypes57C24C = std::to_array<WindowDragPrototype*>({ // 原全局：0x0057C24C。
     &gDragPrototypes[41], // 0
     &gDragPrototypes[41],
     &gDragPrototypes[41],
@@ -558,7 +564,9 @@ static std::array<WindowDragPrototype*, kWindowCount> gWindowDragPrototypes57C24
     &gDragPrototypes[33], // 70
     &gDragPrototypes[41], // 71：标题及地图拖动由大地图元素回调区分。
     &gDragPrototypes[8], // 72：沿用宠物详情页的标题拖动区域。
-};
+    &gDragPrototypes[41], // 73：奥术星盘使用现有零矩形原型。
+});
+static_assert(gWindowDragPrototypes57C24C.size() == kWindowCount);
 
 // PSF01：记录不持有窗口，回调退出后按ID/代次复查；离开当前窗口调度即失效。
 struct WindowPagePresentation {
@@ -1122,23 +1130,24 @@ static void WindowItemDrag_Handle(
     }
     static_cast<void>(platform::RequestCursorState_506DE0(session, 1, 0));
     const std::int32_t drawKind = WindowItem_ClassifyItemSlot(sourceIndex);
-    std::int32_t imageNo;
+    const world::PlayerItemRecord* drawingItem=nullptr;
+    std::int32_t storageImage=0;
     const render::GraphicDescriptor16* drawDescriptor;
     if (drawKind == 1) {
         const std::int8_t mode = std::bit_cast<std::int8_t>(WindowRuntime_Settings(session).inventoryActorSelection);
         drawDescriptor = &descriptor;
         if (mode > 0) {
-            imageNo = (*session.WorldScene().petRecords)[
-                WindowItemSelector_ReadSelectedPet(&inventory.normalSelector)].items6E4[sourceIndex].imageNo;
+            drawingItem = &(*session.WorldScene().petRecords)[
+                WindowItemSelector_ReadSelectedPet(&inventory.normalSelector)].items6E4[sourceIndex];
         } else {
-            imageNo = session.WorldScene().playerItems[sourceIndex].imageNo;
+            drawingItem = &session.WorldScene().playerItems[sourceIndex];
         }
     } else if (drawKind == 2) {
         drawDescriptor = &descriptor;
-        imageNo = session.WorldScene().playerItems[sourceIndex].imageNo;
+        drawingItem = &session.WorldScene().playerItems[sourceIndex];
     } else if (drawKind == 3) {
         drawDescriptor = &descriptor;
-        imageNo = storage.groups[0].items[sourceIndex - 100].imageNo;
+        storageImage = storage.groups[0].items[sourceIndex - 100].imageNo;
     } else {
         return;
     }
@@ -1146,7 +1155,8 @@ static void WindowItemDrag_Handle(
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseY);
     const std::int32_t x =
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseX);
-    static_cast<void>(cg::render::DrawGraphic(x, y, 230, imageNo, 0, drawDescriptor));
+    if(drawingItem)static_cast<void>(cg::render::DrawItemIcon(*drawingItem, x, y, 230, drawDescriptor));
+    else static_cast<void>(cg::render::DrawGraphic(x, y, 230, storageImage, 0, drawDescriptor));
 }
 
 // IDE01：原九条；mode S32先写再真实kind2调用/结果透传，正确正文保，十三父/owner/运行待。
@@ -1965,8 +1975,8 @@ static void WindowItemSelector_DrawTooltip(WindowInstance* callbackWindow, Windo
                 static_cast<void>(cg::render::DrawGraphic(
                     left + 129, top + 117, 223, 22739, 0, &state->descriptors3B8[2]));
             }
-            static_cast<void>(cg::render::DrawGraphic(
-                left + 24, top + 24, 223, item->imageNo, 0, &state->descriptors3B8[1]));
+            static_cast<void>(cg::render::DrawItemIcon(
+                *item, left + 24, top + 24, 223, &state->descriptors3B8[1]));
         } else {
             reinterpret_cast<unsigned char*>(&state->descriptors3B8[2].color)[3] = 5 * state->hoverCount3A8 >= 256
                 ? 0xFF : static_cast<std::uint8_t>(
@@ -1975,8 +1985,8 @@ static void WindowItemSelector_DrawTooltip(WindowInstance* callbackWindow, Windo
                 static_cast<void>(cg::render::DrawGraphic(
                     left + 129, top + 117, 223, 22739, 0, &state->descriptors3B8[2]));
             }
-            static_cast<void>(cg::render::DrawGraphic(
-                left + 24, top + 24, 223, item->imageNo, 0, &state->descriptors3B8[2]));
+            static_cast<void>(cg::render::DrawItemIcon(
+                *item, left + 24, top + 24, 223, &state->descriptors3B8[2]));
         }
     }
     static_cast<void>(cg::render::DrawGraphic(
@@ -2426,6 +2436,7 @@ bool WindowItemSelector_HandlePlayerAttributes(WindowInstance* callbackWindow, W
     std::int32_t y = 58;
     std::wstring buffer;
     for (const AttributeDisplay& attribute : attributes) {
+        if(attribute.index>=14 && attribute.index<=19 && tactical::UnifiedAilmentsActive(*callbackWindow->ownerSession))continue;
         if (lines >= 14) {
             break;
         }
@@ -2455,7 +2466,8 @@ bool WindowItemSelector_HandlePlayerAttributes(WindowInstance* callbackWindow, W
 }
 
 // 原函数：0x0048B1A0。
-std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, const std::int32_t index, const std::int32_t page)
+std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, const std::int32_t index,
+    const std::int32_t page, const world::PlayerItemRecord* playerItem)
 {
     auto& inventory = session.UiFrame().native.inventory;
     auto& interaction = session.UiFrame().native.interaction;
@@ -2473,13 +2485,13 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
     }
     const std::int8_t mode = std::bit_cast<std::int8_t>(WindowRuntime_Settings(session).inventoryActorSelection);
     interaction.tooltipSource = index;
-    const bool petEquipment = mode > 0 && index < 6;
-    const world::PlayerItemRecord* record;
+    const bool petEquipment = !playerItem && mode > 0 && index < 6;
+    const world::PlayerItemRecord* record = playerItem;
     if (petEquipment) {
         const std::int32_t petIndex = WindowItemSelector_ReadSelectedPet(&inventory.normalSelector);
         const std::int32_t itemIndex = interaction.tooltipSource;
         record = &(*session.WorldScene().petRecords)[petIndex].items6E4[itemIndex];
-    } else {
+    } else if (!record) {
         record = &session.WorldScene().playerItems[index];
     }
     const std::uint16_t flags = record->flags;
@@ -2494,6 +2506,14 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
     }
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
+    // 耐久属于魔晶实例，不改写原物品说明；银行、宠物和战斗副本不借用人物当前页。
+    if (!playerItem && record->itemType == 240) {
+        if (const auto* crystal = arcane::InventoryCrystal(session, index)) {
+            const auto footer = arcane::DurabilityText(*crystal);
+            return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8,
+                footer.c_str(), crystal->durability && crystal->enabled ? 4 : 7);
+        }
+    }
     return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0);
 }
 
@@ -3018,12 +3038,27 @@ static void WindowRuntime_ProcessShortcuts(session::ClientSession& session)
     auto& chatWindow = session.UiFrame().native.chat;
     if ((platform::ReadSessionKeyState(session, 0x1B) & 4u) != 0) {
         session.UiFrame().keyStates[0x1B] &= static_cast<std::uint8_t>(~4u);
-        if (script::CloseTopmostNonDefaultWindow(session)) {
+        if(auto* arcane=WindowRuntime_States(session)[WindowId_Arcane].window) {
+            arcane->state|=0x8000u;
+            session.TacticalProtocol().arcane.openRequested=false;
+        } else if (script::CloseTopmostNonDefaultWindow(session)) {
             static_cast<void>(audio::PlaySe_52C450(session, 57, 320));
+        } else if (WindowRuntime_UsesTacticalHud(session) && session.UiFrame().tacticalHud.chatExpanded) {
+            WindowRuntime_ToggleTacticalChat(session);
         } else {
             WindowRuntime_ToggleShortcutWindow(session, WindowId_Settings);
         }
         return;
+    }
+    if (WindowRuntime_UsesTacticalHud(session)) {
+        if ((platform::ReadSessionKeyState(session, 0x10) & 2u) != 0
+            && (platform::ReadSessionKeyState(session, 0x24) & 4u) != 0) {
+            WindowRuntime_ToggleTacticalChat(session);
+        }
+        return;
+    }
+    if((platform::ReadSessionKeyState(session,0x11)&2u)!=0&&(platform::ReadSessionKeyState(session,0x4F)&4u)!=0) {
+        WindowArcane_Open(session);return;
     }
     const std::int32_t mode = WindowRuntime_Settings(session).hotkeyLayoutMode;
     if (mode != 0 && mode != 1) {
@@ -4393,6 +4428,242 @@ void WindowRuntime_QueuePagePresentation(const WindowInstance& source, const Win
 
 // 窗口函数实现。
 
+bool WindowRuntime_UsesTacticalHud(session::ClientSession& session) noexcept
+{
+    return session.WorldScene().sceneType == 9 && (session.Tactical().Active() || session.Tactical().view);
+}
+
+bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t id) noexcept
+{
+    if (!WindowRuntime_UsesTacticalHud(session)) return false;
+    switch (id) {
+    case WindowId_StatusBar:
+    case WindowId_CompactStatusBar:
+    case WindowId_CollapsedStatusBar:
+    case WindowId_ShortcutBar:
+    case WindowId_CollapsedShortcutBar:
+    case WindowId_PlayerProfile:
+    case WindowId_PetList:
+    case WindowId_PetDetail:
+    case WindowId_PetAttributes:
+    case WindowId_PetSkills:
+    case WindowId_Arcane:
+    case WindowId_PetEquipment:
+    case WindowId_MiniMap:
+    case WindowId_BigMap:
+    case WindowId_TimerNotice:
+    case 80001: // Lua 高级功能。
+        return true;
+    case WindowId_Chat:
+    case WindowId_CompactChat:
+        return !session.UiFrame().tacticalHud.chatExpanded;
+    default:
+        return false;
+    }
+}
+
+static WindowElementRef CurrentInputElement(session::ClientSession& session)
+{
+    const auto& frame = session.UiFrame();
+    if (!frame.inputState.currentContext || !frame.native.pointer.focusedElementData) return {};
+    if (auto* element = WindowRuntime_ResolveElement(frame.focusedInput);
+        element && element->type == WindowElementType_Input && element->data.input
+        && element->data.input == frame.native.pointer.focusedElementData
+        && element->data.input->context == frame.inputState.currentContext) return frame.focusedInput;
+    for (auto* window : detail::WindowRuntime_Windows(session)) {
+        if (!window || (window->state & component_detail::WIN_STATE_CLOSE)) continue;
+        WindowElementCursor cursor(*window);
+        while (auto* element = cursor.next()) {
+            if (element->type == WindowElementType_Input && element->data.input
+                && element->data.input == frame.native.pointer.focusedElementData
+                && element->data.input->context == frame.inputState.currentContext)
+                return WindowRuntime_ElementRef(*element);
+        }
+    }
+    return {};
+}
+
+static void ClearHudInput(session::ClientSession& session)
+{
+    auto& frame = session.UiFrame();
+    if (!frame.ime.composition.empty() || frame.ime.candidateList)
+        static_cast<void>(platform::CancelSessionIme(session));
+    if (auto* element = WindowRuntime_ResolveElement(frame.focusedInput)) WindowRuntime_BlurElement(*element);
+    frame.focusedInput = {};
+    frame.native.pointer.focusedElementData = nullptr;
+    input::SetContext_44B330(session, nullptr);
+}
+
+static bool RestoreHudInput(session::ClientSession& session, const WindowElementRef& ref)
+{
+    auto* element = WindowRuntime_ResolveElement(ref);
+    if (!element || element->type != WindowElementType_Input || !element->data.input
+        || !element->data.input->context || !WindowRuntime_IsElementInteractive(*element->owner, *element)) return false;
+    if (element->data.input->ownedInput) {
+        WindowElement_FocusInput(*element);
+    } else {
+        session.UiFrame().native.pointer.focusedElementData = element->data.input;
+        input::SetContext_44B330(session, element->data.input->context);
+    }
+    return true;
+}
+
+static void RestoreMapChatPosition(session::ClientSession& session)
+{
+    auto& hud = session.UiFrame().tacticalHud;
+    if (auto* chat = WindowRuntime_FindInstance(session, hud.chatWindow);
+        chat && chat->generation == hud.chatGeneration) {
+        chat->y = hud.chatOriginalY;
+        chat->state &= ~std::uint32_t{0x800};
+    }
+    hud.chatWindow = -1;
+}
+
+void detail::WindowRuntime_ToggleTacticalChat(session::ClientSession& session)
+{
+    auto& frame = session.UiFrame();
+    auto& hud = frame.tacticalHud;
+    if (!hud.active) return;
+    if (hud.chatExpanded) {
+        hud.chatExpanded = false;
+        frame.inputState.chatPanelVisible = 0;
+        RestoreMapChatPosition(session);
+        if (frame.inputState.currentContext == &frame.native.inputs.chat) {
+            ClearHudInput(session);
+            static_cast<void>(RestoreHudInput(session, hud.inputBeforeChat));
+        }
+        hud.inputBeforeChat = {};
+    } else {
+        const auto mode = WindowRuntime_Settings(session).chatMode;
+        auto* chat = WindowRuntime_FindInstance(session, mode == 1 ? WindowId_CompactChat : WindowId_Chat);
+        if (!chat || chat->scriptHidden || (chat->state & component_detail::WIN_STATE_CLOSE)) return;
+        hud.inputBeforeChat = CurrentInputElement(session);
+        hud.chatWindow = chat->id;
+        hud.chatGeneration = chat->generation;
+        hud.chatOriginalY = chat->y;
+        // 展开时让输入行留在棋盘内，原地图位置在收起或退战时立即归还。
+        const int maxY = std::max(0, tactical::TacticalPartyTop() - std::max(25, chat->height) - 4);
+        chat->y = std::clamp(chat->y, 0, maxY);
+        ClearHudInput(session);
+        hud.chatExpanded = true;
+        frame.inputState.chatPanelVisible = 1;
+        if (!WindowChat_RestoreInput(session)) {
+            hud.chatExpanded = false;
+            frame.inputState.chatPanelVisible = 0;
+            RestoreMapChatPosition(session);
+            static_cast<void>(RestoreHudInput(session, hud.inputBeforeChat));
+            hud.inputBeforeChat = {};
+            return;
+        }
+    }
+    static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
+}
+
+void WindowRuntime_SyncTacticalHud(session::ClientSession& session)
+{
+    auto& frame = session.UiFrame();
+    auto& hud = frame.tacticalHud;
+    const bool active = WindowRuntime_UsesTacticalHud(session);
+    if (hud.active != active) {
+        if (active) {
+            hud.active = true;
+            hud.mapChatPanelVisible = frame.inputState.chatPanelVisible;
+            hud.mapChatLogSuppressed = frame.inputState.chatLogSuppressed;
+            hud.mapChatFocused = frame.inputState.currentContext == &frame.native.inputs.chat;
+            hud.mapInput = CurrentInputElement(session);
+            if (const auto* focus = WindowRuntime_FindInstance(session, frame.extension.focusedWindow)) {
+                hud.mapFocusWindow = focus->id;
+                hud.mapFocusGeneration = focus->generation;
+            }
+            ClearHudInput(session);
+            frame.hoverText.clear();
+            frame.native.interaction.hoverTitle.clear();
+            frame.native.interaction.hoverObjectValue = 0;
+            frame.native.interaction.hoverTitleValue = 0;
+            frame.windowHasFocus = 0;
+        } else {
+            ClearHudInput(session);
+            RestoreMapChatPosition(session);
+            if (auto* focus = WindowRuntime_FindInstance(session, hud.mapFocusWindow);
+                focus && focus->generation == hud.mapFocusGeneration && !focus->scriptHidden
+                && !(focus->state & component_detail::WIN_STATE_CLOSE)
+                && (focus->id < component_detail::WIN_MAX || (focus->state & component_detail::WIN_STATE_ACTIVE)))
+                focus->state |= component_detail::WIN_STATE_FOCUS;
+            frame.inputState.chatPanelVisible = hud.mapChatPanelVisible;
+            frame.inputState.chatLogSuppressed = hud.mapChatLogSuppressed;
+            if (hud.mapChatFocused) {
+                static_cast<void>(detail::WindowChat_RestoreInput(session));
+            } else if (!RestoreHudInput(session, hud.mapInput) && hud.mapInput.winId >= 0) {
+                static_cast<void>(detail::WindowChat_RestoreInput(session));
+            }
+            hud = {};
+        }
+    }
+    if (!active) return;
+    frame.inputState.chatPanelVisible = hud.chatExpanded ? 1 : 0;
+    const auto hides = [&session](int id) { return WindowRuntime_HidesHudWindow(session, id); };
+    if (frame.extension.focusedWindow >= 0 && hides(frame.extension.focusedWindow))
+        frame.extension.focusedWindow = -1;
+    if (frame.extension.dragOwner >= 0 && hides(frame.extension.dragOwner)) {
+        if (auto extension = GetExtWindowById(session, frame.extension.dragOwner))
+            extension->dragMoving = false;
+        frame.extension.dragOwner = -1;
+    }
+    for (auto* window : detail::WindowRuntime_Windows(session)) {
+        if (window && hides(window->id)) window->state &= ~std::uint32_t{component_detail::WIN_STATE_FOCUS | 0x800};
+    }
+    if (frame.pointerDrag.windowId >= 0 && hides(frame.pointerDrag.windowId)) {
+        if (auto* window = WindowRuntime_FindInstance(session, frame.pointerDrag.windowId))
+            WindowRuntime_CancelPointerDrag(*window);
+    }
+    if (frame.native.pointer.focusWindowId > 0 && hides(frame.native.pointer.focusWindowId))
+        WindowDrag_Cancel(session);
+    if (frame.focusedInput.winId >= 0 && hides(frame.focusedInput.winId)) ClearHudInput(session);
+    if (!hud.chatExpanded && frame.inputState.currentContext == &frame.native.inputs.chat) ClearHudInput(session);
+}
+
+bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowInstance& window,
+    std::int32_t& left, std::int32_t& top, std::int32_t& right, std::int32_t& bottom) noexcept
+{
+    if (window.ownerSession != &session || window.scriptHidden || (window.state & component_detail::WIN_STATE_CLOSE)
+        || (window.id >= component_detail::WIN_MAX && !(window.state & component_detail::WIN_STATE_ACTIVE))
+        || WindowRuntime_HidesHudWindow(session, window.id)) return false;
+    WindowDragRect rect {window.x, window.y, window.width, window.height};
+    if (WindowRuntime_UsesTacticalHud(session)) {
+        if (window.id == WindowId_BottomBar) rect = detail::WindowBottomBar_TacticalRect();
+        if (window.id == WindowId_Chat || window.id == WindowId_CompactChat)
+            rect = detail::WindowChat_TacticalRect(window);
+    }
+    left = rect.x;
+    top = rect.y;
+    right = rect.x + rect.width;
+    bottom = rect.y + rect.height;
+    return true;
+}
+
+bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
+    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept
+{
+    const auto overlaps = [&](int x0, int y0, int x1, int y1) {
+        return x0 < x1 && y0 < y1 && left < x1 && right > x0 && top < y1 && bottom > y0;
+    };
+    const auto& frame = session.UiFrame();
+    const auto& hud = frame.tacticalHud;
+    const auto& hint = hud.hintBounds;
+    if (hud.active && frame.mouse.state && hud.hintMouseX == frame.mouse.state->mouseX.Peek()
+        && hud.hintMouseY == frame.mouse.state->mouseY.Peek() && overlaps(hint[0], hint[1], hint[2], hint[3]))
+        return true;
+    const auto intersects = [&](const WindowInstance& window) {
+        std::int32_t x0, y0, x1, y1;
+        return WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1) && overlaps(x0, y0, x1, y1);
+    };
+    for (const auto* window : detail::WindowRuntime_Windows(session))
+        if (window && intersects(*window)) return true;
+    for (const auto& entry : session.UiFrame().extension.windows)
+        if (entry && intersects(entry->window)) return true;
+    return false;
+}
+
 // 原函数：0x00473F80。
 std::int32_t WindowRuntime_Update(session::ClientSession& session)
 {
@@ -4423,6 +4694,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
     session.WorldScene().movement.targetDrawOverride = 0;
     uiFrame.windowHasFocus = 0;
     WindowRuntime_AdvanceMousePhase(session);
+    WindowRuntime_SyncTacticalHud(session);
     PrepareWindowFrame(session);
     WindowRuntime_BeginPointerDragFrame(session);
     const std::int32_t count = WindowRuntime_CompactAndReorder(session);
@@ -4436,7 +4708,13 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
             WindowInstance* window = scheduled.window;
             const auto& extension = scheduled.extension;
             if ((!extension && states[scheduled.id].window != window)
-                || (window->state & 0x8000u) != 0) {
+                || WindowRuntime_HidesHudWindow(session, scheduled.id)
+                || window->scriptHidden || (window->state & component_detail::WIN_STATE_CLOSE)) {
+                if (++index >= static_cast<std::int32_t>(scheduledWindows.size())) break;
+                continue;
+            }
+            if (scheduled.id == WindowId_BottomBar && WindowRuntime_UsesTacticalHud(session)) {
+                WindowBottomBar_RenderTactical(*window);
                 if (++index >= static_cast<std::int32_t>(scheduledWindows.size())) break;
                 continue;
             }
@@ -4444,7 +4722,16 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
             pointer.currentWindow = window;
             pointer.currentWindowState = extension ? &extension->state : &states[window->id];
             pointer.currentWindowId = window->id;
-            const std::int32_t focused = WindowRuntime_PointerDragBlocksMouse(session) ? 0 : WindowDrag_Update(*window);
+            std::int32_t focused = 0;
+            if (!WindowRuntime_PointerDragBlocksMouse(session)) {
+                focused = WindowDrag_Update(*window);
+                if (!focused && uiFrame.windowHasFocus == 0 && pointer.phase == 0
+                    && WindowRuntime_UsesTacticalHud(session)
+                    && (window->id == WindowId_Chat || window->id == WindowId_CompactChat)) {
+                    const auto rect = WindowChat_TacticalRect(*window);
+                    focused = WindowRuntime_HitTestRect(session, rect.x, rect.y, rect.width, rect.height);
+                }
+            }
             std::int32_t updateResult;
             if (extension) {
                 if (window->binding && !(window->state & 0x8000u)) window->binding->update();
@@ -4510,6 +4797,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
                 auto* const target = WindowRuntime_FindInstance(session, pagePresentation.targetId);
                 if (target && target->generation == pagePresentation.targetGeneration
                     && !(target->state & 0x8000u) && !target->scriptHidden
+                    && !WindowRuntime_HidesHudWindow(session, target->id)
                     && std::none_of(scheduledWindows.begin(), scheduledWindows.end(),
                         [target](const ScheduledWindow& entry) { return entry.window == target; })) {
                     auto* const previousWindow = pointer.currentWindow;
@@ -4541,7 +4829,8 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
         }
     }
     WindowRuntime_ProcessShortcuts(session);
-    static_cast<void>(input::ProcessPresetHotkeys_44B340(session));
+    if (!WindowRuntime_UsesTacticalHud(session))
+        static_cast<void>(input::ProcessPresetHotkeys_44B340(session));
     const std::int32_t phase = pointer.phase;
     pointer.currentWindowId = 0;
     if (phase == 1
@@ -4552,6 +4841,8 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
     }
     if (!encodingFailed) { frame.reportedFailure = false; frame.reportedContext = nullptr; frame.reportedText.clear(); }
     FinishWindowFrame(session);
+    if (WindowRuntime_UsesTacticalHud(session))
+        WindowBottomBar_RenderTacticalHint(session);
     return 1;
 
 }
@@ -4804,6 +5095,7 @@ cg::yobi::YobiAction* WindowRuntime_CreateAnimation(
     cg::yobi::YobiAction** const completionSlot)
 {
     using namespace detail;
+    if (WindowRuntime_HidesHudWindow(session, id)) return nullptr;
     auto& states = WindowRuntime_States(session);
     const WindowPrototype* const prototype = &WindowRuntime_Prototype(session, id);
     const std::int32_t width = prototype->width;

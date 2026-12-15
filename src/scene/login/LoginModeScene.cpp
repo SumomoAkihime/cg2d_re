@@ -70,16 +70,7 @@ void ProcessModeScene_45C5A0(network::CgConnection& connection)
 
     const std::int32_t result = ProcessLoginInput_45CA20(connection, inputMode);
     if (result == 1) {
-        cg::core::NullSub_509080();
-        if (!SaveInputValues(connection.Owner(), input::ContextText(sceneUi.context9A5960), input::ContextText(sceneUi.context9A5678))) {
-            return;
-        }
-        static_cast<void>(detail::SaveCurrentLoginRecord_520200(connection.Owner()));
-        static_cast<void>(detail::PlaySe(connection.Owner(), 53, 320, 240));
-        if (render::gPaletteCapability >= 1) {
-            static_cast<void>(render::SelectSessionPalette(connection.Owner(), 19, 30));
-        }
-        connection.Owner().WorldScene().sceneState = 3;
+        static_cast<void>(detail::CompleteInitialLoginForm(connection, detail::InitialLoginPage::Mode, true));
         return;
     }
 

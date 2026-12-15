@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": 97012,
+  "label": "追命飞刀",
+  "duration": 880,
+  "impact": 470,
+  "title": [20, 365],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 81, "forward": 0, "side": -0.13, "lift": 0, "pose": "shoot"},
+    {"at": 174, "forward": 0.02, "side": 0.02, "lift": 0, "pose": "shoot"},
+    {"at": 272, "forward": 0.02, "side": 0.1, "lift": 0, "pose": "shoot"},
+    {"at": 380, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 880, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.04, "shake": 0},
+    {"at": 162, "anchor": "actor", "zoom": 1.09, "shake": 0},
+    {"at": 241, "anchor": "flight", "zoom": 1, "shake": 0},
+    {"at": 367, "anchor": "flight", "zoom": 0.95, "shake": 0},
+    {"at": 457, "anchor": "target", "zoom": 1.02, "shake": 0},
+    {"at": 489, "anchor": "target", "zoom": 1.07, "shake": 1.6},
+    {"at": 579, "anchor": "target", "zoom": 1.04, "shake": 0},
+    {"at": 838, "anchor": "target", "zoom": 0.99, "shake": 0},
+    {"at": 880, "anchor": "target", "zoom": 0.99, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 70, "end": 252, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 3, "size": 24, "angle": 170, "color": "D1CED9F5"},
+    {"begin": 177, "end": 585, "shape": "knife", "anchor": "target", "trigger": "always", "count": 1, "size": 36, "angle": 0, "color": "F5DBF4FF"},
+    {"begin": 445, "end": 676, "shape": "slash", "anchor": "target", "trigger": "always", "count": 1, "size": 40, "angle": -39, "color": "EDC9DAFA"},
+    {"begin": 470, "end": 735, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 6, "size": 32, "angle": 0, "color": "F6DEEEFF"},
+    {"begin": 470, "end": 774, "shape": "slash", "anchor": "triggers", "trigger": "always", "count": 1, "size": 49, "angle": 42, "color": "FDD1FDF9"}
+  ],
+  "sounds": [
+    {"at": 177, "id": 110, "anchor": "origin", "trigger": "always"},
+    {"at": 470, "id": 143, "anchor": "target", "trigger": "hit"},
+    {"at": 510, "id": 133, "anchor": "triggers", "trigger": "always"}
+  ]
+}

@@ -1,4 +1,5 @@
 #include "GraphicDxCacheState.hpp"
+#include "HdSprites.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/core/m_log.hpp"
 #include "cg/text/Encoding.hpp"
@@ -8,6 +9,7 @@
 
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/resource/GraphicRead.hpp"
+#include "cg/resource/RuntimeGraphic.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/platform/LegacyWindow.hpp"
 #include "cg/platform/MainLoop.hpp"
@@ -15,6 +17,7 @@
 #include "cg/render/GraphicPaletteCache.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/RendererResources.hpp"
+#include "cg/render/SceneTextureUploads.hpp"
 #include "cg/render/SurfaceState.hpp"
 #include "cg/world/SceneState.hpp"
 
@@ -36,6 +39,24 @@
 
 namespace cg::render {
 
+// 沿用旧 4096 个 64×48 分块的容量。索引图集也从同一份 GPU 预算扣减。
+static constexpr std::uint64_t kGraphicTextureBudgetBytes =
+    kTextureNodeCapacity * 64u * 48u * sizeof(std::uint32_t);
+static GraphicTextureStats gGraphicTextureStats;
+static bool gRebuildingGraphicTextures = false;
+
+GraphicTextureStats GetGraphicTextureStats() noexcept
+{
+    auto snapshot = gGraphicTextureStats;
+    snapshot.budgetBytes = kGraphicTextureBudgetBytes;
+    snapshot.frame = platform::gFrameCount;
+    if (snapshot.lastUploadFrame == snapshot.frame) {
+        snapshot.frameUploads = snapshot.lastFrameUploads;
+        snapshot.frameUploadBytes = snapshot.lastFrameUploadBytes;
+    }
+    return snapshot;
+}
+
 struct TextureSurface {
     std::int32_t width = 0;  // 原 DDS 的实际 W32 尺寸，可能大于低 S16 请求值。
     std::int32_t height = 0;
@@ -53,10 +74,45 @@ struct TextureSurface {
     bool gpuDirty = true;
     bool gpuPremultipliedAlpha = false; // 当前GPU像素表示；CPU始终保留普通ARGB。
     bool pngContentDecoded = false; // GRT05：成功解码的 graphic PNG 像素不依赖调色板。
+    enum class UploadState { First, Ready, Rebuilding };
+    UploadState uploadState = UploadState::First;
+    std::uint64_t graphicBytes = 0; // 字体、临时面等由其他模块管理预算。
+    std::int32_t graphicImageNo = -1; // 只有正式节点可接收同图号的预上传纹理。
+    std::unique_ptr<SpritePalette> hdColors; // 兼容节点保留实际着色时的色表，遵守每帧刷新限制。
+    bool hdSource = false;
     std::array<std::int32_t, 4> dirtyRectangle {};
     TextureSurface* nextOwned = nullptr;
     TextureSurface* previousOwned = nullptr;
 };
+
+static std::uint64_t PendingGraphicBytes(const TextureSurface& surface) noexcept
+{
+    if (surface.graphicBytes == 0 || !surface.gpuDirty) { return 0; }
+    const auto& rect = surface.dirtyRectangle;
+    return static_cast<std::uint64_t>(rect[2] - rect[0]) * (rect[3] - rect[1]) * sizeof(std::uint32_t);
+}
+
+static void AddPendingGraphicBytes(const std::uint64_t bytes) noexcept
+{
+    auto& stats = gGraphicTextureStats;
+    stats.pendingBytes += bytes;
+    stats.peakPendingBytes = std::max(stats.peakPendingBytes, stats.pendingBytes);
+}
+
+static void MarkGpuRangeDirty(TextureSurface* surface, const std::array<std::int32_t, 4>& rectangle) noexcept;
+
+static void DropGpuTexture(TextureSurface& surface) noexcept
+{
+    if (!surface.gpuTexture) { return; }
+    gGraphicTextureStats.gpuBytes -= surface.graphicBytes;
+    surface.gpuTexture.reset();
+    surface.gpuRenderer = nullptr;
+    if (surface.uploadState == TextureSurface::UploadState::Ready) {
+        surface.uploadState = TextureSurface::UploadState::Rebuilding;
+    }
+    // 旧设备可能只留下一个局部脏区，新设备仍须恢复整张图。
+    MarkGpuRangeDirty(&surface, {0, 0, surface.width, surface.height});
+}
 
 // 原5536B8「確認」；正文4B，字面量隐式追加唯一NUL。
 static constexpr wchar_t kSurfaceFailureCaption[] =
@@ -124,6 +180,11 @@ public:
         if (surface->nextOwned != nullptr) {
             surface->nextOwned->previousOwned = surface->previousOwned;
         }
+        if (surface->graphicBytes != 0) {
+            gGraphicTextureStats.cpuBytes -= surface->graphicBytes;
+            gGraphicTextureStats.pendingBytes -= PendingGraphicBytes(*surface);
+            if (surface->gpuTexture) { gGraphicTextureStats.gpuBytes -= surface->graphicBytes; }
+        }
         delete surface;
     }
 
@@ -131,9 +192,7 @@ public:
     {
         for (TextureSurface* surface = head_; surface != nullptr; surface = surface->nextOwned) {
             if (surface->gpuRenderer == renderer) {
-                surface->gpuTexture.reset();
-                surface->gpuRenderer = nullptr;
-                surface->gpuDirty = true;
+                DropGpuTexture(*surface);
             }
         }
     }
@@ -144,17 +203,32 @@ private:
 
 static TextureSurfaceOwner gTextureSurfaceOwner;
 
-// GRT01：沿用旧 4096 个 64×48 节点对应的像素预算，缓存按整图占用回收。
-static constexpr std::size_t kGraphicTexturePixelBudget = kTextureNodeCapacity * 64u * 48u;
-static std::size_t gGraphicTexturePixels = 0;
+static TextureSurface* CreateGraphicSurface(const std::int32_t width, const std::int32_t height) noexcept
+{
+    auto* const surface = gTextureSurfaceOwner.Create(width, height, 0);
+    if (!surface) return nullptr;
+    const auto bytes = static_cast<std::uint64_t>(width) * height * sizeof(std::uint32_t);
+    surface->graphicBytes = bytes;
+    auto& stats = gGraphicTextureStats;
+    stats.cpuBytes += bytes;
+    stats.peakCpuBytes = std::max(stats.peakCpuBytes, stats.cpuBytes);
+    AddPendingGraphicBytes(bytes);
+    return surface;
+}
 
 static void ReleaseGraphicNodeSurface(TextureNode& node) noexcept
 {
+    if (node.imageNo >= 0 && node.imageNo < resource::gMaxGraphicCount && gGraphicDxCache103CFA4) {
+        auto* const previous = gGraphicDxCache103CFA4->Find(node.imageNo);
+        if (previous != nullptr && previous->head == &node) { previous->head = nullptr; }
+    }
     if (node.surface != nullptr) {
-        gGraphicTexturePixels -= static_cast<std::size_t>(node.surface->width) * node.surface->height;
+        if (node.surface->graphicBytes != 0) { --gGraphicTextureStats.nodeCount; }
         gTextureSurfaceOwner.Release(node.surface);
         node.surface = nullptr;
     }
+    node.imageNo = -1;
+    node.next = nullptr;
 }
 
 // 原 28B 栈键只拓宽首项地址；未参与比较的原 +0A/+0B 不作为新键。
@@ -219,6 +293,18 @@ GraphicDxCache::GraphicDxCache(const std::int32_t capacity) noexcept
     : pageCount_((static_cast<std::size_t>(capacity) + kEntriesPerPage - 1) / kEntriesPerPage),
       pages_(new (std::nothrow) std::unique_ptr<DxGraphicEntry[]>[pageCount_] {})
 {
+}
+
+GraphicDxCache::~GraphicDxCache()
+{
+    // 资源表销毁属于图档换代，即使图号相同也不能沿用旧节点。
+    if (this == gGraphicDxCache103CFA4) {
+        ClearSceneTextureUploads();
+        ClearIndexedSprites();
+        for (auto& node : gTextureNodes) {
+            if (node.surface) { ReleaseGraphicNodeSurface(node); }
+        }
+    }
 }
 
 const DxGraphicEntry& GraphicDxCache::Read(const std::uint32_t imageNo) const noexcept
@@ -336,13 +422,21 @@ SDL_Surface* GetTextureSdlSurface(TextureSurface* const surface) noexcept
 
 void MarkTextureSurfaceModified(TextureSurface* const surface) noexcept
 {
-    surface->gpuDirty = true;
-    surface->dirtyRectangle = {0, 0, surface->width, surface->height};
+    MarkTextureSurfaceModified(surface, {0, 0, surface->width, surface->height});
 }
 
 void MarkTextureSurfaceModified(
     TextureSurface* const surface, const std::array<std::int32_t, 4>& rectangle) noexcept
 {
+    surface->hdSource = false;
+    MarkGpuRangeDirty(surface, rectangle);
+}
+
+// 设备重建和预乘模式变化只影响 GPU 副本，CPU 像素仍来自原图。
+static void MarkGpuRangeDirty(
+    TextureSurface* const surface, const std::array<std::int32_t, 4>& rectangle) noexcept
+{
+    const auto previous = PendingGraphicBytes(*surface);
     auto& dirty = surface->dirtyRectangle;
     if (surface->gpuDirty) {
         dirty = {std::min(dirty[0], rectangle[0]), std::min(dirty[1], rectangle[1]),
@@ -351,25 +445,145 @@ void MarkTextureSurfaceModified(
         dirty = rectangle;
     }
     surface->gpuDirty = true;
+    if (surface->graphicBytes != 0) {
+        AddPendingGraphicBytes(PendingGraphicBytes(*surface) - previous);
+    }
+}
+
+void AccountAtlasPage(const std::uint64_t bytes, const bool created) noexcept
+{
+    auto& stats = gGraphicTextureStats;
+    if (created) {
+        ++stats.gpuCreates;
+        stats.gpuBytes += bytes;
+        stats.peakGpuBytes = std::max(stats.peakGpuBytes, stats.gpuBytes);
+    } else {
+        stats.gpuBytes -= bytes;
+    }
+}
+
+void RecordGraphicTransfer(const std::uint64_t bytes) noexcept
+{
+    auto& stats = gGraphicTextureStats;
+    stats.uploadBytes += bytes;
+    ++stats.uploads;
+    if (stats.lastUploadFrame != platform::gFrameCount) {
+        stats.lastUploadFrame = platform::gFrameCount;
+        stats.lastFrameUploadBytes = 0;
+        stats.lastFrameUploads = 0;
+    }
+    const bool withinBudget = stats.lastFrameUploads <= kSceneFrameUploads
+        && stats.lastFrameUploadBytes <= kSceneFrameUploadBytes;
+    stats.lastFrameUploadBytes += bytes;
+    ++stats.lastFrameUploads;
+    if (withinBudget && (stats.lastFrameUploads > kSceneFrameUploads
+        || stats.lastFrameUploadBytes > kSceneFrameUploadBytes)) {
+        ++stats.overBudgetFrames;
+    }
+}
+
+static void RecordGraphicUpload(TextureSurface& surface) noexcept
+{
+    const auto bytes = PendingGraphicBytes(surface);
+    gGraphicTextureStats.pendingBytes -= bytes;
+    RecordGraphicTransfer(bytes);
+    if (surface.uploadState == TextureSurface::UploadState::Rebuilding) {
+        ++gGraphicTextureStats.gpuRebuilds;
+    }
+    surface.uploadState = TextureSurface::UploadState::Ready;
+}
+
+bool TransferSceneTexture(TextureSurface& destination, TextureSurface& prepared,
+    SDL_Renderer* const renderer, const bool premultiplyAlpha) noexcept
+{
+    if (destination.gpuTexture || destination.uploadState != TextureSurface::UploadState::First
+        || !prepared.gpuTexture || prepared.gpuRenderer != renderer || prepared.gpuDirty
+        || prepared.gpuPremultipliedAlpha != premultiplyAlpha
+        || prepared.width != destination.width || prepared.height != destination.height
+        || std::memcmp(prepared.pixels.get(), destination.pixels.get(), destination.graphicBytes) != 0) {
+        return false;
+    }
+    // 正式路径已按实际混合位、色表和行序生成 CPU 像素。只转移同一设备上的纹理所有权。
+    gGraphicTextureStats.pendingBytes -= PendingGraphicBytes(destination);
+    destination.gpuTexture = std::move(prepared.gpuTexture);
+    destination.gpuRenderer = renderer;
+    destination.gpuPremultipliedAlpha = premultiplyAlpha;
+    destination.gpuDirty = false;
+    destination.uploadState = TextureSurface::UploadState::Ready;
+    return true;
+}
+
+void RefreshHdSurfaceBindings() noexcept
+{
+    for (std::int32_t i = 0; i < gTextureNodeCount; ++i) {
+        auto& node = gTextureNodes[static_cast<std::size_t>(i)];
+        if (node.imageNo < 0 || !node.surface || !FindHdRegion(node.imageNo)) continue;
+        DropGpuTexture(*node.surface);
+        if (!node.surface->hdSource && !node.surface->pngContentDecoded) {
+            // 在原画设备上着色的旧节点没有高清色表快照，下一次绘制必须重新核色。
+            node.paletteChoice = -1;
+            node.paletteVersion = -1;
+        }
+    }
+}
+
+SDL_Texture* GetHdSurfaceTexture(TextureSurface* const surface, std::array<float, 4>& source) noexcept
+{
+    if (!surface->hdSource || surface->graphicImageNo < 0) return nullptr;
+    const auto* hd = FindHdRegion(surface->graphicImageNo);
+    if (!hd || hd->width != surface->width * 2 || hd->height != surface->height * 2
+        || (hd->indexed && !surface->hdColors)) return nullptr;
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        if (source[i] < 0 || source[i] > (i % 2 ? surface->height : surface->width)) return nullptr;
+    }
+    auto* texture = hd->indexed ? HdIndexedTexture(*surface->hdColors) : HdTrueColorTexture();
+    if (!texture) return nullptr;
+    for (const auto i : {0, 2}) {
+        source[i] = hd->x + (hd->flipX ? hd->width - 2.f * source[i] : 2.f * source[i]);
+        source[i + 1] = hd->y + 2.f * source[i + 1];
+    }
+    if (!surface->gpuTexture && surface->gpuDirty) {
+        gGraphicTextureStats.pendingBytes -= PendingGraphicBytes(*surface);
+        surface->gpuDirty = false;
+    }
+    return texture;
 }
 
 SDL_Texture* GetTextureGpuTexture(
     TextureSurface* const surface, SDL_Renderer* const renderer, const bool premultiplyAlpha) noexcept
 {
+    const auto failed = [surface]() -> SDL_Texture* {
+        if (surface->graphicBytes != 0) { ++gGraphicTextureStats.uploadFailures; }
+        return nullptr;
+    };
+    if (!surface->gpuTexture && surface->graphicImageNo >= 0) {
+        TryUseSceneTexture(surface->graphicImageNo, *surface, renderer, premultiplyAlpha);
+    }
     if (surface->gpuTexture == nullptr || surface->gpuRenderer != renderer) {
         // GRT02：只在首次使用／设备重建时创建；所有生产者已经写出 ARGB8888。
+        DropGpuTexture(*surface);
+        if (gGraphicTextureStats.gpuBytes + surface->graphicBytes > kGraphicTextureBudgetBytes) {
+            // 兼容路径的完整工作集优先。原节点 GPU 字节上限由其 CPU 表面预算保证。
+            ClearIndexedSprites();
+        }
         surface->gpuTexture.reset(SDL_CreateTexture(
             renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, surface->width, surface->height));
-        surface->gpuRenderer = renderer;
         if (surface->gpuTexture == nullptr
             || !SDL_SetTextureScaleMode(surface->gpuTexture.get(), SDL_SCALEMODE_NEAREST)) {
             surface->gpuTexture.reset();
-            return nullptr;
+            return failed();
         }
-        MarkTextureSurfaceModified(surface);
+        surface->gpuRenderer = renderer;
+        if (surface->graphicBytes != 0) {
+            auto& stats = gGraphicTextureStats;
+            ++stats.gpuCreates;
+            stats.gpuBytes += surface->graphicBytes;
+            stats.peakGpuBytes = std::max(stats.peakGpuBytes, stats.gpuBytes);
+        }
+        MarkGpuRangeDirty(surface, {0, 0, surface->width, surface->height});
     }
     if (surface->gpuPremultipliedAlpha != premultiplyAlpha) {
-        MarkTextureSurfaceModified(surface);
+        MarkGpuRangeDirty(surface, {0, 0, surface->width, surface->height});
     }
     if (surface->gpuDirty) {
         const auto& dirty = surface->dirtyRectangle;
@@ -386,19 +600,20 @@ SDL_Texture* GetTextureGpuTexture(
                 static_cast<std::size_t>(rectangle.w) * rectangle.h]);
             if (premultipliedPixels == nullptr) {
                 SDL_OutOfMemory();
-                return nullptr;
+                return failed();
             }
             uploadPitch = rectangle.w * static_cast<int>(sizeof(std::uint32_t));
             if (!SDL_PremultiplyAlpha(rectangle.w, rectangle.h, SDL_PIXELFORMAT_ARGB8888,
                     pixels, input->pitch, SDL_PIXELFORMAT_ARGB8888,
                     premultipliedPixels.get(), uploadPitch, false)) {
-                return nullptr;
+                return failed();
             }
             uploadPixels = premultipliedPixels.get();
         }
         if (!SDL_UpdateTexture(surface->gpuTexture.get(), &rectangle, uploadPixels, uploadPitch)) {
-            return nullptr;
+            return failed();
         }
+        if (surface->graphicBytes != 0) { RecordGraphicUpload(*surface); }
         surface->gpuPremultipliedAlpha = premultiplyAlpha;
         surface->gpuDirty = false;
     }
@@ -407,6 +622,7 @@ SDL_Texture* GetTextureGpuTexture(
 
 void ReleaseRendererGpuTextures(SDL_Renderer* const renderer) noexcept
 {
+    ClearSceneTextureUploads();
     gTextureSurfaceOwner.ReleaseGpuTextures(renderer);
 }
 
@@ -441,10 +657,22 @@ void ResetTextureNodes_523310() noexcept
 // NSM01：共享色盘切换不重建节点，仅使实际着色结果失效。
 void InvalidateGraphicTexturePalettes() noexcept
 {
+    DiscardPreparedTextures();
     for (std::int32_t index = 0; index < gTextureNodeCount; ++index) {
         auto& node = gTextureNodes[static_cast<std::size_t>(index)];
         node.paletteChoice = -1;
         node.paletteVersion = -1;
+    }
+}
+
+void InvalidateIndependentGraphicTextures() noexcept
+{
+    for (std::int32_t index = 0; index < gTextureNodeCount; ++index) {
+        auto& node = gTextureNodes[static_cast<std::size_t>(index)];
+        if (node.paletteIndex != 0) {
+            node.paletteChoice = -1;
+            node.paletteVersion = -1;
+        }
     }
 }
 
@@ -460,13 +688,22 @@ std::int32_t InvalidateGraphicRefs_523350() noexcept
     return static_cast<std::int32_t>(static_cast<std::uint32_t>(count) * 0x10u);
 }
 
+bool HasGraphicTexture(const std::uint32_t imageNo) noexcept
+{
+    if (!gGraphicDxCache103CFA4 || imageNo >= static_cast<std::uint32_t>(resource::gMaxGraphicCount)) {
+        return false;
+    }
+    const auto* const head = gGraphicDxCache103CFA4->Read(imageNo).head;
+    return head && head->surface && head->imageNo == static_cast<std::int32_t>(imageNo);
+}
+
 // 原函数：0x00522570。
 std::int32_t LoadGraphic_522570(const std::int32_t imageNo)
 {
     if (imageNo < 0 || imageNo >= resource::gMaxGraphicCount) {
         return 0;
     }
-    if (gGraphicDxCache103CFA4->Read(imageNo).head != nullptr) {
+    if (HasGraphicTexture(imageNo)) {
         return 1;
     }
     DxGraphicEntry* const entry = gGraphicDxCache103CFA4->Ensure(imageNo);
@@ -568,69 +805,89 @@ std::int16_t ReadGraphicDxHeightFromField(const std::int32_t& imageNo) noexcept
     return static_cast<std::int16_t>(entries->Read(image).height);
 }
 
+static std::int32_t NextTextureSlot(std::int32_t& cursor) noexcept
+{
+    const auto index = cursor;
+    if (++cursor == gTextureNodeCount) { cursor = 0; }
+    return index;
+}
+
+static TextureNode* AcquireGraphicNode(const std::uint64_t bytes) noexcept
+{
+    auto& stats = gGraphicTextureStats;
+    if (bytes > kGraphicTextureBudgetBytes - stats.cpuBytes) {
+        DiscardPreparedTextures();
+    }
+    auto available = kGraphicTextureBudgetBytes - stats.cpuBytes;
+    if (bytes <= available && stats.nodeCount < static_cast<std::uint32_t>(gTextureNodeCount)) {
+        // 还有空槽时不因扫描位置碰巧指向冷图而将它逐出。
+        for (std::int32_t checked = 0; checked < gTextureNodeCount; ++checked) {
+            auto& node = gTextureNodes[NextTextureSlot(gTextureScanIndex)];
+            if (!node.surface) { return &node; }
+        }
+    }
+
+    // 沿用环形扫描，先确认可以腾出足够字节。设备和绘制队列独立持有的面无法回收。
+    std::array<std::uint16_t, kTextureNodeCapacity> candidates;
+    std::size_t count = 0;
+    auto cursor = gTextureScanIndex;
+    for (std::int32_t checked = 0; checked < gTextureNodeCount; ++checked) {
+        const auto index = NextTextureSlot(cursor);
+        const auto& node = gTextureNodes[index];
+        if (!node.surface || node.surface->references != 1) { continue; }
+        // 取无符号帧差，跨越 UINT32_MAX 时仍保护当前帧及前两帧。
+        if (node.imageNo != -1 && platform::gFrameCount - node.reuseState <= 2u) { continue; }
+        candidates[count++] = static_cast<std::uint16_t>(index);
+        available += node.surface->graphicBytes;
+        if (available >= bytes) { break; }
+    }
+    if (count == 0 || available < bytes) { return nullptr; }
+    for (std::size_t index = 0; index < count; ++index) {
+        auto& node = gTextureNodes[candidates[index]];
+        if (node.imageNo != -1) { ++stats.evictions; }
+        ReleaseGraphicNodeSurface(node);
+    }
+    gTextureScanIndex = cursor;
+    return &gTextureNodes[candidates[0]];
+}
+
 // 原函数：0x005222D0。
 void TakeGraphicDxCache_5222D0(const std::int32_t imageNo, void* /*unusedSource*/)
 {
     const auto width = static_cast<std::int32_t>(resource::gCurrentGraphicWidth);
     const auto height = static_cast<std::int32_t>(resource::gCurrentGraphicHeight);
-    const std::size_t pixels = static_cast<std::size_t>(width) * height;
-    DxGraphicEntry* const allocatedEntry = gGraphicDxCache103CFA4->Ensure(imageNo);
-    if (allocatedEntry == nullptr) { return; }
-    DxGraphicEntry& entry = *allocatedEntry;
-    if (pixels > kGraphicTexturePixelBudget) {
-        // 负尺寸转为 size_t 后也会进入既有容量拒绝分支，需区分资源尺寸错误。
-        if (width < 0 || height < 0) {
-            const auto& info = resource::gGraphicInfo[imageNo];
-            m_logw(L"[render] graphic %d has invalid resource dimensions: %dx%d (mapNo=%d, fileIndex=%d, offset=%u, length=%u)\n",
-                imageNo, width, height, info.mapNo, static_cast<int>(info.fileIndex),
-                static_cast<unsigned int>(info.offset), static_cast<unsigned int>(info.length));
-        } else {
-            m_logw(L"[render] graphic %d exceeds texture cache capacity: %dx%d\n", imageNo, width, height);
-        }
+    DxGraphicEntry* const entry = gGraphicDxCache103CFA4->Ensure(imageNo);
+    if (entry == nullptr || HasGraphicTexture(imageNo)) { return; }
+    entry->head = nullptr;
+    if (width <= 0 || height <= 0) {
+        const auto& info = resource::gGraphicInfo[imageNo];
+        m_logw(L"[render] graphic %d has invalid resource dimensions: %dx%d (mapNo=%d, fileIndex=%d, offset=%u, length=%u)\n",
+            imageNo, width, height, info.mapNo, static_cast<int>(info.fileIndex),
+            static_cast<unsigned int>(info.offset), static_cast<unsigned int>(info.length));
         return;
     }
-    const auto evict = [](TextureNode& node) {
-        if (node.imageNo != -1) {
-            auto* previous = gGraphicDxCache103CFA4->Find(node.imageNo);
-            if (previous != nullptr && previous->head == &node) { previous->head = nullptr; }
-        }
-        ReleaseGraphicNodeSurface(node);
-        node.imageNo = -1;
-        node.next = nullptr;
-    };
-    if (entry.head != nullptr) { evict(*entry.head); }
-    TextureNode* selected = nullptr;
-    const std::uint32_t reuseThreshold = platform::gFrameCount - 2u;
-    for (std::int32_t checked = 0; checked < gTextureNodeCount; ++checked) {
-        TextureNode& node = gTextureNodes[static_cast<std::size_t>(gTextureScanIndex)];
-        gTextureScanIndex = (gTextureScanIndex + 1) % gTextureNodeCount;
-        if (node.imageNo == -1 || node.reuseState < reuseThreshold) {
-            evict(node);
-            selected = &node;
-            break;
-        }
+    const auto bytes = static_cast<std::uint64_t>(width) * height * sizeof(std::uint32_t);
+    auto& stats = gGraphicTextureStats;
+    if (bytes > kGraphicTextureBudgetBytes) {
+        ++stats.budgetMisses;
+        m_logw(L"[render] graphic %d exceeds texture cache capacity: %dx%d\n", imageNo, width, height);
+        return;
     }
+    TextureNode* const selected = AcquireGraphicNode(bytes);
     if (selected == nullptr) {
-        m_logw(L"[render] graphic %d has no reusable texture cache entry\n", imageNo);
+        ++stats.budgetMisses;
+        m_logw(L"[render] graphic %d cannot fit while textures are in use: requested=%llu resident=%llu nodes=%u\n",
+            imageNo, bytes, stats.cpuBytes, stats.nodeCount);
         return;
     }
-    for (std::int32_t checked = 0;
-         gGraphicTexturePixels + pixels > kGraphicTexturePixelBudget && checked < gTextureNodeCount;
-         ++checked) {
-        TextureNode& node = gTextureNodes[static_cast<std::size_t>(gTextureScanIndex)];
-        gTextureScanIndex = (gTextureScanIndex + 1) % gTextureNodeCount;
-        if (&node != selected && (node.imageNo == -1 || node.reuseState < reuseThreshold)) { evict(node); }
-    }
-    if (gGraphicTexturePixels + pixels > kGraphicTexturePixelBudget) {
-        m_logw(L"[render] graphic %d cannot fit while recent textures are in use\n", imageNo);
-        return;
-    }
-    selected->surface = gTextureSurfaceOwner.Create(width, height, 0);
+    selected->surface = CreateGraphicSurface(width, height);
     if (selected->surface == nullptr) {
+        ++stats.allocationFailures;
         m_logw(L"[render] graphic %d surface allocation failed: %dx%d\n", imageNo, width, height);
         return;
     }
-    gGraphicTexturePixels += pixels;
+    selected->surface->graphicImageNo = imageNo;
+    ++stats.nodeCount;
     selected->imageNo = imageNo;
     selected->reuseState = platform::gFrameCount;
     selected->blockX = 0;
@@ -639,7 +896,33 @@ void TakeGraphicDxCache_5222D0(const std::int32_t imageNo, void* /*unusedSource*
     selected->paletteVersion = -1;
     selected->paletteIndex = 0;
     selected->next = nullptr;
-    entry.head = selected;
+    entry->head = selected;
+}
+
+const std::uint32_t* ResolveGraphicColors(DxGraphicEntry& entry, const std::int32_t imageNo,
+    const bool original, const std::uint8_t* embeddedBgr, const bool loadEmbedded)
+{
+    const int choice = original ? 0 : gActivePalette;
+    const auto version = static_cast<std::uint32_t>(original ? 0 : gPaletteFrameVersion);
+    // 静态原色表也可能命中当前 0 号场景色和版本，沿用原 520B10 的引用判定。
+    if (entry.palette && (entry.palette->activePalIndex != choice || entry.palette->frameIndex != version)) {
+        entry.palette->imageNo = -1;
+        entry.palette = nullptr;
+    }
+    if (!entry.palette) {
+        resource::RuntimePaletteSource source;
+        if (loadEmbedded) {
+            if (!resource::ReadRuntimeGraphicPalette(imageNo, source)) return nullptr;
+            embeddedBgr = source.data();
+        }
+        if (embeddedBgr) {
+            entry.palette = LoadGraphicPalette32_44E290(imageNo, 2, original ? 0 : 1, embeddedBgr, nullptr);
+        } else if (original) {
+            entry.palette = LoadGraphicPalette32_44E290(imageNo, 0, 0, nullptr, nullptr);
+        }
+    }
+    entry.flag = (loadEmbedded || embeddedBgr) ? 1 : 0;
+    return entry.palette ? entry.palette->colors.data() : gPaletteAutoMap;
 }
 
 // 原函数：0x00520B10。
@@ -737,36 +1020,10 @@ std::int32_t LoadGraphicTexture_520B10(
                 colors);
         }
     } else {
-        PaletteCacheItem* const oldPalette = entry.palette;
-        if (oldPalette != nullptr
-            && (oldPalette->activePalIndex != paletteChoice
-                || oldPalette->frameIndex != static_cast<std::uint32_t>(paletteVersion))) {
-            oldPalette->imageNo = -1;
-            entry.palette = nullptr;
-        }
-        if (entry.palette == nullptr) {
-            if (static_cast<std::int32_t>(resource::gCurrentGraphicPaletteSize) > 0) {
-                const std::uint32_t sourceWidth = resource::gCurrentGraphicWidth;
-                const std::uint8_t mixFlags = graphic->descriptor.mixFlags;
-                const std::uint32_t sourceHeight = resource::gCurrentGraphicHeight;
-                const std::uint8_t* const source = resource::gGraphicDataPtr;
-                const std::uint8_t* const paletteTriples =
-                    source + sourceWidth * sourceHeight;
-                const std::int32_t imageNo = graphic->imageNo;
-                entry.palette = LoadGraphicPalette32_44E290(
-                    imageNo, 2, (mixFlags & GraphicMixFlag_OriginalPalette) == 0 ? 1 : 0, paletteTriples, nullptr);
-            } else {
-                const std::uint8_t mixFlags = graphic->descriptor.mixFlags;
-                if ((mixFlags & GraphicMixFlag_OriginalPalette) != 0) {
-                    const std::int32_t imageNo = graphic->imageNo;
-                    entry.palette = LoadGraphicPalette32_44E290(
-                        imageNo, 0, 0, nullptr, nullptr);
-                }
-            }
-        }
-        PaletteCacheItem* const uploadPalette = entry.palette;
-        const std::uint32_t* const colors =
-            uploadPalette == nullptr ? nullptr : uploadPalette->colors.data();
+        const auto* embedded = static_cast<std::int32_t>(resource::gCurrentGraphicPaletteSize) > 0
+            ? resource::gGraphicDataPtr + resource::gCurrentGraphicWidth * resource::gCurrentGraphicHeight : nullptr;
+        const auto* colors = ResolveGraphicColors(entry, requestedImageNo,
+            (initialMixFlags & GraphicMixFlag_OriginalPalette) != 0, embedded);
         const std::int32_t sourceHeight = std::bit_cast<std::int16_t>(entry.height);
         const std::int32_t sourceBlockY = texture->blockY;
         const std::int32_t sourceBlockX = texture->blockX;
@@ -775,10 +1032,6 @@ std::int32_t LoadGraphicTexture_520B10(
             surface, sourceBlockX, sourceHeight - sourceBlockY - 1,
             width, height, resource::gGraphicDataPtr,
             static_cast<std::int32_t>(resource::gCurrentGraphicWidth), colors);
-        entry.flag = 0;
-        if (static_cast<std::int32_t>(resource::gCurrentGraphicPaletteSize) > 0) {
-            entry.flag = 1;
-        }
     }
     texture->paletteChoice = static_cast<std::int16_t>(paletteChoice);
     texture->paletteVersion = static_cast<std::int16_t>(paletteVersion);
@@ -786,10 +1039,26 @@ std::int32_t LoadGraphicTexture_520B10(
     return 1;
 }
 
+void BeginGraphicTextureRebuild() noexcept
+{
+    ClearSceneTextureUploads();
+    ClearIndexedSprites();
+    gRebuildingGraphicTextures = true;
+}
+
+void EndGraphicTextureRebuild() noexcept
+{
+    gRebuildingGraphicTextures = false;
+}
+
 // 原函数：0x005231A0。
 std::int32_t BuildSurfaceCache_5231A0()
 {
-    gTextureNodeCount = 0;
+    const bool reuseNodes = gRebuildingGraphicTextures && gTextureNodeCount > 0;
+    if (!reuseNodes) {
+        ReleaseTextureNodeSurfaces_44C408();
+        gTextureNodeCount = 0;
+    }
     gTexturePreferredCount = 0;
     gTextureFallbackCount = 0;
 
@@ -803,6 +1072,8 @@ std::int32_t BuildSurfaceCache_5231A0()
         return 0;
     }
 
+    // 同资源设备重建时 GPU 已失效，CPU 表面和图号映射仍可按原绘制顺序使用。
+    if (reuseNodes) { return 1; }
     // GRT01：只初始化索引槽；真实尺寸的整图表面在首次加载时分配。
     gTextureNodeCount = static_cast<std::int32_t>(kTextureNodeCapacity);
     ResetTextureNodes_523310();
@@ -844,16 +1115,39 @@ std::int32_t BlitTextureToBack(
         blend ? LegacyTextureBlend::InverseSourceAlpha : LegacyTextureBlend::Zero) ? 0 : failure;
 }
 
-// 原函数：0x00450400。
-void LoadTextureFromBuffer32_450400(
+static void CopyTexturePixels(
     TextureSurface* const surface, const std::int32_t x, const std::int32_t y,
     const std::int32_t width, const std::int32_t height,
     const std::uint8_t* const source, const std::int32_t sourceWidth,
-    const std::uint32_t* const palette) noexcept
+    const std::uint32_t* const palette, const resource::GraphicBufferFormat format,
+    const std::int32_t sourceHeight) noexcept
 {
     surface->pngContentDecoded = false;
     MarkTextureSurfaceModified(surface);
-    if (resource::IsPngGraphicData(source)) {
+    const bool whole = surface->graphicImageNo >= 0 && x == 0 && y == sourceHeight - 1
+        && width == sourceWidth && height == sourceHeight && width == surface->width && height == surface->height;
+    if (format == resource::GraphicBufferFormat::Rgba8) {
+        // 运行包已还原存储镜像。沿用原 PNG 的矩形原点，只转换通道，不预乘 Alpha。
+        const auto sourceY = sourceHeight - y - 1;
+        if (x < 0 || sourceY < 0 || width <= 0 || height <= 0
+            || width > sourceWidth - x || height > sourceHeight - sourceY
+            || width > surface->width || height > surface->height) {
+            return;
+        }
+        for (std::int32_t row = 0; row < height; ++row) {
+            const auto* rgba = source + ((sourceY + row) * sourceWidth + x) * 4;
+            auto* target = surface->pixels.get() + row * surface->width;
+            for (std::int32_t column = 0; column < width; ++column, rgba += 4) {
+                target[column] = (static_cast<std::uint32_t>(rgba[3]) << 24)
+                    | (static_cast<std::uint32_t>(rgba[0]) << 16)
+                    | (static_cast<std::uint32_t>(rgba[1]) << 8) | rgba[2];
+            }
+        }
+        surface->pngContentDecoded = true;
+        surface->hdSource = whole;
+        return;
+    }
+    if (format == resource::GraphicBufferFormat::Legacy && resource::IsPngGraphicData(source)) {
         const auto readBe = [](const std::uint8_t* bytes) {
             return (static_cast<std::uint32_t>(bytes[0]) << 24)
                 | (static_cast<std::uint32_t>(bytes[1]) << 16)
@@ -892,6 +1186,13 @@ void LoadTextureFromBuffer32_450400(
 
     // GRT04：原 0x523278／0x44C896 使用零色色键，与 GraphicInfo.flag 无关。
     // 查表后的 RGB 零色转透明 Alpha；调色板已将普通黑色映射为非零值。
+    if (whole && format == resource::GraphicBufferFormat::Indexed8 && FindHdRegion(surface->graphicImageNo)) {
+        if (!surface->hdColors) surface->hdColors.reset(new (std::nothrow) SpritePalette);
+        if (surface->hdColors) {
+            std::copy_n(palette ? palette : gPaletteAutoMap, 256, surface->hdColors->begin());
+            surface->hdSource = true;
+        }
+    }
     const std::uint8_t* row = source + y * sourceWidth + x;
     std::uint32_t* target = surface->pixels.get();
     for (std::int32_t rowIndex = 0; rowIndex < height; ++rowIndex) {
@@ -908,8 +1209,41 @@ void LoadTextureFromBuffer32_450400(
     }
 }
 
+// 原函数：0x00450400。
+void LoadTextureFromBuffer32_450400(
+    TextureSurface* const surface, const std::int32_t x, const std::int32_t y,
+    const std::int32_t width, const std::int32_t height,
+    const std::uint8_t* const source, const std::int32_t sourceWidth,
+    const std::uint32_t* const palette) noexcept
+{
+    CopyTexturePixels(surface, x, y, width, height, source, sourceWidth, palette,
+        resource::BufferedGraphicFormat(), static_cast<std::int32_t>(resource::gCurrentGraphicHeight));
+}
+
+TextureSurface* CreateSceneTexture(const resource::CachedRuntimeGraphic& graphic,
+    const std::uint32_t* colors) noexcept
+{
+    const auto bytes = static_cast<std::uint64_t>(graphic.width) * graphic.height * sizeof(std::uint32_t);
+    if (gRebuildingGraphicTextures || !gGraphicDxCache103CFA4 || gTextureNodeCount <= 0
+        || bytes > kGraphicTextureBudgetBytes - gGraphicTextureStats.cpuBytes) return nullptr;
+    auto* const surface = CreateGraphicSurface(graphic.width, graphic.height);
+    if (!surface) return nullptr;
+    PaletteCacheItem embedded;
+    if (!colors && graphic.palette) {
+        ExpandGraphicPalette(embedded, graphic.palette, 3, true);
+        colors = embedded.colors.data();
+    }
+    CopyTexturePixels(surface, 0, graphic.height - 1, graphic.width, graphic.height,
+        graphic.pixels, graphic.width, colors, graphic.format, graphic.height);
+    return surface;
+}
+
 void ReleaseTextureNodeSurfaces_44C408() noexcept
 {
+    // 销毁呈现器时会在释放 SDL_Renderer 前撤掉该设备的所有 GPU 纹理。
+    ClearSceneTextureUploads();
+    ClearIndexedSprites();
+    if (gRebuildingGraphicTextures) { return; }
     const std::int32_t initialCount = gTextureNodeCount;
     if (initialCount <= 0) {
         return;

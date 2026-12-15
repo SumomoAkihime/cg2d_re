@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "id": 97016,
+  "label": "隔山劲",
+  "duration": 1270,
+  "impact": 680,
+  "secondImpact": 868,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 171, "pose": "ready", "forward": -0.036, "side": -0.11, "lift": 0},
+    {"at": 354, "pose": "strike", "forward": -0.043, "side": -0.14, "lift": 1},
+    {"at": 536, "pose": "strike", "forward": 0.069, "side": 0.02, "lift": 1},
+    {"at": 733, "pose": "ready", "forward": 0.035, "side": 0.03, "lift": 0},
+    {"at": 933, "pose": "idle", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1270, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.05, "shake": 0},
+    {"at": 300, "anchor": "actor", "zoom": 1.14, "shake": 0},
+    {"at": 536, "anchor": "group", "zoom": 0.96, "shake": 0},
+    {"at": 680, "anchor": "group", "zoom": 0.95, "shake": 1.2},
+    {"at": 765, "anchor": "group", "zoom": 0.94, "shake": 0},
+    {"at": 875, "anchor": "group", "zoom": 0.96, "shake": 1.9},
+    {"at": 961, "anchor": "group", "zoom": 0.94, "shake": 0},
+    {"at": 1270, "anchor": "group", "zoom": 0.95, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 25, "end": 470, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 7, "size": 33, "angle": 0, "color": "DBDDEEE3"},
+    {"begin": 460, "end": 1038, "shape": "fistWave", "anchor": "target", "trigger": "always", "count": 1, "size": 22, "angle": 0, "color": "EEF3F6DD"},
+    {"begin": 680, "end": 942, "shape": "halo", "anchor": "target", "trigger": "hit", "count": 1, "size": 23, "angle": 0, "color": "D8B6D3CE"},
+    {"begin": 868, "end": 1260, "shape": "halo", "anchor": "second", "trigger": "secondHit", "count": 2, "size": 40, "angle": 0, "color": "F6FFFDDD"},
+    {"begin": 868, "end": 1130, "shape": "burst", "anchor": "second", "trigger": "secondHit", "count": 7, "size": 34, "angle": 10, "color": "CFD2EBDC"}
+  ],
+  "sounds": [
+    {"at": 459, "id": 254, "anchor": "origin", "trigger": "always"},
+    {"at": 680, "id": 143, "anchor": "target", "trigger": "hit"},
+    {"at": 868, "id": 143, "anchor": "second", "trigger": "secondHit"}
+  ]
+}

@@ -1,0 +1,36 @@
+{
+  "schema": 1,
+  "id": 97015,
+  "label": "不落枪阵",
+  "duration": 1530,
+  "impact": 780,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 210, "pose": "guard", "forward": 0, "side": 0, "lift": 1},
+    {"at": 503, "pose": "guard", "forward": 0, "side": 0, "lift": 6},
+    {"at": 672, "pose": "strike", "forward": 0, "side": 0, "lift": 7},
+    {"at": 780, "pose": "guard", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1170, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1530, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1, "shake": 0},
+    {"at": 390, "anchor": "actor", "zoom": 1.13, "shake": 0},
+    {"at": 743, "anchor": "group", "zoom": 0.96, "shake": 0},
+    {"at": 810, "anchor": "group", "zoom": 0.96, "shake": 0},
+    {"at": 1200, "anchor": "group", "zoom": 0.92, "shake": 0},
+    {"at": 1530, "anchor": "group", "zoom": 0.96, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 45, "end": 731, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 8, "size": 45, "angle": -15, "color": "C188DFFF"},
+    {"begin": 300, "end": 1090, "shape": "lance", "anchor": "origin", "trigger": "always", "count": 4, "size": 52, "angle": 0, "color": "DF5FBFFF"},
+    {"begin": 770, "end": 1280, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 2, "size": 68, "angle": 0, "color": "C4A4F2FF"},
+    {"begin": 780, "end": 1490, "shape": "shield", "anchor": "allies", "trigger": "always", "count": 1, "size": 27, "angle": 0, "color": "DB76CAFF"}
+  ],
+  "sounds": [
+    {"at": 165, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 780, "id": 143, "anchor": "origin", "trigger": "always"},
+    {"at": 842, "id": 133, "anchor": "allies", "trigger": "always"}
+  ]
+}

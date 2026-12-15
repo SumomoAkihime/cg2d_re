@@ -10,6 +10,7 @@
 #include <cstdint>
 
 namespace cg::session { class ClientSession; }
+namespace cg::network { class CgConnection; }
 
 namespace cg::login::detail {
 
@@ -19,5 +20,8 @@ std::int32_t PlaySe(
     std::int32_t seNo,
     std::int32_t screenX,
     std::int32_t unused);
+
+// 普通消息按钮和受限语义入口共用原确认收尾。
+void CompleteLoginMessageConfirmation(network::CgConnection& connection);
 
 } // namespace cg::login::detail

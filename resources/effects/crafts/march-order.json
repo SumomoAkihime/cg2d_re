@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": 97006,
+  "label": "急行令",
+  "duration": 860,
+  "impact": 390,
+  "title": [20, 330],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 130, "forward": 0, "side": 0, "lift": 0, "pose": "guard"},
+    {"at": 302, "forward": 0, "side": 0, "lift": 3, "pose": "strike"},
+    {"at": 420, "forward": 0, "side": 0, "lift": 0, "pose": "strike"},
+    {"at": 555, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 860, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "origin", "zoom": 1, "shake": 0},
+    {"at": 182, "anchor": "actor", "zoom": 1.08, "shake": 0},
+    {"at": 357, "anchor": "allies", "zoom": 0.97, "shake": 0},
+    {"at": 688, "anchor": "allies", "zoom": 0.99, "shake": 0},
+    {"at": 860, "anchor": "allies", "zoom": 0.99, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 40, "end": 550, "shape": "banner", "anchor": "actor", "trigger": "always", "count": 1, "size": 52, "angle": 0, "color": "E8FFAC39"},
+    {"begin": 309, "end": 663, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 1, "size": 57, "angle": 0, "color": "E6E29734"},
+    {"begin": 390, "end": 849, "shape": "march", "anchor": "allies", "trigger": "always", "count": 2, "size": 19, "angle": 0, "color": "F8FFE474"},
+    {"begin": 475, "end": 835, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 1, "size": 24, "angle": 0, "color": "A1F8BE5B"}
+  ],
+  "sounds": [
+    {"at": 80, "id": 210, "anchor": "actor", "trigger": "always"},
+    {"at": 390, "id": 261, "anchor": "allies", "trigger": "always"}
+  ]
+}

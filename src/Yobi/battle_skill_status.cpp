@@ -15,6 +15,7 @@
 #include <format>
 #include <bit>
 #include <cstdint>
+#include <optional>
 #include <cstdio> // 原格式化／扫描接口：0x0053B304；直接沿MSVC CRT。
 
 namespace cg::yobi {
@@ -142,7 +143,6 @@ static_assert(sizeof(kBattleMStatusBandImages) + sizeof(kBattleMStatusImages54D7
     }
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_CastSpellAndTriggerTargets);
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetIdlePose);
-    std::int32_t statusType;
     for (;;) {
         const std::int32_t parsedTargetPosition = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
         const bool targetUnavailable = parsedTargetPosition == 255;
@@ -244,7 +244,8 @@ static_assert(sizeof(kBattleMStatusBandImages) + sizeof(kBattleMStatusImages54D7
             YobiAction* const successfulSkillActor = scene->ownerSession->WorldScene().battle.allEntries[successfulSkillPosition];
             const std::int32_t successfulSkill = scene->ownerSession->WorldScene().battle.mSkill;
             successfulSkillActor->payload.battleActor->castSkill103C = successfulSkill;
-            switch (scene->ownerSession->WorldScene().battle.mSkill) {
+            std::int32_t statusType;
+            switch (skill) {
             case BattleSkill_DefUp: statusType = CG_BATTLE_PARAMETER_EFFECT_DEFENSE_UP; break;
             case BattleSkill_DefDown: statusType = CG_BATTLE_PARAMETER_EFFECT_DEFENSE_DOWN; break;
             case BattleSkill_AtkUp: statusType = CG_BATTLE_PARAMETER_EFFECT_ATTACK_UP; break;
@@ -252,7 +253,7 @@ static_assert(sizeof(kBattleMStatusBandImages) + sizeof(kBattleMStatusImages54D7
             case BattleSkill_AglUp: statusType = CG_BATTLE_PARAMETER_EFFECT_AGILITY_UP; break;
             case BattleSkill_AglDown: statusType = CG_BATTLE_PARAMETER_EFFECT_AGILITY_DOWN; break;
             case BattleSkill_RecoveryUp: statusType = CG_BATTLE_PARAMETER_EFFECT_RECOVERY_UP; break;
-            default: break;
+            default: continue;
             }
             auto* const targetPayload =
                 scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mTargetPosition]->payload.battleActor;
@@ -471,7 +472,7 @@ static std::int32_t gBattleMHalfValue5A4A30 = 0;
     default: break;
     }
     bool seenCaster = false;
-    std::int32_t lastAmount;
+    std::optional<std::int32_t> parsedAmount;
     std::int32_t reflectedSecondImage = std::bit_cast<std::int32_t>(flags9C);
     std::int32_t reflectedAlternateImage = feedbackAlternateImageA0;
     std::int32_t firstImage = 0;
@@ -482,20 +483,21 @@ static std::int32_t gBattleMHalfValue5A4A30 = 0;
     for (;;) {
         const std::int32_t parsedTarget = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
         const bool targetFinished = parsedTarget == 255;
-        scene->ownerSession->WorldScene().battle.mTargetPosition = parsedTarget;
         if (targetFinished) {
             break;
         }
+        scene->ownerSession->WorldScene().battle.mTargetPosition = parsedTarget;
         if (parsedTarget == scene->ownerSession->WorldScene().battle.mCasterPosition) {
             seenCaster = true;
         }
         YobiAction* const parsedTargetActor = scene->ownerSession->WorldScene().battle.allEntries[parsedTarget];
         if (parsedTargetActor == nullptr) {
             FinishBattleEvent_43B6C0(scene);
-            break;
+            return;
         }
         scene->ownerSession->WorldScene().battle.mResultFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
-        lastAmount = TakeBattleMInteger_438F70(scene);
+        const std::int32_t lastAmount = TakeBattleMInteger_438F70(scene);
+        parsedAmount = lastAmount;
         std::uint32_t flags = scene->ownerSession->WorldScene().battle.mResultFlags;
         if ((flags & BattleResultFlag_HasAuxiliaryGraphics) != 0) {
             TakeBattleMAuxGraphics_43BF30(
@@ -679,6 +681,11 @@ static std::int32_t gBattleMHalfValue5A4A30 = 0;
     }
     AppendBattleEffectList_4393A0(scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], -1, 0, 0);
     if (scene->ownerSession->WorldScene().battle.mMessageValue != 0) {
+        if (!parsedAmount) {
+            FinishBattleEvent_43B6C0(scene);
+            return;
+        }
+        const std::int32_t lastAmount = *parsedAmount;
         const std::int32_t reflectedSkillPosition = scene->ownerSession->WorldScene().battle.mFeedbackSourcePosition;
         YobiAction* const reflectedSkillActor = scene->ownerSession->WorldScene().battle.allEntries[reflectedSkillPosition];
         const std::int32_t reflectedSkill = scene->ownerSession->WorldScene().battle.mSkill;
@@ -821,7 +828,7 @@ static std::int32_t gBattleMHalfValue5A4A30 = 0;
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetIdlePose);
     scene->ownerSession->WorldScene().battle.mValue5ABA7C = 0;
     scene->ownerSession->WorldScene().battle.mFlags = 0;
-    std::int32_t lastAmount;
+    std::optional<std::int32_t> parsedAmount;
     std::int32_t accumulatedSecondImage = std::bit_cast<std::int32_t>(flags9C);
     std::int32_t accumulatedAlternateImage = feedbackAlternateImageA0;
     std::int32_t firstImage = 0;
@@ -832,17 +839,18 @@ static std::int32_t gBattleMHalfValue5A4A30 = 0;
     for (;;) {
         const std::int32_t parsedTarget = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
         const bool targetFinished = parsedTarget == 255;
-        scene->ownerSession->WorldScene().battle.mTargetPosition = parsedTarget;
         if (targetFinished) {
             break;
         }
+        scene->ownerSession->WorldScene().battle.mTargetPosition = parsedTarget;
         YobiAction* const parsedTargetActor = scene->ownerSession->WorldScene().battle.allEntries[parsedTarget];
         if (parsedTargetActor == nullptr) {
             FinishBattleEvent_43B6C0(scene);
-            break;
+            return;
         }
         scene->ownerSession->WorldScene().battle.mResultFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
-        lastAmount = TakeBattleMInteger_438F70(scene);
+        const std::int32_t lastAmount = TakeBattleMInteger_438F70(scene);
+        parsedAmount = lastAmount;
         std::uint32_t flags = scene->ownerSession->WorldScene().battle.mResultFlags;
         if ((flags & BattleResultFlag_HasAuxiliaryGraphics) != 0) {
             TakeBattleMAuxGraphics_43BF30(
@@ -990,6 +998,11 @@ static std::int32_t gBattleMHalfValue5A4A30 = 0;
     }
     AppendBattleEffectList_4393A0(scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], -1, 0, 0);
     if (scene->ownerSession->WorldScene().battle.mMessageValue != 0) {
+        if (!parsedAmount) {
+            FinishBattleEvent_43B6C0(scene);
+            return;
+        }
+        const std::int32_t lastAmount = *parsedAmount;
         if ((*reinterpret_cast<const std::uint8_t*>(&scene->ownerSession->WorldScene().battle.mFlags) & BattleResultFlag_Death) != 0) {
             AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_MarkDeadAndAcquireGate);
         }

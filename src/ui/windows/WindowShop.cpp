@@ -10,6 +10,8 @@
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 
+#include <optional>
+
 namespace cg::ui {
 
 // 固定元素ID；创建与业务查找使用同一枚举，0保留给自动分配。
@@ -2539,6 +2541,7 @@ static std::int32_t WindowShop_ButtonDecrease(WindowInstance& callbackWindow, co
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     auto& shop = callbackWindow.ownerSession->UiFrame().native.shop;
     auto& materialState = callbackWindow.ownerSession->UiFrame().native.material;
+    const auto shopMode = std::bit_cast<std::int8_t>(materialState.shopMode);
     const std::int32_t index = static_cast<std::int32_t>(elementId) - 1; // 原生业务索引，独立于元素排序。
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
@@ -2546,11 +2549,10 @@ static std::int32_t WindowShop_ButtonDecrease(WindowInstance& callbackWindow, co
     auto* const graphic = graphicElement ? graphicElement->data.graphic : nullptr;
     const std::int32_t row = shop.scroll + index - 42;
     const bool hover = (state & MouseFlag_Hover) != 0;
-    auto permitted = static_cast<std::uint8_t>(index);
-    std::int32_t decrement; // 原模式2仅在hover许可路径赋值，不补栈残留默认值。
-    if (hover) {
-        permitted = 0;
-        switch (std::bit_cast<std::int8_t>(materialState.shopMode)) {
+    std::uint8_t permitted = 0;
+    std::optional<std::int32_t> decrement;
+    if (hover || (state & MouseFlag_LRepeatDown) != 0) {
+        switch (shopMode) {
         case 0: {
             std::int32_t selected = shop.items[row].selected;
             permitted = selected > 0;
@@ -2643,7 +2645,7 @@ static std::int32_t WindowShop_ButtonDecrease(WindowInstance& callbackWindow, co
             break;
         }
         const wchar_t* hint = nullptr;
-        switch (std::bit_cast<std::int8_t>(materialState.shopMode)) {
+        switch (shopMode) {
         case 0:
         case 1:
         case 2:
@@ -2661,13 +2663,13 @@ static std::int32_t WindowShop_ButtonDecrease(WindowInstance& callbackWindow, co
         default:
             break;
         }
-        if (hint != nullptr) {
+        if (hover && hint != nullptr) {
             uiFrame.hoverText = hint;
         }
     }
     std::int32_t consumed = 0;
     if ((state & MouseFlag_LRepeatDown) != 0) {
-        switch (std::bit_cast<std::int8_t>(materialState.shopMode)) {
+        switch (shopMode) {
         case 0: {
             auto* const record = &shop.items[row];
             std::int32_t selected = record->selected;
@@ -2702,10 +2704,10 @@ static std::int32_t WindowShop_ButtonDecrease(WindowInstance& callbackWindow, co
             break;
         }
         case 2:
-            if (permitted != 0) {
+            if (decrement) {
                 auto* const record = &shop.items[row];
                 std::int32_t selected = record->selected;
-                selected -= decrement;
+                selected -= *decrement;
                 record->selected = selected;
                 std::int32_t maximum = record->maximum;
                 record->count = (selected + maximum - 1) / maximum;
@@ -2767,6 +2769,7 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     auto& shop = callbackWindow.ownerSession->UiFrame().native.shop;
     auto& materialState = callbackWindow.ownerSession->UiFrame().native.material;
+    const auto shopMode = std::bit_cast<std::int8_t>(materialState.shopMode);
     const std::int32_t index = static_cast<std::int32_t>(elementId) - 1; // 原生业务索引，独立于元素排序。
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
@@ -2774,15 +2777,13 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
     auto* const graphic = graphicElement ? graphicElement->data.graphic : nullptr;
     const std::int32_t row = shop.scroll + index - 47;
     const bool hover = (state & MouseFlag_Hover) != 0;
-    auto permitted = static_cast<std::uint8_t>(index);
-    // 原模式2只在对应hover路径赋值；不补异常事件组合的栈残留默认值。
-    std::int32_t message;
-    std::int32_t increment;
+    std::uint8_t permitted = 0;
+    std::optional<std::int32_t> message;
+    std::optional<std::int32_t> increment;
     std::int32_t detailSelected = 0; // detailSelectedRead及其互补分支在使用前必定覆盖。
     bool detailSelectedRead = false;
-    if (hover) {
-        permitted = 0;
-        switch (std::bit_cast<std::int8_t>(materialState.shopMode)) {
+    if (hover || (state & MouseFlag_LRepeatDown) != 0) {
+        switch (shopMode) {
         case 0: {
             const auto* const record = &shop.items[row];
             if (record->used != 0) {
@@ -2814,13 +2815,13 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
             break;
         }
         case 2: {
+            message = -1;
             const auto* const record = &shop.items[row];
             if (record->used == 0) {
                 break;
             }
             std::int32_t price = record->price;
             const std::int32_t total = shop.total;
-            message = -1;
             const std::int32_t cost = total + price;
             if (shop.available < cost) {
                 message = -2;
@@ -2828,7 +2829,7 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
             }
             const std::int32_t itemId = shop.currencyItemId;
             std::int32_t remaining = cost;
-            increment = remaining;
+            std::int32_t currencyRemainder = remaining;
             std::int32_t released = 0;
             std::int32_t slot = 8;
             for (; slot < 28; ++slot) {
@@ -2838,7 +2839,7 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
                     if (remaining < 0) {
                         break;
                     }
-                    increment = remaining;
+                    currencyRemainder = remaining;
                     ++released;
                 }
             }
@@ -2863,13 +2864,18 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
                 break;
             }
             std::int32_t accumulated = 0;
+            // 免费商品不会消耗兑换物来腾出背包格，也不能用零单价反推数量。
+            if (price <= 0) {
+                message = -3;
+                break;
+            }
             std::int32_t deficit = -available;
             for (; slot < 28; ++slot) {
                 const world::PlayerItemRecord& item = callbackWindow.ownerSession->WorldScene().playerItems[slot];
                 if (item.used != 0 && item.itemId == shop.currencyItemId) {
                     const std::int32_t count = item.count;
                     price = record->price;
-                    std::int32_t candidate = (count - increment + price - 1) / price;
+                    std::int32_t candidate = (count - currencyRemainder + price - 1) / price;
                     const std::int32_t currentTotal = shop.total;
                     ++candidate;
                     if (shop.available < price * candidate + currentTotal) {
@@ -2931,7 +2937,7 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
     }
     if (hover) {
         const wchar_t* hint = nullptr;
-        switch (std::bit_cast<std::int8_t>(materialState.shopMode)) {
+        switch (shopMode) {
         case 0:
         case 1:
         case 2:
@@ -2955,7 +2961,7 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
     }
     std::int32_t consumed = 0;
     if ((state & MouseFlag_LRepeatDown) != 0) {
-        switch (std::bit_cast<std::int8_t>(materialState.shopMode)) {
+        switch (shopMode) {
         case 0: {
             auto* const record = &shop.items[row];
             if (record->used == 0) {
@@ -3016,10 +3022,11 @@ static std::int32_t WindowShop_ButtonIncrease(WindowInstance& callbackWindow, co
             if (record->used == 0) {
                 break;
             }
-            shop.message = message;
-            if (permitted != 0) {
+            if (!message) break;
+            shop.message = *message;
+            if (increment) {
                 std::int32_t selected = record->selected;
-                selected += increment;
+                selected += *increment;
                 record->selected = selected;
                 std::int32_t maximum = record->maximum;
                 record->count = (selected + maximum - 1) / maximum;

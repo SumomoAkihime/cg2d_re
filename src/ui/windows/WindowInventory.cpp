@@ -2,10 +2,14 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
+#include "cg/tactical/Arcane.hpp"
+#include "cg/render/PngImage.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
+#include "../TacticalBattleWindows.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
@@ -38,6 +42,7 @@ enum class WindowInventoryElementId : ElementId {
     TabPet_22 = 22,
     HandleSideArea = 23,
     HandleSideArea_24 = 24,
+    Arcane = 600,
 };
 
 void WindowRuntime_SetInventoryPages(session::ClientSession& session,
@@ -51,6 +56,48 @@ void WindowRuntime_SetInventoryPages(session::ClientSession& session,
 }
 
 namespace detail {
+
+static bool WindowInventory_ArcaneOpen(session::ClientSession& session)
+{
+    const auto* panel = WindowRuntime_States(session)[WindowId_Arcane].window;
+    return panel && !(panel->state & 0x8000u) && !panel->scriptHidden && !session.TacticalProtocol().arcane.workshop;
+}
+
+static std::int32_t WindowInventory_Arcane(WindowInstance& window, ElementId, std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    if ((events & MouseFlag_Hover) != 0) {
+        session.UiFrame().hoverText = WindowInventory_ArcaneOpen(session)
+            ? L"关闭星盘（Ctrl+O）。" : L"打开星盘（Ctrl+O），可从背包拖入魔晶。";
+    }
+    if ((events & MouseFlag_LDownEvent) != 0) { WindowArcane_Open(session); return 1; }
+    return 0;
+}
+
+static void WindowInventory_UpdateArcane(WindowInstance& window)
+{
+    auto* element = window.FindElementById(WindowInventoryElementId::Arcane);
+    if (!element) {
+        element = &WindowRuntime_AddElement(window, static_cast<ElementId>(WindowInventoryElementId::Arcane));
+        element->type = WindowElementType_MouseArea;
+        element->data.mouse = static_cast<WindowMouseData*>(std::calloc(1, sizeof(WindowMouseData)));
+        if (!element->data.mouse) throw std::bad_alloc{};
+        element->width = 48; element->height = 25;
+        element->seqNo = -1; element->mouseCallback = WindowInventory_Arcane;
+        WindowRuntime_UpdateElementOrder(window);
+    }
+    auto& session = *window.ownerSession;
+    const auto& inventory = session.UiFrame().native.inventory;
+    const auto* equipment = window.FindElementById(WindowInventoryElementId::HandleEquipment);
+    // 人物页展开后，左列中心与身体格对齐，纵向与右侧水晶格对齐。
+    element->visible = equipment && equipment->visible && inventory.normalSelector.value60 == 2
+        && inventory.selectionMode == 0 && WindowRuntime_Settings(session).inventoryActorSelection == 0
+        && arcane::CanOperate(session) ? 1 : 0;
+    if (element->visible) {
+        element->x = equipment->x + 36 - element->width / 2;
+        element->y = equipment->y + 180 - element->height / 2;
+    }
+}
 
 // G07：九页的普通／选中／悬停图，与参考invExt.cpp共用资源编号。
 static constexpr std::array<std::array<std::int32_t, 3>, 9> kInventoryPageImages {{
@@ -78,6 +125,7 @@ static void RefreshInventoryPageSelection(
 // 背包、战斗背包、合成与银行右侧共用页号；银行内只切页，其余入口支持拖物跨页。
 static std::int32_t WindowInventory_SwitchBagPage(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    auto& session = *callbackWindow.ownerSession;
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     WindowInstance* const currentWindow = &callbackWindow;
@@ -92,6 +140,16 @@ static std::int32_t WindowInventory_SwitchBagPage(WindowInstance& callbackWindow
         if ((state & MouseFlag_Hover) != 0) {
             cg::text::FormatTo(uiFrame.hoverText,
                 window->id == WindowId_Bank ? L"切换到第{}页" : L"切换背包{}", page + 1);
+        }
+        if (window->id == WindowId_BattleItems && (window->release == ReleaseTacticalWindow || WindowRuntime_UsesTacticalHud(session))) {
+            auto* source = tactical::CommandSession(session);
+            if (!source) return 0;
+            const int battlePage = source->UiFrame().native.business.bagCurrentPage;
+            graphic->imageNo = kInventoryPageImages[page][page == battlePage ? 1 : (state & MouseFlag_Hover) != 0 ? 2 : 0];
+            if ((state & MouseFlag_LDownEvent) != 0 && page != battlePage && tactical::SelectTacticalBagPage(session, page)) {
+                static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
+            }
+            return 0;
         }
         if (window->id != WindowId_Bank && WindowDrag_ReadSourceIndex(*callbackWindow.ownerSession) >= 0 && page != currentPage) {
             if ((state & MouseFlag_Dragging) != 0) {
@@ -114,6 +172,8 @@ static std::int32_t WindowInventory_SwitchBagPage(WindowInstance& callbackWindow
             RefreshInventoryPageSelection(window, &WindowInventory_SwitchBagPage, page);
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
             static_cast<void>(callbackWindow.ownerSession->Connection().SelectBagPage(page));
+            callbackWindow.ownerSession->TacticalProtocol().arcane.drag.reset();
+            arcane::MarkInventoryDirty(session);
         }
         graphic->imageNo = kInventoryPageImages[page][page == currentPage ? 1 : (state & MouseFlag_Hover) != 0 ? 2 : 0];
     }
@@ -150,6 +210,13 @@ static std::int32_t WindowInventory_SwitchBankPage(WindowInstance& callbackWindo
 std::int32_t WindowInventory_GetPageElementCount(session::ClientSession& session, const std::int32_t windowId)
 {
     auto& business = session.UiFrame().native.business;
+    if (windowId == WindowId_BattleItems && WindowRuntime_UsesTacticalHud(session)) {
+        auto* source = tactical::CommandSession(session);
+        if (!source) return 0;
+        const auto& snapshot = *source->Tactical().latest;
+        const int pages = snapshot.bagPages.value_or(source->UiFrame().native.business.bagPageCount);
+        return pages > 1 ? (std::min)(pages, static_cast<int>(kInventoryPageImages.size())) : 0;
+    }
     switch (windowId) {
     case WindowId_Inventory:
     case WindowId_BattleItems:
@@ -448,9 +515,9 @@ std::int32_t WindowInventory_DrawBlockedEquipment(WindowInstance& callbackWindow
                     static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
                     static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
                     223, 249, 0);
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item->imageNo, 0, &dimmed));
+                static_cast<void>(cg::render::DrawItemIcon(*item, x, y, 223, &dimmed));
             } else {
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item->imageNo, 0, &descriptor));
+                static_cast<void>(cg::render::DrawItemIcon(*item, x, y, 223, &descriptor));
             }
         }
         currentCount = count;
@@ -582,6 +649,7 @@ static std::int32_t WindowInventory_Update(WindowInstance& callbackWindow, const
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
     std::int32_t selected;
     if (value == -1) {
+        WindowArcane_ArrangeWithInventory(*callbackWindow.ownerSession);
         if (auto* const element = currentWindow->FindElementById(WindowInventoryElementId::RefreshMoney); element) {
             element->data.number->text = &inventory.moneyText;
         }
@@ -635,6 +703,7 @@ updateSelector:
         WindowRuntime_States(*callbackWindow.ownerSession)[WindowId_Quantity].value14 = static_cast<std::uint32_t>(amount);
     }
     WindowItemSelector_Update(*callbackWindow.ownerSession, &callbackWindow, &inventory.normalSelector);
+    WindowInventory_UpdateArcane(callbackWindow);
     return 1;
 }
 
@@ -644,6 +713,23 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
+    const auto* arcaneButton = currentWindow->FindElementById(WindowInventoryElementId::Arcane);
+    if (arcaneButton && arcaneButton->visible) {
+        auto& session = *currentWindow->ownerSession;
+        const bool open = WindowInventory_ArcaneOpen(session);
+        const bool pressed = arcaneButton->mouseState == WindowMouseState_Press && WindowDrag_ReadKind(session) == 0;
+        const bool hover = arcaneButton->mouseState == WindowMouseState_Hover;
+        // 同一图集依次为普通、悬停、按下、已打开、已打开悬停；字标随底色一次绘制。
+        const int frame = pressed ? 2 : (open ? 3 : 0) + (hover ? 1 : 0);
+        const int x = currentWindow->x + arcaneButton->x, y = currentWindow->y + arcaneButton->y;
+        const int width = arcaneButton->width, height = arcaneButton->height;
+        const render::PngRectangle source{frame * width, 0, (frame + 1) * width, height};
+        if (render::DrawPngImage(L"effects/arcane-ui/astrolabe-entry-v3.png", &source,
+                x, y, width, height, 0xFFFFFFFFu, 225) < 0) {
+            render::DrawText2_456670(static_cast<std::int16_t>(x + 12), static_cast<std::int16_t>(y + 6),
+                3, 12, 12, L"星盘", 0);
+        }
+    }
     static constexpr std::wstring_view selectionText586B14[] { // 原常量参考：0x00586B14。
         L"选好想盖印的物品，", L"单点滑鼠左键，", L"可盖下印记。", L"单点滑鼠右键即结束。",
     };
@@ -915,6 +1001,7 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
     } else if ((events & MouseFlag_Hover) != 0 && hovered >= 0) {
         if ((events & MouseFlag_LDownEvent) != 0) {
             if (callbackWindow.ownerSession->WorldScene().playerItems[hovered + 8].used != 0) {
+                arcane::RememberCrystalDrag(*callbackWindow.ownerSession, hovered + 8);
                 static_cast<void>(WindowItemDrag_Start(*callbackWindow.ownerSession, hovered + 8, 1));
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
             }
@@ -990,9 +1077,16 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
                     static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
                     static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
                     223, 249, 0);
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &dimmed));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
             } else {
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &descriptor));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
+            }
+            if (item.itemType == 240) {
+                const auto* crystal = arcane::InventoryCrystal(*callbackWindow.ownerSession, position + 8);
+                if (crystal && (!crystal->durability || !crystal->enabled)) {
+                    render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
+                        3,12,7,crystal->enabled ? L"破损" : L"暂停",0);
+                }
             }
             const std::int32_t count = item.count;
             if (count > 0) {
@@ -1389,9 +1483,9 @@ std::int32_t WindowInventory_HandleItemSelection(WindowInstance& callbackWindow,
                     static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
                     static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
                     223, 249, 0);
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &dimmed));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
             } else {
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &descriptor));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
             }
             const std::int32_t count = item.count;
             if (count > 0) {

@@ -1,11 +1,13 @@
 #pragma once
 
+#include "cg/resource/BinInput.hpp"
 #include "cg/resource/ResourcePaths.hpp"
 
 
 #include <cstdio>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 namespace cg::render {
 struct PaletteEntry;
@@ -19,9 +21,11 @@ namespace cg::resource {
 void InitializeIndependentPaletteQueue_522620();
 // 原函数：0x00522690。
 void InitializePaletteDbfState_522690();
+// 运行包在装载时核对静态前缀，DBF 增量由制作端按有符号键编译。
+std::span<const std::int32_t> BuiltInPaletteQueue() noexcept;
 
 // 原0x927EF4；BLM01扩为32槽，由初始化拥有、读取借用、退出关闭。
-extern std::FILE* gGraphicFiles[BinLoaderMaxGroups];
+extern BinInput* gGraphicFiles[BinLoaderMaxGroups];
 
 // 两块进程共享暂存区各4 MiB；读盘及解码写入前分别检查实际容量。
 inline constexpr std::size_t GraphicScratchCapacity = 4 * 1024 * 1024;
@@ -74,8 +78,11 @@ void GetIndependentPaletteColors32(
     const std::uint32_t*& originalColors,
     const std::uint32_t*& tonedColors);
 
+// 只借用当前版本已经完成调色的表，预上传不得触发加载或刷新。
+const std::uint32_t* FindReadyPaletteColors(std::int16_t index) noexcept;
+
 // 原 0x45A900：按全局图形号 seek/read，再调用 ReadGraphicData；可省略 paletteLength。
-// 调用者须先建立元信息和文件表；实际查文件表时 fileIndex 必须在 0..8。
+// 调用者须先建立元信息和文件表；实际查文件表时 fileIndex 必须是已加载的 BinLoader 槽。
 // 读取成功后 destination 指针槽必须可写；记录长度或解码输出超限时弹窗后以-2立即退出进程。
 // 源格式的有效性、可访问范围及输出参数约定同 GraphicDecode.hpp，不补原端没有的短读恢复。
 int ReadGraphicDataByIndex(

@@ -1,6 +1,7 @@
 #include "cg/resource/GraphicInfo.hpp"
 
 #include "cg/resource/GraphicRead.hpp"
+#include "cg/resource/RuntimeGraphic.hpp"
 #include "cg/platform/LegacyWindow.hpp"
 #include "cg/text/Encoding.hpp"
 
@@ -22,22 +23,26 @@ std::int32_t* gGraphicMapNoIndex = nullptr; // 原全局：0x009A2974。
 std::int32_t gGraphicMapNoCapacity = 0;
 std::int32_t gGraphicStartIndices[BinLoaderMaxGroups] {}; // 原全局：0x0073F100。
 
-void GraphicInfoTable::Assign(std::vector<GraphicInfo> records, const std::size_t indexCount)
+void GraphicInfoTable::Assign(std::vector<GraphicInfo> records, const std::size_t indexCount,
+    const bool alreadyRetained)
 {
     records_ = std::move(records);
     indices_.assign(indexCount, -1);
-    referenced_.assign(records_.size(), 0);
+    referenced_.assign(alreadyRetained ? 0 : records_.size(), 0);
     for (std::size_t index = 0; index < records_.size(); ++index) {
         indices_[records_[index].seqNo] = static_cast<std::int32_t>(index);
     }
 }
 
+std::int32_t GraphicInfoTable::IndexOf(const std::uint32_t index) const noexcept
+{
+    return index < indices_.size() ? indices_[index] : -1;
+}
+
 const GraphicInfo* GraphicInfoTable::Find(const std::uint32_t index) const noexcept
 {
-    if (index >= indices_.size() || indices_[index] < 0) {
-        return nullptr;
-    }
-    return &records_[static_cast<std::size_t>(indices_[index])];
+    const auto position = IndexOf(index);
+    return position < 0 ? nullptr : &records_[static_cast<std::size_t>(position)];
 }
 
 const GraphicInfo& GraphicInfoTable::operator[](const std::uint32_t index) const noexcept
@@ -49,13 +54,16 @@ const GraphicInfo& GraphicInfoTable::operator[](const std::uint32_t index) const
 
 void GraphicInfoTable::Retain(const std::uint32_t index) noexcept
 {
-    if (index < indices_.size() && indices_[index] >= 0) {
+    if (!referenced_.empty() && index < indices_.size() && indices_[index] >= 0) {
         referenced_[static_cast<std::size_t>(indices_[index])] = 1;
     }
 }
 
 void GraphicInfoTable::Compact()
 {
+    if (referenced_.empty()) {
+        return;
+    }
     std::vector<GraphicInfo> retained;
     retained.reserve(static_cast<std::size_t>(
         std::count(referenced_.begin(), referenced_.end(), std::uint8_t{1})));
@@ -87,12 +95,12 @@ std::int32_t GraphicInit_459960(
     CloseGraphicFiles();
     gGraphicInfo.Clear();
     gMaxGraphicCount = 0;
-    std::array<std::FILE*, BinLoaderMaxGroups> infoFiles {};
+    std::array<BinInput*, BinLoaderMaxGroups> infoFiles {};
     std::array<std::size_t, BinLoaderMaxGroups> infoCounts {};
     const auto closeInfoFiles = [&infoFiles] {
-        for (std::FILE*& file : infoFiles) {
+        for (BinInput*& file : infoFiles) {
             if (file != nullptr) {
-                std::fclose(file);
+                CloseBin(file);
                 file = nullptr;
             }
         }
@@ -106,32 +114,41 @@ std::int32_t GraphicInit_459960(
     };
 
     try {
+        if (RuntimePackMounted()) {
+            return LoadRuntimeGraphics() ? 0 : fail(3);
+        }
         std::uint64_t totalRecords = 0;
         for (std::size_t slot = 0; slot < gBinLoaderGroupCount; ++slot) {
             if (graphicPaths[slot][0] == '\0' || graphicInfoPaths[slot][0] == '\0') {
                 continue;
             }
-            infoFiles[slot] = _wfopen(graphicInfoPaths[slot], L"rb");
+            infoFiles[slot] = OpenBin(graphicInfoPaths[slot]);
             if (infoFiles[slot] == nullptr) {
+                if (!BinPackStamp().empty()) {
+                    return fail(3);
+                }
                 platform::ShowWideMessage(
                     L"图形索引文件开启失败：" + std::wstring(graphicInfoPaths[slot]),
                     L"资源加载", 0);
                 continue;
             }
-            gGraphicFiles[slot] = _wfopen(graphicPaths[slot], L"rb");
+            gGraphicFiles[slot] = OpenBin(graphicPaths[slot]);
             if (gGraphicFiles[slot] == nullptr) {
+                if (!BinPackStamp().empty()) {
+                    return fail(3);
+                }
                 platform::ShowWideMessage(
                     L"图形文件开启失败：" + std::wstring(graphicPaths[slot]),
                     L"资源加载", 0);
-                std::fclose(infoFiles[slot]);
+                CloseBin(infoFiles[slot]);
                 infoFiles[slot] = nullptr;
                 continue;
             }
-            if (::_fseeki64(infoFiles[slot], 0, SEEK_END) != 0) {
+            if (SeekBin(infoFiles[slot], 0, SEEK_END) != 0) {
                 return fail(3);
             }
-            const std::int64_t length = ::_ftelli64(infoFiles[slot]);
-            if (length < 0 || ::_fseeki64(infoFiles[slot], 0, SEEK_SET) != 0) {
+            const std::int64_t length = TellBin(infoFiles[slot]);
+            if (length < 0 || SeekBin(infoFiles[slot], 0, SEEK_SET) != 0) {
                 return fail(3);
             }
             infoCounts[slot] = static_cast<std::size_t>(length) / sizeof(GraphicInfoRecord);
@@ -151,9 +168,9 @@ std::int32_t GraphicInit_459960(
             std::uint32_t count = 0;
             if (infoFiles[slot] != nullptr) {
                 diskRecords.resize(infoCounts[slot]);
-                count = static_cast<std::uint32_t>(std::fread(
+                count = static_cast<std::uint32_t>(ReadBin(
                     diskRecords.data(), sizeof(GraphicInfoRecord), diskRecords.size(), infoFiles[slot]));
-                if (std::ferror(infoFiles[slot]) != 0) {
+                if (count != diskRecords.size()) {
                     return fail(3);
                 }
                 for (std::uint32_t item = 0; item < count; ++item) {

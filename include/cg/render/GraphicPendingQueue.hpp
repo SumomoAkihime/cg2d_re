@@ -17,6 +17,7 @@ namespace cg::session { class ClientSession; }
 namespace cg::render {
 
 struct PngImageBatch; // R04：render私有帧批次；队列只借用。
+struct SpatialBatch;
 struct CanvasBatchData; // R08：render拥有的形状快照；队列只借用。
 
 // R03/R04/R08 扩展批次沿参考编号；仍进入同一层序队列。
@@ -27,7 +28,8 @@ enum GraphicBatchType : std::uint8_t {
     GraphicBatch_Canvas = 16,
     GraphicBatch_FullscreenBackgroundTrimmed = 17, // 仅按有效 Alpha 范围铺满，去除外围透明行列。
     GraphicBatch_BattleBackground = 18, // 战斗蒙版铺满画布，实际缩放时使用线性采样。
-    GraphicBatch_ZoomedGraphic = 19, // 战棋原图档，value4 保存缩放比例。
+    GraphicBatch_ZoomedGraphic = 19, // 战棋原图档，缩放比例由队列引用槽承载。
+    GraphicBatch_SpatialEffect = 21, // 实时三维魔法，深度缓冲与原队列共同合成。
     GraphicBatch_TurnedTile = 20, // 战棋地板，原地图轴到战场轴的变换。
 };
 
@@ -70,9 +72,11 @@ static_assert(offsetof(GraphicDescriptor16, paletteIndex) == 0x0E);
 // 原 +0C 混用字段；按生产/消费合同访问，action 为非拥有引用，文本仍用 W32 token。
 union GraphicQueueReference {
     cg::yobi::YobiAction* action;
+    SpatialBatch* spatial;
     PngImageBatch* pngImage; // R04：纹理由帧批次保留，非SDK对象。
     CanvasBatchData* canvas; // R08：原生形状快照，无底层SDK对象。
     std::uint32_t textToken;
+    float zoom; // 仅缩放图档和战棋地板批次读取。
 };
 
 static_assert(sizeof(cg::yobi::YobiAction*) == 0x08);

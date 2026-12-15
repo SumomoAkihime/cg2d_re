@@ -1,4 +1,5 @@
 #include "cg/network/CgConnection.hpp"
+#include "cg/automation/ClientAutomation.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/platform/CommandOptions.hpp"
@@ -15,6 +16,7 @@
 #include "StartupNative.hpp"
 
 #include "cg/text/Encoding.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cstddef>
@@ -128,6 +130,52 @@ static bool NextAutoLoginArgument(
     }
     cursor = commandLine.size();
     return false;
+}
+
+bool ConsumeClientAutomationPipeName(std::wstring& name)
+{
+    constexpr std::wstring_view prefix = L"--mcp-pipe=";
+    const std::wstring_view commandLine(gCommandLine);
+    std::size_t loginCursor = 0;
+    AutoLoginArgument loginArgument {};
+    bool hasLoginArgument = NextAutoLoginArgument(commandLine, loginCursor, loginArgument);
+    std::wstring_view found;
+    std::size_t optionBegin = 0;
+    std::size_t optionLength = 0;
+    for (std::size_t cursor = 0; cursor < commandLine.size();) {
+        const auto begin = commandLine.find_first_not_of(L" \t", cursor);
+        if (begin == commandLine.npos) break;
+        while (hasLoginArgument && loginArgument.end <= begin) {
+            hasLoginArgument = NextAutoLoginArgument(commandLine, loginCursor, loginArgument);
+        }
+        if (hasLoginArgument && loginArgument.begin <= begin) {
+            cursor = loginArgument.end;
+            continue;
+        }
+        cursor = begin;
+        bool quoted = false;
+        while (cursor < commandLine.size()) {
+            const auto character = commandLine[cursor];
+            if (!quoted && (character == L' ' || character == L'\t')) break;
+            if (character == L'"') quoted = !quoted;
+            ++cursor;
+        }
+        auto option = commandLine.substr(begin, cursor - begin);
+        if (option.size() >= 2 && option.front() == L'"' && option.back() == L'"') {
+            option = option.substr(1, option.size() - 2);
+        }
+        if (option == L"--mcp-pipe") return false;
+        if (!option.starts_with(prefix)) continue;
+        const auto value = option.substr(prefix.size());
+        if (!found.empty() || !automation::ValidPipeName(value)) return false;
+        found = value;
+        optionBegin = begin;
+        optionLength = cursor - begin;
+    }
+    name.assign(found);
+    // 后续仍使用原启动选项解析，避免其子串选项误读管道名。
+    if (optionLength != 0) std::fill_n(gCommandLine.data() + optionBegin, optionLength, L' ');
+    return true;
 }
 
 bool FindNextAutoLoginSessionIndex(std::uint64_t& groupIndex) noexcept

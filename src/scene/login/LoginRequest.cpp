@@ -20,6 +20,37 @@ namespace cg::login {
 static constexpr std::uint32_t kRequestTimeoutMilliseconds = 600000;
 static constexpr char kSuccessfulResult[] = "successful";
 
+std::string_view CharacterLoginFailureCode(CharacterLoginFailure failure) noexcept
+{
+    switch (failure) {
+    case CharacterLoginFailure::None: return "none";
+    case CharacterLoginFailure::AuthorizationRequired: return "authorization_required";
+    case CharacterLoginFailure::AlreadyLoggedIn: return "already_logged_in";
+    case CharacterLoginFailure::Locked: return "locked";
+    case CharacterLoginFailure::LoadFailed: return "load_failed";
+    case CharacterLoginFailure::EmptyResource: return "empty_resource";
+    case CharacterLoginFailure::EntrySetupFailed: return "entry_setup_failed";
+    case CharacterLoginFailure::ServerRejected: return "server_rejected";
+    case CharacterLoginFailure::Timeout: return "timeout";
+    }
+    return "server_rejected";
+}
+
+static CharacterLoginFailure ClassifyCharacterLoginFailure(const char* text) noexcept
+{
+    auto reason = text ? std::string_view(text) : std::string_view{};
+    while (!reason.empty() && (reason.back() == '\r' || reason.back() == '\n')) {
+        reason.remove_suffix(1);
+    }
+    if (reason == "authorization required") return CharacterLoginFailure::AuthorizationRequired;
+    if (reason == "Already Logged in") return CharacterLoginFailure::AlreadyLoggedIn;
+    if (reason == "locked") return CharacterLoginFailure::Locked;
+    if (reason == "load failed") return CharacterLoginFailure::LoadFailed;
+    if (reason == "empty resource") return CharacterLoginFailure::EmptyResource;
+    if (reason == "Download data ok,but cannot make chara") return CharacterLoginFailure::EntrySetupFailed;
+    return CharacterLoginFailure::ServerRejected;
+}
+
 // 原函数：0x0051B3B0。
 std::int32_t ClearCharacterSlot_51B3B0(network::CgConnection& connection, const std::uint32_t selectedIndex)
 {
@@ -54,6 +85,8 @@ std::uint32_t StartLoginRequest(network::CgConnection& connection)
     auto& request = connection.LoginRequests();
     const std::int16_t selected = request.selectedCharacterIndex;
     request.loginReplyCode = 0;
+    ++request.characterLoginAttempt;
+    request.characterLoginFailure = CharacterLoginFailure::None;
 
     const CharacterRecord* const record = request.characters.data() + selected;
     const std::int32_t field18 = record->graphicNo;
@@ -94,6 +127,7 @@ std::int32_t PollLoginRequest(network::CgConnection& connection)
         return 0;
     }
 
+    request.characterLoginFailure = CharacterLoginFailure::Timeout;
     static_cast<void>(request.message = L"处理登入逾时。" /* 0x55C9F8 原文：處理登入逾時。 */);
     return -1;
 }
@@ -101,7 +135,7 @@ std::int32_t PollLoginRequest(network::CgConnection& connection)
 // 原 [0x508BC0,0x508C39)：状态先置 2，只有完整匹配才发送计时命令。
 void HandleLoginResponse_508BC0(cg::network::CgConnection& networkConnection,
     const char* const result,
-    const char*)
+    const char* const reason)
 {
     auto& request = networkConnection.LoginRequests();
     if (request.status != 1) {
@@ -115,6 +149,7 @@ void HandleLoginResponse_508BC0(cg::network::CgConnection& networkConnection,
         const auto received = static_cast<unsigned char>(result[index]);
         const auto expected = static_cast<unsigned char>(kSuccessfulResult[index]);
         if (received != expected) {
+            request.characterLoginFailure = ClassifyCharacterLoginFailure(reason);
             m_log_iw(L"CHAR LOGIN REPLY FAILED\n");
             return;
         }

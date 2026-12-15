@@ -5,6 +5,7 @@
 #include "cg/platform/KeyState.hpp"
 #include "cg/platform/ImeRuntimeState.hpp"
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -50,6 +51,24 @@ struct ExtensionWindowState {
     std::vector<std::pair<int, std::uint32_t>> pendingWindowOpens;
 };
 
+struct TacticalHudState {
+    bool active = false;
+    bool chatExpanded = false;
+    bool mapChatFocused = false;
+    int mapChatPanelVisible = 0;
+    int mapChatLogSuppressed = 0;
+    WindowElementRef mapInput {};
+    int mapFocusWindow = -1;
+    std::uint32_t mapFocusGeneration = 0;
+    WindowElementRef inputBeforeChat {};
+    int chatWindow = -1;
+    std::uint32_t chatGeneration = 0;
+    int chatOriginalY = 0;
+    std::array<std::int32_t, 4> hintBounds {};
+    int hintMouseX = -1;
+    int hintMouseY = -1;
+};
+
 // 原生/扩展窗口、输入选择、Lua 场景通知及输入编码诊断的会话帧状态。
 struct UiFrameRuntimeState {
     platform::MouseRuntimeState mouse {};
@@ -67,6 +86,7 @@ struct UiFrameRuntimeState {
     std::int32_t hoveredTextPendingIndex = 0; // 原D68BEC，原队列文字命中索引。
     std::uint32_t hoverFramePaletteIndex = 0; // 原D69768，悬停框颜色，完整W32/低W8共用。
     ExtensionWindowState extension {};
+    TacticalHudState tacticalHud {};
     ElementPointerDragState pointerDrag {};
     bool pointerDragReserved = false; // 含松开/取消的当前帧，防止事件穿透。
     WindowElementRef focusedInput {};

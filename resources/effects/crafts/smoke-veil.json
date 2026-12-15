@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": 97011,
+  "label": "烟遁",
+  "duration": 1060,
+  "impact": 490,
+  "title": [20, 365],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 131, "forward": 0, "side": 0, "lift": 0, "pose": "guard"},
+    {"at": 318, "forward": 0, "side": 0, "lift": 4, "pose": "cast"},
+    {"at": 490, "forward": 0, "side": 0, "lift": 0, "pose": "cast"},
+    {"at": 692, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 1060, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "origin", "zoom": 1, "shake": 0},
+    {"at": 268, "anchor": "origin", "zoom": 1.05, "shake": 0},
+    {"at": 482, "anchor": "allies", "zoom": 0.87, "shake": 0},
+    {"at": 853, "anchor": "allies", "zoom": 0.94, "shake": 0},
+    {"at": 1060, "anchor": "allies", "zoom": 0.94, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 115, "end": 932, "shape": "smoke", "anchor": "origin", "trigger": "always", "count": 6, "size": 64, "angle": 0, "color": "AA6B73E6"},
+    {"begin": 230, "end": 652, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 1, "size": 62, "angle": 0, "color": "AC9D9BFA"},
+    {"begin": 490, "end": 996, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 2, "size": 25, "angle": 0, "color": "D184ABFC"},
+    {"begin": 527, "end": 1016, "shape": "wind", "anchor": "allies", "trigger": "always", "count": 1, "size": 20, "angle": 0, "color": "C085B7FF"}
+  ],
+  "sounds": [
+    {"at": 135, "id": 110, "anchor": "actor", "trigger": "always"},
+    {"at": 490, "id": 260, "anchor": "allies", "trigger": "always"}
+  ]
+}

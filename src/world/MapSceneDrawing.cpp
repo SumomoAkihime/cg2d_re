@@ -2,6 +2,9 @@
 #include "../platform/MainLoopDependencies.hpp"
 
 #include "cg/resource/GraphicInfo.hpp"
+#include "cg/resource/RuntimeGraphic.hpp"
+#include "cg/render/GraphicDxCache.hpp"
+#include "cg/render/SceneTextureUploads.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/platform/MainLoop.hpp"
 #include "cg/platform/Startup.hpp"
@@ -14,8 +17,10 @@
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/platform/LegacyCryptInt.hpp"
 #include "BattleState.hpp"
+#include "MapPrefetch.hpp"
 #include "WorldMapState.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <algorithm>
 #include <cstdio>
@@ -79,16 +84,172 @@ void ReadTacticalTerrain(session::ClientSession& session, const Ground& ground, 
 
 namespace cg::world::detail {
 
+// 图档缓存为进程共享。后台标签的窗口重载不能撤销前台候选。
+static bool gMapPrefetchPending = true;
+static bool gEntryHintsSubmitted = false;
+
+void InvalidateMapPrefetch() noexcept
+{
+    gMapPrefetchPending = true;
+    gEntryHintsSubmitted = false;
+    render::ClearSceneTextureUploads();
+    resource::ClearRuntimeMapPrefetch();
+}
+
+static const CutRecord9FB954* FindCutRecord(const WorldMapRuntimeState& map, std::uint16_t raw) noexcept
+{
+    const auto index = static_cast<std::size_t>(raw - 1000);
+    return index < std::size(map.data.cut.records) ? &map.data.cut.records[index] : nullptr;
+}
+
+static bool TileInView(std::int32_t x, std::int32_t y, bool cut, bool border = false) noexcept
+{
+    const auto dx = border ? 64 : 0;
+    const auto dy = border ? 48 : 0;
+    return x >= (cut ? -64 : -32) - dx && x < platform::gWindowWidth + 32 + dx
+        && y >= (cut ? -48 : -24) - dy && y < platform::gWindowHeight + 24 + dy;
+}
+
+static void AddMapHint(MapWindowHints& hints, std::uint32_t image, bool visible) noexcept
+{
+    const auto visibleEnd = hints.visible.begin() + hints.visibleCount;
+    if (std::find(hints.visible.begin(), visibleEnd, image) != visibleEnd) return;
+    const auto nearbyEnd = hints.nearby.begin() + hints.nearbyCount;
+    const auto found = std::find(hints.nearby.begin(), nearbyEnd, image);
+    if (visible && hints.visibleCount < hints.visible.size()) {
+        hints.visible[hints.visibleCount++] = image;
+        if (found != nearbyEnd) {
+            std::move(found + 1, nearbyEnd, found);
+            --hints.nearbyCount;
+        }
+    } else if (!visible && found == nearbyEnd && hints.nearbyCount < hints.nearby.size()) {
+        hints.nearby[hints.nearbyCount++] = image;
+    }
+}
+
+// 地砖交给 DrawGraphic/DrawGraphic3，静态物件交给地图绘制缓存。两路只查一次 MapNo。
+static void CollectCellHint(MapWindowHints& hints, const WorldMapRuntimeState& map,
+    std::uint16_t raw, bool cutMode, bool object, std::int32_t x, std::int32_t y) noexcept
+{
+    if (raw <= 999 || (!object && !TileInView(x, y, cutMode, true))) return;
+    const auto* cut = cutMode ? FindCutRecord(map, raw) : nullptr;
+    if (cutMode && (!cut || (object && cut->value04 != 0))) return;
+    const auto mapNo = cut ? cut->value00 : ResolveMapGraphicNumber_46CF00(raw);
+    if (mapNo <= 999 && !(object && mapNo == 1)) return;
+    std::int32_t image;
+    resource::GetGraphicMapNoIndex(mapNo, &image);
+    if (image <= 0 || render::HasGraphicTexture(image)) return;
+    const auto* info = resource::gGraphicInfo.Find(image);
+    if (!info) return;
+    if (!object) {
+        AddMapHint(hints, image, TileInView(x, y, cutMode));
+        return;
+    }
+    if (image <= 999 || (info->mapNo <= 999 && info->mapNo != 1)) return;
+    const auto left = static_cast<std::int16_t>(x + (cut ? -cut->value0E : info->x));
+    const auto top = static_cast<std::int16_t>(y + (cut ? -cut->value10 : info->y));
+    const auto width = cut ? cut->value0A : info->w;
+    const auto height = cut ? cut->value0C : info->h;
+    if (width <= 0 || height <= 0) return;
+    const auto intersects = [&](int dx, int dy) {
+        return left < platform::gWindowWidth + dx && left + width > -dx
+            && top < platform::gWindowHeight + dy && top + height > -dy;
+    };
+    if (intersects(64, 48)) AddMapHint(hints, image, intersects(0, 0));
+}
+
+struct HintWindow {
+    int xStart, yStart, width, height;
+    int projectionX, projectionY;
+    std::span<const std::uint16_t> tiles, objects;
+};
+
+static MapWindowHints CollectHints(const WorldMapRuntimeState& map, const HintWindow& window,
+    bool cutMode, bool tilesOnly) noexcept
+{
+    MapWindowHints hints;
+    if (!resource::gGraphicMapNoIndex || window.width <= 0 || window.height <= 0) return hints;
+    const auto cells = static_cast<std::size_t>(window.width) * window.height;
+    if (cells > window.tiles.size() || (!tilesOnly && cells > window.objects.size())) return hints;
+    // QueueMapLayers 的首格是 (xStart, yEnd - 1)，每列向右上移动，每行向右下移动。
+    for (int row = 0; row < window.height; ++row) {
+        const int worldY = window.yStart + row;
+        for (int column = 0; column < window.width; ++column) {
+            const auto index = row * window.width + column;
+            const int worldX = window.xStart + column;
+            const auto x = (worldX + worldY) * 32 + window.projectionX;
+            const auto y = (worldY - worldX) * 24 + window.projectionY;
+            CollectCellHint(hints, map, window.tiles[index], cutMode, false, x, y);
+            if (!tilesOnly) CollectCellHint(hints, map, window.objects[index], cutMode, true, x, y);
+            if (hints.visibleCount == hints.visible.size() && hints.nearbyCount == hints.nearby.size()) {
+                return hints;
+            }
+        }
+    }
+    return hints;
+}
+
+MapWindowHints CollectMapWindowHints(const WorldMapRuntimeState& map, bool cutMode, bool tilesOnly) noexcept
+{
+    return CollectHints(map, {map.xStart, map.yEnd - map.spanY, map.spanX, map.spanY,
+        std::bit_cast<std::int32_t>(map.projectionSourceC), std::bit_cast<std::int32_t>(map.projectionSourceD),
+        map.data.tiles, map.data.objects}, cutMode, tilesOnly);
+}
+
+static void SubmitMapHints(const MapWindowHints& hints) noexcept
+{
+    resource::ClearRuntimeMapPrefetch();
+    render::QueueMapTextureUploads(std::span(hints.visible).first(hints.visibleCount),
+        std::span(hints.nearby).first(hints.nearbyCount));
+    for (std::size_t i = 0; i < hints.visibleCount; ++i) {
+        resource::PrefetchRuntimeGraphic(hints.visible[i], resource::PrefetchPriority::MapVisible);
+    }
+    for (std::size_t i = 0; i < hints.nearbyCount; ++i) {
+        resource::PrefetchRuntimeGraphic(hints.nearby[i], resource::PrefetchPriority::MapNearby);
+    }
+}
+
+void PrefetchMapWindow(const WorldMapRuntimeState& map, bool cutMode, bool tilesOnly) noexcept
+{
+    // 地图状态 20 在同一帧进入状态 3，过场之后即使静止也要补齐物件和 CUT。
+    gMapPrefetchPending = tilesOnly;
+    if (resource::RuntimePackMounted()) SubmitMapHints(CollectMapWindowHints(map, cutMode, tilesOnly));
+}
+
+void PrefetchMapEntryRectangle(session::ClientSession& session, const std::int32_t mapId, const std::int32_t floor,
+    const std::int32_t xStart, const std::int32_t yStart, const std::int32_t xEnd, const std::int32_t yEnd,
+    const std::span<const std::uint16_t> tiles, const std::span<const std::uint16_t> objects) noexcept
+{
+    const auto& scene = session.WorldScene();
+    const auto& map = scene.map;
+    const auto state = scene.sceneState;
+    const bool entering = state == 0 || (state >= 100 && state <= 104) || (state >= 200 && state <= 205);
+    if (scene.sceneType != 9 || !entering || gEntryHintsSubmitted || !gMapPrefetchPending
+        || session::GetClientHost().CurrentSession() != &session || !resource::RuntimePackMounted()
+        || std::bit_cast<std::int32_t>(map.mapId) != mapId || map.floor != floor) return;
+    if (xStart < INT16_MIN || yStart < INT16_MIN || xEnd > INT16_MAX || yEnd > INT16_MAX
+        || xEnd <= xStart || yEnd <= yStart) return;
+    const auto cells = static_cast<std::size_t>(xEnd - xStart) * (yEnd - yStart);
+    if (cells > kMapBufferCells || tiles.size() != cells || objects.size() != cells) return;
+
+    // 复用已收到的图层，在正式地图窗口建好前只取一次提示，投影不回写场景。
+    float x, y;
+    ProjectWorldToScreen_46CE30(session, 0.0F, 0.0F, &x, &y);
+    const auto hints = CollectHints(map, {xStart, yStart, xEnd - xStart, yEnd - yStart,
+        static_cast<int>(x + 0.5), static_cast<int>(y + 0.5), tiles, objects}, map.resourceMode == 1, false);
+    if (hints.visibleCount == 0) return;
+    SubmitMapHints(hints);
+    gEntryHintsSubmitted = true;
+}
 
 // 原 46D179：tile 与静态 obj 的描述符写序不同，不统一重建描述符。
 static void DrawCutTile(session::ClientSession& session,
     const std::uint16_t tile, const std::int32_t screenX, const std::int32_t screenY,
     render::GraphicDescriptor16& descriptor)
 {
-    if (tile <= 999 || screenX < -64 || screenX >= platform::gWindowWidth + 32 || screenY < -48 || screenY >= platform::gWindowHeight + 24) {
-        return;
-    }
-    const CutRecord9FB954& cut = session.WorldScene().map.data.cut.records[tile - 1000];
+    const auto* record = FindCutRecord(session.WorldScene().map, tile);
+    if (!record || !TileInView(screenX, screenY, true)) return;
+    const auto& cut = *record;
     const std::uint32_t color = 0xFFFFFFFFu;
     descriptor.color = color;
     descriptor.clipMode = 1;
@@ -118,10 +279,9 @@ static void DrawCutObject(
     const std::int32_t screenX, const std::int32_t screenY,
     render::GraphicDescriptor16& descriptor, const bool updateMapActions)
 {
-    if (object <= 999) {
-        return;
-    }
-    const CutRecord9FB954& cut = session.WorldScene().map.data.cut.records[object - 1000];
+    const auto* record = FindCutRecord(session.WorldScene().map, object);
+    if (!record) return;
+    const auto& cut = *record;
     const std::int16_t animationFlag = cut.value04;
     if (animationFlag == 1) {
         const std::int32_t startX = session.WorldScene().map.xStart;
@@ -197,7 +357,7 @@ static void DrawNormalMapCell(session::ClientSession& session,
 {
     const std::int32_t tile = ResolveMapGraphicNumber_46CF00(session.WorldScene().map.data.tiles[index]);
     if (tile > 999) {
-        if (screenX >= -32 && screenX < platform::gWindowWidth + 32 && screenY >= -24 && screenY < platform::gWindowHeight + 24) {
+        if (TileInView(screenX, screenY, false)) {
             const std::uint8_t layer =
                 (tile >= 5000 && tile <= 5009) || (tile >= 7664 && tile <= 7679) ? 1 : 5;
             static_cast<void>(cg::render::DrawGraphic(screenX, screenY, layer, tile, 0, nullptr));
@@ -265,6 +425,11 @@ static void QueueMapLayers(session::ClientSession& session,
     const bool cutMode, const std::int32_t markers,
     render::GraphicDescriptor16& descriptor, const bool updateMapActions)
 {
+    const auto& map = session.WorldScene().map;
+    if ((gMapPrefetchPending || map.framesSinceWindowReload == 0)
+        && cg::session::GetClientHost().CurrentSession() == &session) {
+        PrefetchMapWindow(map, cutMode, false);
+    }
     const std::int32_t xStart = session.WorldScene().map.xStart;
     const std::int32_t yEnd = session.WorldScene().map.yEnd;
     const auto projectionX = std::bit_cast<std::int32_t>(session.WorldScene().map.projectionSourceC);
@@ -351,6 +516,7 @@ static bool gSessionBackgroundInvalid = false;
 void InvalidateSessionBackground() noexcept
 {
     gSessionBackgroundInvalid = true;
+    detail::InvalidateMapPrefetch();
 }
 
 bool PrepareSessionBackground(session::ClientSession& session)

@@ -119,6 +119,15 @@ PaletteCacheItem* TakeIndexCacheFromPool_44E150(const std::int32_t imageNo) noex
     return &gGraphicDataCacheList[0];
 }
 
+void ExpandGraphicPalette(PaletteCacheItem& item, const std::uint8_t* const bgr,
+    const std::size_t stride, const bool applyTone) noexcept
+{
+    item.colors[0] = 0;
+    for (std::size_t index = 1; index < item.colors.size(); ++index) {
+        WriteColor32(item, index, bgr + index * stride, true, applyTone);
+    }
+}
+
 // 原函数：0x0044E290。
 PaletteCacheItem* LoadGraphicPalette32_44E290(
     const std::int32_t imageNo,
@@ -199,10 +208,7 @@ PaletteCacheItem* LoadGraphicPalette32_44E290(
         const std::uint8_t* const source =
             paletteTriples != nullptr ? paletteTriples : paletteQuads;
         const std::size_t stride = paletteTriples != nullptr ? 3u : 4u;
-        for (std::size_t index = 0; index < 256; ++index) {
-            const std::uint8_t* const color = source + index * stride;
-            WriteColor32(*item, index, color, true, applyTone != 0);
-        }
+        ExpandGraphicPalette(*item, source, stride, applyTone != 0);
     }
 
     item->colors[0] = 0;

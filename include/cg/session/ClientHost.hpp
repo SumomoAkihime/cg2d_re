@@ -1,6 +1,7 @@
 #pragma once
 
 #include "cg/session/ClientSession.hpp"
+#include "cg/tactical/TacticalControl.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -50,6 +51,7 @@ public:
         return current_ == sessions_.end() ? 0 : current_->id;
     }
     [[nodiscard]] std::size_t SessionCount() const noexcept { return sessions_.size(); }
+    [[nodiscard]] tactical::ControlCoordinator& TacticalControl() noexcept { return tacticalControl_; }
     [[nodiscard]] std::list<SessionEntry>& Sessions() noexcept { return sessions_; }
     [[nodiscard]] const std::list<SessionEntry>& Sessions() const noexcept { return sessions_; }
     [[nodiscard]] std::wstring CurrentLabel();
@@ -103,6 +105,7 @@ private:
     std::list<SessionEntry> sessions_;
     std::list<SessionEntry>::iterator current_;
     std::uint64_t nextId_ = 2;
+    tactical::ControlCoordinator tacticalControl_;
 };
 
 [[nodiscard]] ClientHost& GetClientHost() noexcept;

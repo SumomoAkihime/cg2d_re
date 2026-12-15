@@ -28,6 +28,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <cstring>
 #include <utility>
 
@@ -706,11 +707,9 @@ void ScanBattleMParticipants_439B30(
     case BattleMHeader_SKL: { // SKL
         const std::int32_t technique = TakeBattleMPreviewInteger_439600(battle);
         skip(1);
-        std::int32_t skill = TakeBattleMPreviewInteger_439600(battle);
+        const std::int32_t packetSkill = TakeBattleMPreviewInteger_439600(battle);
         skip(2);
-        if (technique < 205000) {
-            skill = technique / 100;
-        }
+        const std::int32_t skill = BattleSkillAnimationGroup(technique, packetSkill);
         const BattlePreviewSkillLayout layout = GetBattlePreviewSkillLayout(skill);
         bool followRide = false;
         switch (layout) {
@@ -2340,7 +2339,7 @@ static void ProcessBattleMComboHeader(
     std::array<std::int32_t, 2> firstImages {};
     std::array<std::int32_t, 2> secondImages {};
     std::array<std::int32_t, 2> values {};
-    std::int32_t amount; // 原a4仅在每个非空施法者解析时写入，不补空列表默认值。
+    std::optional<std::int32_t> parsedAmount;
     payload->completedEntryCount00 = 0;
     payload->entryCount04 = 0;
     scene->ownerSession->WorldScene().battle.mMessageValue = 0;
@@ -2355,16 +2354,17 @@ static void ProcessBattleMComboHeader(
     for (;;) {
         const std::int32_t casterPosition = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
         const bool casterUnavailable = casterPosition == 255;
-        scene->ownerSession->WorldScene().battle.mCasterPosition = casterPosition;
         if (casterUnavailable) {
             break;
         }
+        scene->ownerSession->WorldScene().battle.mCasterPosition = casterPosition;
         if (scene->ownerSession->WorldScene().battle.allEntries[casterPosition] == nullptr) {
             FinishBattleEvent_43B6C0(scene);
-            break;
+            return;
         }
         scene->ownerSession->WorldScene().battle.mResultFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
-        amount = TakeBattleMInteger_438F70(scene);
+        const std::int32_t amount = TakeBattleMInteger_438F70(scene);
+        parsedAmount = amount;
         if ((scene->ownerSession->WorldScene().battle.mResultFlags & BattleResultFlag_HasAuxiliaryGraphics) != 0) {
             TakeBattleMAuxGraphics_43BF30(
                 scene, BattleMAuxGraphicsReadMode_ReadObjectFields, &firstImage, &secondImage, firstImages.data(), secondImages.data(), values.data());
@@ -2464,6 +2464,11 @@ static void ProcessBattleMComboHeader(
         scene->ownerSession->WorldScene().battle.mValue5ABA7C = scene->ownerSession->WorldScene().battle.mCasterPosition;
     }
 
+    if (!parsedAmount) {
+        FinishBattleEvent_43B6C0(scene);
+        return;
+    }
+    const std::int32_t amount = *parsedAmount;
     scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mValue5ABA7C]->payload.battleActor->value1038 = BattleComboFrameHitGate_UseFrameEvent;
     std::uint32_t flags = scene->ownerSession->WorldScene().battle.mResultFlags;
     if ((flags & BattleResultMask_PhysicalReaction) != 0) {

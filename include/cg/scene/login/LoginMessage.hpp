@@ -21,6 +21,7 @@ struct LoginMessageState {
     std::int32_t x = 0; // 原 0x9A5660。
     std::int32_t y = 0; // 原 0x9A5ABC。
     yobi::YobiAction* action = nullptr; // 原 0x9A6E30，借用模态动作。
+    bool confirmationPresented = false; // 普通确认按钮和正文已排入绘制。
 };
 
 // 原 sub_45CE00@0x45CE00；只清消息内部的 16 位状态。

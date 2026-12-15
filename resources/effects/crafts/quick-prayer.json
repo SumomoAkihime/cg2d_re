@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "id": 97013,
+  "label": "急祷",
+  "duration": 980,
+  "impact": 480,
+  "title": [20, 365],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 107, "forward": 0, "side": 0, "lift": 0, "pose": "cast"},
+    {"at": 514, "forward": 0, "side": 0, "lift": 0, "pose": "cast"},
+    {"at": 646, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 980, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "origin", "zoom": 1.02, "shake": 0},
+    {"at": 162, "anchor": "actor", "zoom": 1.08, "shake": 0},
+    {"at": 409, "anchor": "allies", "zoom": 1.01, "shake": 0},
+    {"at": 544, "anchor": "allies", "zoom": 1.05, "shake": 0},
+    {"at": 874, "anchor": "allies", "zoom": 1, "shake": 0},
+    {"at": 980, "anchor": "allies", "zoom": 1, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 24, "end": 383, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 29, "angle": 0, "color": "EBF2EC97"},
+    {"begin": 353, "end": 953, "shape": "prayer", "anchor": "allies", "trigger": "always", "count": 5, "size": 34, "angle": 0, "color": "DFFFDE89"},
+    {"begin": 480, "end": 969, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 1, "size": 32, "angle": 0, "color": "CCE9FFC9"},
+    {"begin": 480, "end": 916, "shape": "ripple", "anchor": "triggers", "trigger": "always", "count": 2, "size": 47, "angle": 0, "color": "FFFFC948"}
+  ],
+  "sounds": [
+    {"at": 123, "id": 260, "anchor": "actor", "trigger": "always"},
+    {"at": 480, "id": 261, "anchor": "allies", "trigger": "always"},
+    {"at": 562, "id": 262, "anchor": "triggers", "trigger": "always"}
+  ]
+}

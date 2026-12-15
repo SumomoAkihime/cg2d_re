@@ -699,7 +699,8 @@ std::int32_t WindowItem_DrawTooltip(
     std::int32_t x, std::int32_t y, const wchar_t* title, std::int8_t titleColor,
     const std::wstring* lines, std::int32_t lineCount, const wchar_t* footer, std::int8_t footerColor);
 // 原函数：0x0048B1A0。
-std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, std::int32_t index, std::int32_t page); // 玩家/所选宠物装备提示。
+std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, std::int32_t index,
+    std::int32_t page, const world::PlayerItemRecord* playerItem = nullptr); // 玩家/所选宠物装备提示。
 // 原函数：0x0048B350。
 std::int32_t WindowItem_DrawDescriptionTooltip(session::ClientSession& session, std::int32_t index, std::int32_t page); // SPD01：W32标题字段/页*768八行描述，四次CryptInt及真实提示返回保持。
 // 原函数：0x0048B750。
@@ -786,6 +787,11 @@ std::uint8_t WindowInput_ActivateElement(
     std::uint32_t mode);
 // 原函数：0x004A7B00。
 std::int32_t WindowChat_RestoreInput(session::ClientSession& session);
+void WindowRuntime_ToggleTacticalChat(session::ClientSession& session);
+WindowDragRect WindowBottomBar_TacticalRect() noexcept;
+void WindowBottomBar_RenderTactical(WindowInstance& window);
+void WindowBottomBar_RenderTacticalHint(session::ClientSession& session);
+WindowDragRect WindowChat_TacticalRect(const WindowInstance& window) noexcept;
 // 原函数：0x00477490。
 WindowInstance* WindowRuntime_FindById(session::ClientSession& session, std::int32_t id); // 顺序扫描所属会话原生显示槽；原循环不跳过空槽。
 // CIG01：IME测量后先字体宽度再聊天单位取样；见doc/cg2d_input_scroll_draw_spec.md。

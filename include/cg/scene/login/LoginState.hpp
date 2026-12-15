@@ -36,6 +36,10 @@ std::int32_t UpdateServerConnection(network::CgConnection& connection);
 // 原 sub_45E960@0x45E960；顺序处理当前场景子状态 0、1、100、101。
 std::int32_t ProcessState_45E960(network::CgConnection& connection);
 
+// 只接受已显示的原角色登录失败提示，要求匹配当前会话的角色登录尝试。
+[[nodiscard]] bool CharacterLoginFailureNoticeReady(network::CgConnection& connection);
+bool ConfirmCharacterLoginFailureNotice(network::CgConnection& connection, std::uint64_t attempt);
+
 // 原 sub_45EA50@0x45EA50；只清进度阶段，不清进度对象。
 void ResetLoginProgress(network::CgConnection& connection);
 

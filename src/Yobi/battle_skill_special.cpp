@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <cstring>
 
 namespace cg::yobi {
@@ -2590,12 +2591,19 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
     carrier->second04 = second;
     carrier->gearImage0C = 0;
     carrier->bytes10.fill(0);
+    const auto finishInvalidRide = [&] {
+        casterPayload->effect1060 = nullptr;
+        static_cast<void>(MarkDeath(first));
+        static_cast<void>(MarkDeath(second));
+        static_cast<void>(MarkDeath(carrierAction));
+        FinishBattleEvent_43B6C0(scene);
+    };
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_DismountWithActorAnimation);
     const std::int32_t initialEffectCasterPosition = scene->ownerSession->WorldScene().battle.mCasterPosition;
     const std::int32_t effectIndex = casterPayload->effectCountCA0;
     YobiAction* const initialEffectCaster = scene->ownerSession->WorldScene().battle.allEntries[initialEffectCasterPosition];
     AppendBattleEffect_439400(initialEffectCaster, {initialEffectCasterPosition, 1u, 0, 0});
-    std::uint32_t selfFlags;
+    std::optional<std::uint32_t> parsedSelfFlags;
     std::int32_t firstImage = 0;
     std::int32_t secondImage = 0;
     std::array<std::int32_t, 2> firstImages {};
@@ -2609,13 +2617,13 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
             break;
         }
         if (scene->ownerSession->WorldScene().battle.allEntries[parsedTargetPosition] == nullptr) {
-            FinishBattleEvent_43B6C0(scene);
-            break;
+            finishInvalidRide();
+            return;
         }
         if (parsedTargetPosition == scene->ownerSession->WorldScene().battle.mCasterPosition) {
             firstPosition = parsedTargetPosition;
             secondPosition = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
-            selfFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+            parsedSelfFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
             {
                 char nameBytes[29]{};
                 TakeBattleMString_438FE0(scene, nameBytes, 29);
@@ -2818,6 +2826,11 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
             AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mTargetPosition], BattleAction_HandleDeath);
         }
     }
+    if (!parsedSelfFlags) {
+        finishInvalidRide();
+        return;
+    }
+    const std::uint32_t selfFlags = *parsedSelfFlags;
     const std::int32_t restoredFirstPosition = firstPosition;
     const std::int32_t restoredSecondPosition = secondPosition;
     scene->ownerSession->WorldScene().battle.mCasterPosition = restoredFirstPosition;
@@ -3253,8 +3266,6 @@ static constexpr std::array<std::int32_t, 5> kBattleMSkill2019Images54D684 {1111
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_CastSpellAndTriggerTargets);
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetIdlePose);
     AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_FaceFormation);
-    // 原432A3E承接未初始化的a4；正常99..104先赋1..6，switch默认不覆盖跨目标值。
-    std::int32_t statusType;
     for (;;) {
         const std::int32_t parsedTargetPosition = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
         const bool targetUnavailable = parsedTargetPosition == 255;
@@ -3301,6 +3312,7 @@ static constexpr std::array<std::int32_t, 5> kBattleMSkill2019Images54D684 {1111
             const std::int32_t statusSkill = scene->ownerSession->WorldScene().battle.mSkill;
             YobiAction* const statusTarget = scene->ownerSession->WorldScene().battle.allEntries[statusTargetPosition];
             auto* const targetPayload = statusTarget->payload.battleActor;
+            std::int32_t statusType;
             switch (statusSkill) {
             case BattleSkill_DefUp: statusType = CG_BATTLE_PARAMETER_EFFECT_DEFENSE_UP; break;
             case BattleSkill_DefDown: statusType = CG_BATTLE_PARAMETER_EFFECT_DEFENSE_DOWN; break;
@@ -3308,7 +3320,7 @@ static constexpr std::array<std::int32_t, 5> kBattleMSkill2019Images54D684 {1111
             case BattleSkill_AtkDown: statusType = CG_BATTLE_PARAMETER_EFFECT_ATTACK_DOWN; break;
             case BattleSkill_AglUp: statusType = CG_BATTLE_PARAMETER_EFFECT_AGILITY_UP; break;
             case BattleSkill_AglDown: statusType = CG_BATTLE_PARAMETER_EFFECT_AGILITY_DOWN; break;
-            default: break;
+            default: continue;
             }
             if (targetPayload->statusEffectMode13D8 != CG_BATTLE_STATUS_MODE_PARAMETER || targetPayload->statusEffectType13DC != statusType) {
                 AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mTargetPosition], BattleAction_ClearStatusEffect);

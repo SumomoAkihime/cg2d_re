@@ -115,17 +115,9 @@ static std::int32_t ProcessCapability3InputAndDraw(network::CgConnection& connec
     auto& sceneUi = connection.LoginSceneUi();
     const std::int32_t result = cg::login::ProcessCapability3Input_45FA70(connection, 0);
     if (result == 1) {
-        cg::core::NullSub_509080();
-        if (!cg::login::SaveInputValues(
-                connection.Owner(),
-                cg::input::ContextText(sceneUi.context9A5678),
-                cg::input::ContextText(sceneUi.context9A5960))) {
+        if (!login::detail::CompleteInitialLoginForm(connection, login::detail::InitialLoginPage::Capability3, true)) {
             return DrawCapability3CommonTail(connection);
         }
-        static_cast<void>(cg::login::detail::SaveCurrentLoginRecord_520200(connection.Owner()));
-        static_cast<void>(cg::login::detail::PlaySe(connection.Owner(), 53, 320, 240));
-        static_cast<void>(cg::render::SelectSessionPalette(connection.Owner(), 30, 30));
-        connection.Owner().WorldScene().sceneState = 10;
     } else if (result == 2) {
         static_cast<void>(cg::login::detail::PlaySe(connection.Owner(), 54, 320, 240));
         static_cast<void>(::PostMessageW(

@@ -3,6 +3,7 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../TacticalBattleWindows.hpp"
+#include "../TacticalProfessionGuide.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
@@ -46,6 +47,8 @@ enum class WindowSkillElementId : ElementId {
     Element28 = 28,
     Element29 = 29,
     HandleSideArea = 30,
+    SkillTab = 31,
+    ProfessionTab = 32,
 };
 
 namespace detail {
@@ -199,6 +202,7 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, std::int32_
 
 // 原函数：0x0047B0E0。
 static void WindowSkill_Release(WindowInstance&);
+static std::int32_t WindowSkill_SelectTab(WindowInstance& window, ElementId id, std::int32_t state);
 
 // 控件载荷、窗口状态、组件表与原型。
 
@@ -286,7 +290,7 @@ static WindowTextPrototype gWindowText561B70 { // 原全局：0x00561B70。
 
 static std::uint32_t gWindowMouseFlagsD67780 = 0; // 原全局：0x00D67780。
 
-static WindowElementPrototype gWindowElements561B78[30] { // 原全局：0x00561B78。
+static WindowElementPrototype gWindowElements561B78[] { // 原全局：0x00561B78。
     {WindowElementType_Graphic, 222, 9, 11, 11, 1, {.graphic = &gWindowGraphic561A40}, &WindowRuntime_ButtonClose, -1, static_cast<ElementId>(WindowSkillElementId::ButtonClose)},
     {WindowElementType_Text, 82, 12, 0, 0, 1, {.text = &gWindowText561B48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowSkillElementId::Element2)},
     {WindowElementType_Text, 87, 12, 0, 0, 1, {.text = &gWindowText561B68}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowSkillElementId::Element3)},
@@ -317,296 +321,59 @@ static WindowElementPrototype gWindowElements561B78[30] { // 原全局：0x00561
     {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gWindowGraphic561A58}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowSkillElementId::Element28)},
     {WindowElementType_Graphic, 12, 27, 0, 0, 1, {.graphic = &gWindowGraphic561A70}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowSkillElementId::Element29)},
     {WindowElementType_EventArea, 243, 5, 18, 79, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSkillElementId::HandleSideArea)},
+    // 先于滚动和技能行处理切页，避免同一帧把旧页内容压到新页上。
+    {WindowElementType_EventArea, 16, 28, 80, 15, 0, {.unusedValue = 0}, &WindowSkill_SelectTab, 1, static_cast<ElementId>(WindowSkillElementId::SkillTab)},
+    {WindowElementType_EventArea, 100, 28, 80, 15, 0, {.unusedValue = 0}, &WindowSkill_SelectTab, 1, static_cast<ElementId>(WindowSkillElementId::ProfessionTab)},
 };
 
 // 原型：窗口10；原全局：0x0054E420。
-WindowPrototype gWindowPrototypeSkill {0, 4, 25, 122, 241, 258, 0x80010101u, 30, gWindowElements561B78, &WindowSkill_Update, &WindowSkill_Draw, &WindowSkill_Release}; // 10: 54E420
+WindowPrototype gWindowPrototypeSkill {0, 4, 25, 122, 241, 258, 0x80010101u, static_cast<int>(std::size(gWindowElements561B78)), gWindowElements561B78, &WindowSkill_Update, &WindowSkill_Draw, &WindowSkill_Release}; // 10: 54E420
 
-namespace {
-
-constexpr int kTacticalSkillRows = 10;
-
-WindowElement* SkillScrollBar(WindowInstance& window)
+static bool WindowSkill_HasTabs(session::ClientSession& session)
 {
-    return window.FindElementById(WindowSkillElementId::HandleVerticalScroll);
+    return session.UiFrame().native.skill.mode == 0 && session.Connection().TacticalEndpoint()
+        && session.WorldScene().sceneType == 9 && !session.Tactical().latest
+        && session.TacticalProtocol().statusResistances.profession.has_value();
 }
 
-int MaximumSkillScroll(const tactical::ControlsState& controls)
-{
-    return std::max(0, static_cast<int>(controls.skillRows.size()) - kTacticalSkillRows);
-}
-
-std::wstring TacticalSkillName(const tactical::Skill& skill, bool grouped)
-{
-    if (skill.name.empty()) {
-        return L"技能 " + std::to_wstring(skill.tech);
-    }
-    if (!grouped) {
-        return skill.name;
-    }
-    std::wstring name = skill.name;
-    std::wstring folded = name;
-    for (auto& c : folded) {
-        if (c == L'l' || c == L'v') {
-            c = c == L'l' ? L'L' : L'V';
-        }
-    }
-    const auto level = folded.rfind(L"LV");
-    if (level != std::wstring::npos && level > 0) {
-        const auto suffix = folded.find_first_not_of(L" .", level + 2);
-        const auto end = folded.find_last_not_of(L" ");
-        if (suffix != std::wstring::npos && end >= suffix
-            && folded.find_first_not_of(L"0123456789", suffix) > end) {
-            name.resize(name.find_last_not_of(L" ", level - 1) + 1);
-        }
-    }
-    return name;
-}
-
-std::int32_t TacticalSkillRow(WindowInstance& window, ElementId id, std::int32_t mouse)
+static void WindowSkill_SyncTabs(WindowInstance& window)
 {
     auto& session = *window.ownerSession;
-    const auto* actor = tactical::CommandUnit(session);
-    if (!actor) {
-        return 0;
+    auto& skill = session.UiFrame().native.skill;
+    const bool tabs = WindowSkill_HasTabs(session);
+    for (const auto id : {WindowSkillElementId::SkillTab, WindowSkillElementId::ProfessionTab}) {
+        if (auto* tab = window.FindElementById(id)) tab->visible = tabs;
     }
-    auto& controls = *session.Tactical().controls;
-    const int row = controls.skillScroll + static_cast<int>(id) - static_cast<int>(WindowSkillElementId::HandleSkillRow);
-    if (row < 0 || row >= static_cast<int>(controls.skillRows.size())) {
-        return 0;
+    if (!tabs) skill.professionRow = -1;
+    if (auto* job = window.FindElementById(WindowSkillElementId::Element2)) {
+        // 长职业名为右上角的技能格数留出间距，常用短称号保留原坐标。
+        job->x = tabs ? std::clamp(164 - render::TextMeasure(world::GetPlayerJobName(session), 12), 54, 82) : 82;
     }
-    const int tech = controls.skillRows[row];
-    const auto skill = std::ranges::find(actor->skills, tech, &tactical::Skill::tech);
-    if (skill == actor->skills.end()) {
-        return 0;
+    if (skill.mode != 0) return;
+    if (auto* slots = window.FindElementById(WindowSkillElementId::Element4)) slots->visible = !tabs;
+    // 职业页不改技能滚动位置、滑块范围或技能格计数。
+    for (int index = 11; index <= 16; ++index) {
+        if (auto* element = window.FindElementById(NativeElementKey(index)))
+            element->visible = skill.professionRow < 0;
     }
-    const bool group = actor->id == actor->owner && controls.skillGroup < 0;
-    const tactical::ActionChoice choice{tactical::Kind::Skill, tech};
-    const bool enabled = group || tactical::ActionAvailable(session, choice);
-    if ((mouse & MouseFlag_Hover) != 0) {
-        controls.skillHover = tech;
-        if (group) {
-            session.UiFrame().hoverText = L"查看技能等级。";
-        } else {
-            session.UiFrame().hoverText = enabled ? L"使用技能，" : L"技能目前不可用，";
-            session.UiFrame().hoverText += tactical::SkillCostText(session, *skill);
-            if (enabled) {
-                controls.hoveredAction = choice;
-            }
-        }
-    }
-    if ((mouse & MouseFlag_LDownEvent) == 0) {
-        return 0;
-    }
-    if (!enabled) {
-        audio::PlaySe_52C450(session, 55, 320);
-    } else if (group) {
-        controls.skillGroup = tech / 100;
-        controls.skillScroll = 0;
-        audio::PlaySe_52C450(session, 51, 320);
-    } else {
-        tactical::ChooseAction(session, choice);
-    }
-    return 1;
 }
 
-std::int32_t TacticalSkillNavigation(WindowInstance& window, ElementId id, std::int32_t mouse)
+static std::int32_t WindowSkill_SelectTab(WindowInstance& window, ElementId id, std::int32_t state)
 {
     auto& session = *window.ownerSession;
-    if (!tactical::CommandUnit(session)) {
-        return 0;
-    }
-    auto& controls = *session.Tactical().controls;
-    auto* bar = SkillScrollBar(window);
-    const int maximum = MaximumSkillScroll(controls);
-    const auto element = static_cast<WindowSkillElementId>(id);
-    if (element == WindowSkillElementId::Scroll && (mouse & (MouseFlag_Hover | MouseFlag_Dragging)) != 0 && bar) {
-        const auto wheel = std::bit_cast<int>(platform::ReadSessionMouseWheelDelta(session));
-        controls.skillScroll = WindowScroll_ApplyWheel(bar, controls.skillScroll, maximum, wheel);
-    }
-    if ((mouse & MouseFlag_LDownEvent) == 0) {
-        return 0;
-    }
-    int step;
-    switch (element) {
-    case WindowSkillElementId::ButtonClose:
-        controls.skillGroup = -1;
-        [[fallthrough]];
-    case WindowSkillElementId::ButtonBack:
-        tactical::BackFromSkills(session);
-        audio::PlaySe_52C450(session, 51, 320);
-        return 1;
-    case WindowSkillElementId::ButtonPreviousRow: step = -1; break;
-    case WindowSkillElementId::ButtonNextRow: step = 1; break;
-    case WindowSkillElementId::ButtonPreviousPage: step = -kTacticalSkillRows; break;
-    case WindowSkillElementId::ButtonNextPage: step = kTacticalSkillRows; break;
-    default: return 0;
-    }
-    controls.skillScroll = std::clamp(controls.skillScroll + step, 0, maximum);
-    if (bar) {
-        WindowScroll_SetPosition(bar, maximum, controls.skillScroll);
+    if (!(state & MouseFlag_Hover) || !WindowSkill_HasTabs(session)) return 0;
+    auto& skill = session.UiFrame().native.skill;
+    const bool profession = id == static_cast<ElementId>(WindowSkillElementId::ProfessionTab);
+    skill.hoveredSkillTab = profession ? 1 : 0;
+    session.UiFrame().hoverText = profession ? L"查看本职业的战技和解锁条件。" : L"查看已经学会的技能。";
+    if (!(state & MouseFlag_LDownEvent) || (state & (MouseFlag_Dragging | MouseFlag_DragFinish))) return 0;
+    if (profession != (skill.professionRow >= 0)) {
+        skill.professionRow = profession ? 0 : -1;
+        skill.hover = -1;
+        WindowSkill_SyncTabs(window);
+        static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
     }
     return 1;
-}
-
-std::int32_t TacticalSkillUpdate(WindowInstance& window, std::int32_t)
-{
-    auto& session = *window.ownerSession;
-    const auto* actor = tactical::CommandUnit(session);
-    if (!actor) {
-        return 1;
-    }
-    auto& controls = *session.Tactical().controls;
-    controls.skillRows.clear();
-    controls.skillHover = -1;
-    const bool pet = actor->id != actor->owner;
-    const bool grouped = !pet && controls.skillGroup < 0;
-    for (const auto& skill : actor->skills) {
-        const int category = skill.tech / 100;
-        if (pet || category == controls.skillGroup
-            || (grouped && std::ranges::none_of(controls.skillRows, [category](int tech) { return tech / 100 == category; }))) {
-            controls.skillRows.push_back(skill.tech);
-        }
-    }
-    const auto setVisible = [&](WindowSkillElementId id, bool visible) {
-        if (auto* element = window.FindElementById(id)) {
-            element->visible = visible;
-        }
-    };
-    const int maximum = MaximumSkillScroll(controls);
-    controls.skillScroll = std::clamp(controls.skillScroll, 0, maximum);
-    if (auto* bar = SkillScrollBar(window); bar && bar->data.mouse) {
-        if ((bar->data.mouse->flags & 1u) != 0) {
-            controls.skillScroll = std::clamp(WindowScroll_ReadPosition(bar, maximum), 0, maximum);
-        } else {
-            WindowScroll_SetPosition(bar, maximum, controls.skillScroll);
-        }
-    }
-    setVisible(WindowSkillElementId::ButtonBack, !pet && !grouped);
-    setVisible(WindowSkillElementId::Element11, maximum > 0);
-    setVisible(WindowSkillElementId::HandleVerticalScroll, maximum > 0);
-    setVisible(WindowSkillElementId::ButtonPreviousRow, maximum > 0);
-    setVisible(WindowSkillElementId::ButtonNextRow, maximum > 0);
-    setVisible(WindowSkillElementId::ButtonPreviousPage, maximum > 0);
-    setVisible(WindowSkillElementId::ButtonNextPage, maximum > 0);
-    if (auto* header = window.FindElementById(WindowSkillElementId::Element3); header && header->data.text) {
-        header->data.text->text = pet ? L"宠物技能" : L"技能";
-    }
-    if (auto* mp = window.FindElementById(WindowSkillElementId::Element8); mp && mp->data.text) {
-        cg::text::FormatTo(mp->data.text->text, L"魔力 {}/{}", actor->mp, actor->maxMp);
-    }
-    if (auto* background = window.FindElementById(WindowSkillElementId::Element28); background && background->data.graphic) {
-        background->data.graphic->imageNo = pet ? 0x3BA28 : grouped ? 0x3BA24 : 0x3BA26;
-    }
-    return 1;
-}
-
-std::int32_t TacticalSkillDraw(WindowInstance& window, std::int32_t)
-{
-    WindowRuntime_DrawCurrent(window);
-    auto& session = *window.ownerSession;
-    const auto* actor = tactical::CommandUnit(session);
-    if (!actor) {
-        return 1;
-    }
-    const auto& controls = *session.Tactical().controls;
-    const bool pet = actor->id != actor->owner;
-    const bool grouped = !pet && controls.skillGroup < 0;
-    render::GraphicDescriptor16 descriptor {};
-    descriptor.color = 0xFFFFFFFFu;
-    descriptor.mixFlags = render::GraphicMixFlag_OriginalPalette;
-    for (int row = 0; row < kTacticalSkillRows; ++row) {
-        const int index = controls.skillScroll + row;
-        if (index >= static_cast<int>(controls.skillRows.size())) {
-            break;
-        }
-        const int tech = controls.skillRows[index];
-        const auto skill = std::ranges::find(actor->skills, tech, &tactical::Skill::tech);
-        if (skill == actor->skills.end()) {
-            continue;
-        }
-        const bool enabled = grouped || tactical::ActionAvailable(session, {tactical::Kind::Skill, tech});
-        const int x = window.x + 14;
-        const int y = window.y + 46 + row * 16;
-        const int frame = controls.skillHover == tech ? 2 : 0;
-        const auto graphic = pet ? kPetSkillImages54F454[frame]
-            : grouped ? kSkillListImages54F37C[frame] : kSkillTechniqueImages54F3C4[frame];
-        render::DrawGraphic(static_cast<std::int16_t>(x + 105), static_cast<std::int16_t>(y + 8),
-            223, graphic, 0, &descriptor);
-        const std::array<std::int32_t, 4> nameClip {x + 7, y, x + (grouped ? 203 : 143), y + 16};
-        const auto color = static_cast<std::int8_t>(enabled ? 0 : 7);
-        render::DrawText2_456670(static_cast<std::int16_t>(x + 7), static_cast<std::int16_t>(y + 2),
-            3, 12, color, TacticalSkillName(*skill, grouped), 0, &nameClip);
-        if (!grouped) {
-            if (!pet && skill->level > 0) {
-                WindowNumber_Draw(x + 148, y + 3, std::to_wstring(skill->level), 0, 0, 0, 223);
-            }
-            const auto cost = tactical::SkillCostText(session, *skill);
-            const int costX = x + 202 - render::TextMeasure(cost, 12);
-            render::DrawText2_456670(static_cast<std::int16_t>(costX), static_cast<std::int16_t>(y + 2),
-                3, 12, color, cost, 0);
-        }
-    }
-    render::ClearTextQueueTail_456D50(3);
-    return 1;
-}
-
-} // namespace
-
-bool IsTacticalSkillWindow(const WindowInstance& window)
-{
-    return window.update == TacticalSkillUpdate;
-}
-
-void OpenTacticalSkills(session::ClientSession& session)
-{
-    if (auto* old = WindowRuntime_States(session)[WindowId_Skill].window;
-        old && old->update != TacticalSkillUpdate) {
-        old->state |= 0x8000u;
-        return;
-    }
-    auto* window = WindowRuntime_Open(session, WindowId_Skill);
-    if (!window) {
-        return;
-    }
-    window->state &= ~0x8000u;
-    window->update = TacticalSkillUpdate;
-    window->draw = TacticalSkillDraw;
-    window->release = ReleaseTacticalWindow;
-    for (int index = 0; index < 30; ++index) {
-        auto* element = window->FindElementById(NativeElementKey(index));
-        if (!element) {
-            continue;
-        }
-        const auto id = static_cast<WindowSkillElementId>(element->elementId);
-        switch (id) {
-        case WindowSkillElementId::Element2:
-        case WindowSkillElementId::Element4:
-        case WindowSkillElementId::Element6:
-        case WindowSkillElementId::Element10:
-        case WindowSkillElementId::Element29:
-        case WindowSkillElementId::HandleSideArea:
-        case WindowSkillElementId::ButtonUse:
-        case WindowSkillElementId::ButtonPetSkillBack:
-            element->visible = 0;
-            break;
-        case WindowSkillElementId::ButtonClose:
-        case WindowSkillElementId::ButtonBack:
-        case WindowSkillElementId::ButtonPreviousRow:
-        case WindowSkillElementId::ButtonNextRow:
-        case WindowSkillElementId::ButtonPreviousPage:
-        case WindowSkillElementId::ButtonNextPage:
-        case WindowSkillElementId::Scroll:
-            element->mouseCallback = TacticalSkillNavigation;
-            break;
-        default:
-            if (id >= WindowSkillElementId::HandleSkillRow && id <= WindowSkillElementId::HandleSkillRow_27) {
-                element->mouseCallback = TacticalSkillRow;
-            }
-            break;
-        }
-    }
-    TacticalSkillUpdate(*window, -1);
 }
 
 // 窗口函数实现。
@@ -1039,6 +806,22 @@ static std::int32_t WindowSkill_HandleSkillRow(WindowInstance& callbackWindow, c
     if (!currentWindow) return 0;
     auto& session = *currentWindow->ownerSession;
     auto& skillState = session.UiFrame().native.skill;
+    if (skillState.mode == 0 && skillState.professionRow >= 0) {
+        const auto& guide = session.TacticalProtocol().statusResistances.profession;
+        const int row = index - 17;
+        if (!guide || row < 0 || static_cast<std::size_t>(row) >= guide->rows.size() ||
+            !(state & MouseFlag_Hover) || (state & (MouseFlag_Dragging | MouseFlag_DragFinish))) return 0;
+        skillState.hover = row;
+        const auto& entry = guide->rows[row];
+        if (guide->rank < entry.minimumRank)
+            uiFrame.hoverText = std::format(L"达到第{}阶自动解锁，不占技能格。", entry.minimumRank);
+        else
+            uiFrame.hoverText = entry.tech ? L"战斗中从「战技」选择使用，不占技能格。" : L"战斗中使用相应物品时自动生效，不占技能格。";
+        if (!(state & MouseFlag_LDownEvent)) return 0;
+        skillState.professionRow = row;
+        static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
+        return 1;
+    }
     const std::int32_t pairIndex = skillState.scroll + index - 17;
     if (callbackWindow.ownerSession->WorldScene().playerSkills.pairs[pairIndex].used == 0) {
         return 0;
@@ -1110,6 +893,7 @@ static void WindowSkill_ShowSkillList(session::ClientSession& session, WindowIns
     }
     std::int32_t position = row - 9;
     skillState.mode = 0;
+    skillState.professionRow = -1;
     skillState.scroll = position;
     if (position < 0) {
         position = 0;
@@ -1146,6 +930,7 @@ static void WindowSkill_ShowSkillList(session::ClientSession& session, WindowIns
     for (std::int32_t index = 17; index <= 26; ++index) {
         if (auto* const indexedElement = window ? window->FindElementById(NativeElementKey(index)) : nullptr; indexedElement) indexedElement->mouseCallback = WindowSkill_HandleSkillRow;
     }
+    if (window) WindowSkill_SyncTabs(*window);
 }
 
 // 原函数：0x0047B9B0。
@@ -1293,6 +1078,7 @@ static void WindowSkill_Release(WindowInstance& releasedWindow)
     auto& operations = releasedWindow.ownerSession->UiFrame().native.operations;
     auto& session = *releasedWindow.ownerSession;
     auto& skillState = session.UiFrame().native.skill;
+    skillState.professionRow = -1;
     const std::int32_t mode = skillState.mode;
     if (mode == 1 || mode == 2) {
         WindowRuntime_DecrementOperationCount(session);
@@ -1560,6 +1346,7 @@ cg::yobi::YobiAction* WindowSkill_Open(session::ClientSession& session)
     const bool hasWindow = window != nullptr;
     skillState.selectionCallback = nullptr;
     skillState.mode = 0;
+    skillState.professionRow = -1;
     if (hasWindow) {
         window->state &= ~0x8000u;
     }
@@ -2213,6 +2000,14 @@ static std::int32_t WindowSkill_Update(WindowInstance& callbackWindow, const std
     if (skillState.mode == 6) {
         if (auto* const buttonPetSkillBackElement2 = currentWindow->FindElementById(WindowSkillElementId::ButtonPetSkillBack); buttonPetSkillBackElement2) buttonPetSkillBackElement2->visible = 1;
     }
+    skillState.hoveredSkillTab = -1;
+    if (skillState.mode == 0 && session.Connection().TacticalEndpoint() && session.WorldScene().sceneType == 9
+        && !session.Tactical().latest && session.TacticalProtocol().capability >= tactical::kProfessionCraftCapability4) {
+        const auto& status = session.TacticalProtocol().statusResistances;
+        if (!status.profession && (!status.enabled || status.dirty || status.pending))
+            static_cast<void>(tactical::RequestStatusResistances(session));
+    }
+    WindowSkill_SyncTabs(callbackWindow);
     return 1;
 }
 
@@ -2226,6 +2021,16 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
     auto* elementsWindow = currentWindow;
     auto* const handleVerticalScrollElement = elementsWindow->FindElementById(WindowSkillElementId::HandleVerticalScroll);
     if (auto* const element11 = elementsWindow->FindElementById(WindowSkillElementId::Element11); element11) element11->visible = 0;
+    if (WindowSkill_HasTabs(session) && skillState.professionRow >= 0) {
+        if (auto* job = currentWindow->FindElementById(WindowSkillElementId::Element2))
+            job->data.text->text = world::GetPlayerJobName(session);
+        const auto& guide = *session.TacticalProtocol().statusResistances.profession;
+        professionGuide::DrawTabs(callbackWindow, true, skillState.hoveredSkillTab,
+            !guide.rows.empty() ? std::format(L"第{}阶", guide.rank) : std::wstring{});
+        professionGuide::DrawPage(callbackWindow, guide, skillState.professionRow, skillState.hover);
+        WindowRuntime_DrawCurrent(callbackWindow);
+        return 1;
+    }
     std::int32_t mode = skillState.mode;
     if (mode >= 0 && mode <= 5 && skillState.maximum > 0) {
         if (auto* const element112 = currentWindow->FindElementById(WindowSkillElementId::Element11); element112) element112->visible = 1;
@@ -2285,6 +2090,9 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
         const std::int32_t totalSlots = callbackWindow.ownerSession->WorldScene().player->value16C;
         cg::text::FormatTo(buffer, L"{:2}/{:2}", usedSlots, totalSlots);
         if (auto* const element4 = currentWindow->FindElementById(WindowSkillElementId::Element4); element4) element4->data.text->text = buffer;
+        if (mode == 0 && WindowSkill_HasTabs(session))
+            professionGuide::DrawTabs(callbackWindow, false, skillState.hoveredSkillTab,
+                std::format(L"{}/{}格", usedSlots, totalSlots));
         break;
     }
     case 1:

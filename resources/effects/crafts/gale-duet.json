@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "id": 5,
+  "label": "疾风斩",
+  "duration": 1250,
+  "impact": 510,
+  "title": [25, 355],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 190, "forward": 0, "side": -0.12, "lift": 0, "pose": "ready"},
+    {"at": 255, "forward": 0, "side": -0.15, "lift": 0, "pose": "rush"},
+    {"at": 405, "forward": 0.58, "side": -0.22, "lift": 5, "pose": "strike"},
+    {"at": 510, "forward": 1.0, "side": -0.17, "lift": 8, "pose": "strike"},
+    {"at": 585, "forward": 1.22, "side": 0.45, "lift": 5, "pose": "ready"},
+    {"at": 631, "forward": 1.25, "side": 0.5, "lift": 3, "pose": "strike"},
+    {"at": 730, "forward": 0.93, "side": 0.04, "lift": 7, "pose": "strike"},
+    {"at": 833, "forward": 0.65, "side": -0.38, "lift": 2, "pose": "rush"},
+    {"at": 979, "forward": 0.29, "side": -0.26, "lift": 3, "pose": "rush"},
+    {"at": 1120, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 1250, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "origin", "zoom": 1.0, "shake": 0},
+    {"at": 215, "anchor": "actor", "zoom": 1.12, "shake": 0},
+    {"at": 400, "anchor": "actor", "zoom": 0.95, "shake": 0},
+    {"at": 485, "anchor": "target", "zoom": 1.0, "shake": 0},
+    {"at": 525, "anchor": "target", "zoom": 1.08, "shake": 2.2},
+    {"at": 620, "anchor": "target", "zoom": 1.08, "shake": 0},
+    {"at": 699, "anchor": "second", "zoom": 1.04, "shake": 0},
+    {"at": 739, "anchor": "second", "zoom": 1.1, "shake": 2.6},
+    {"at": 820, "anchor": "second", "zoom": 1.01, "shake": 0},
+    {"at": 1020, "anchor": "allies", "zoom": 0.93, "shake": 0},
+    {"at": 1150, "anchor": "actor", "zoom": 0.98, "shake": 0},
+    {"at": 1250, "anchor": "origin", "zoom": 1.0, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 25, "end": 275, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 8, "size": 42, "angle": 0, "color": "CA9EFFCD"},
+    {"begin": 215, "end": 490, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 1, "size": 35, "angle": 0, "color": "A68AF5C4"},
+    {"begin": 255, "end": 610, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 6, "size": 83, "angle": 0, "color": "D36FF5BB"},
+    {"begin": 435, "end": 665, "shape": "slash", "anchor": "target", "trigger": "always", "count": 2, "size": 68, "angle": -33, "color": "E461F8D6"},
+    {"begin": 510, "end": 650, "shape": "slash", "anchor": "target", "trigger": "hit", "count": 1, "size": 58, "angle": -29, "color": "FFF5FFEC"},
+    {"begin": 510, "end": 830, "shape": "burst", "anchor": "target", "trigger": "hit", "count": 9, "size": 47, "angle": -25, "color": "E9BFFFE2"},
+    {"begin": 550, "end": 955, "shape": "ripple", "anchor": "target", "trigger": "hit", "count": 1, "size": 50, "angle": 0, "color": "9DD8FFE8"},
+    {"begin": 628, "end": 836, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 4, "size": 56, "angle": 180, "color": "B1CAFF91"},
+    {"begin": 660, "end": 865, "shape": "slash", "anchor": "second", "trigger": "always", "count": 2, "size": 64, "angle": 205, "color": "E080FFAD"},
+    {"begin": 730, "end": 890, "shape": "slash", "anchor": "second", "trigger": "secondHit", "count": 1, "size": 58, "angle": 207, "color": "FFF6FFE1"},
+    {"begin": 730, "end": 978, "shape": "burst", "anchor": "second", "trigger": "secondHit", "count": 8, "size": 48, "angle": 31, "color": "EBE8FFA9"},
+    {"begin": 805, "end": 1210, "shape": "wind", "anchor": "allies", "trigger": "always", "count": 1, "size": 32, "angle": 0, "color": "E080FFD4"},
+    {"begin": 840, "end": 1090, "shape": "trail", "anchor": "actor", "trigger": "always", "count": 4, "size": 38, "angle": 180, "color": "7872E3DA"}
+  ],
+  "sounds": [
+    {"at": 245, "id": 210, "anchor": "origin", "trigger": "always"},
+    {"at": 510, "id": 133, "anchor": "target", "trigger": "hit"},
+    {"at": 635, "id": 110, "anchor": "actor", "trigger": "always"},
+    {"at": 730, "id": 133, "anchor": "second", "trigger": "secondHit"}
+  ],
+  "secondImpact": 730
+}

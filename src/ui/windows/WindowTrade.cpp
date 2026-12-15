@@ -816,7 +816,7 @@ static std::int32_t WindowTrade_Draw(WindowInstance& callbackWindow, const std::
 {
     auto& trade = callbackWindow.ownerSession->UiFrame().native.trade;
     std::int32_t preview = trade.preview;
-    if (preview >= 0) {
+    if (preview >= 0 && preview < 600) {
         if (preview < 300) {
             const bool ownItem = preview < 100;
             if (!ownItem) {
@@ -834,12 +834,8 @@ static std::int32_t WindowTrade_Draw(WindowInstance& callbackWindow, const std::
         } else {
             preview -= 300;
             trade.preview = preview;
-            // 原4B0970在异常分类>=600时读未初始化字节；不补零或指定分支。
-            std::uint8_t ownPet;
-            if (preview < 100) {
-                ownPet = 1;
-            } else if (preview < 300) {
-                ownPet = 0;
+            const bool ownPet = preview < 100;
+            if (!ownPet) {
                 preview -= 200;
                 trade.preview = preview;
             }

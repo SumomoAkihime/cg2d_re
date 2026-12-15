@@ -1,5 +1,7 @@
 #include <cstdio> // 原CRT：0x0053B1D0；直接沿MSVC文件流。
 #include "cg/resource/AnimationRuntime.hpp"
+#include "cg/resource/BinInput.hpp"
+#include "cg/render/SceneTextureUploads.hpp"
 
 #include "AnimationRuntimeState.hpp"
 
@@ -17,6 +19,9 @@ std::int32_t ReleaseAnimationSlotResources_45B440(std::int32_t* const slotIndex)
 
     AnimateRecord* table = gAnimateRecords9A4A58;
     AnimateRecord* record = &table[index];
+    if (record->listNode != nullptr) {
+        ReleaseRuntimeLookup(record->listNode);
+    }
     std::uint16_t count = record->count;
     std::int32_t action = 0;
     if (count != 0) {
@@ -124,6 +129,8 @@ std::int32_t ReleaseAnimationCacheSlotResources_45B650(std::int32_t* const slotI
 // ACL01：原45B630完整10条；固定256个实际主槽清理，返回最后一次S32结果，正文保持。
 std::int32_t ReleaseAllAnimationSlotResources_45B630()
 {
+    ClearRuntimePrefetch();
+    render::ClearSceneTextureUploads();
     std::int32_t result = 0;
     for (detail::MainSlot& slot : detail::gAnimationSlots_9A29F8) {
         result = ReleaseAnimationSlotResources_45B440(&slot.index);
@@ -141,29 +148,29 @@ std::int32_t ReleaseAllAnimationCacheSlotResources_45B740()
     return result;
 }
 
-// BLM01：共享坐标FILE只关闭一次；先清同值别名，再关闭该文件。
+// BLM01：共享坐标句柄只关闭一次；先清同值别名，再关闭该文件。
 void CloseCoordinateFiles()
 {
-    for (std::FILE*& file : detail::gCoordinateFiles9A2988) {
-        std::FILE* const current = file;
+    for (BinInput*& file : detail::gCoordinateFiles9A2988) {
+        BinInput* const current = file;
         if (current == nullptr) {
             continue;
         }
-        for (std::FILE*& alias : detail::gCoordinateFiles9A2988) {
+        for (BinInput*& alias : detail::gCoordinateFiles9A2988) {
             if (alias == current) {
                 alias = nullptr;
             }
         }
-        std::fclose(current);
+        CloseBin(current);
     }
 }
 
 static void CloseAnimationFiles()
 {
-    for (std::FILE*& file : detail::gAnimateFiles9A3A20) {
-        std::FILE* const current = file;
+    for (BinInput*& file : detail::gAnimateFiles9A3A20) {
+        BinInput* const current = file;
         if (current != nullptr) {
-            std::fclose(current);
+            CloseBin(current);
             file = nullptr;
         }
     }
@@ -178,13 +185,13 @@ std::int32_t AnimeUnload_45BEF0()
     return ReleaseAllAnimationSlotResources_45B630();
 }
 
-// ACL01：原45BF20；BLM01标志槽扩为32，MC01-B已批清FILE owner差异保持。
+// ACL01：原45BF20；BLM01标志槽扩为32，MC01-B已批清文件 owner差异保持。
 std::int32_t CloseFlaggedAnimationFilesAndClearCache_45BF20()
 {
     for (std::size_t slot = 0; slot < detail::gFileCloseFlags9A29D0.size(); ++slot) {
         if (detail::gFileCloseFlags9A29D0[slot] != 0) {
-            std::fclose(detail::gAnimateFiles9A3A20[slot]);
-            // MC01-B：释放已关闭FILE的owner引用，后续总清理不得重复关闭。
+            CloseBin(detail::gAnimateFiles9A3A20[slot]);
+            // MC01-B：释放已关闭文件的owner引用，后续总清理不得重复关闭。
             detail::gAnimateFiles9A3A20[slot] = nullptr;
             detail::gFileCloseFlags9A29D0[slot] = 0;
         }

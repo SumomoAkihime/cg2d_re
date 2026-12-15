@@ -6,12 +6,17 @@
 #include <memory>
 #include <span>
 
+struct SDL_Surface;
+struct SDL_Texture;
+struct SDL_Vertex;
+
 namespace cg::session { class ClientSession; }
 
 namespace cg::render {
 
 struct TextureSurface;
 struct ColorVertex;
+struct SpatialBatch;
 enum class LegacyTextureBlend : std::uint32_t;
 
 // GRT01：SDL3 GPU Back、整图绘制与最终帧提交边界。
@@ -40,6 +45,8 @@ public:
     // pixels 须覆盖至最后一行的最后一个像素，不要求末行尾部 padding。
     // 调用期间源数据须有效且不被并发修改，本类不保留 pixels 的引用。
     [[nodiscard]] bool Present(std::span<const std::uint32_t> pixels, int pitchBytes) noexcept;
+    void PrepareSceneTextures(double remainingMs) noexcept;
+    [[nodiscard]] bool DrawIndexedGeometry(SDL_Texture* texture, std::span<const SDL_Vertex> vertices) noexcept;
     // 窗口曝光或标题状态变化时复用最近完成的游戏帧，不读写正在绘制的 Back。
     [[nodiscard]] bool RepaintWindow() noexcept;
 
@@ -48,12 +55,17 @@ public:
         TextureSurface* surface, const std::array<float, 4>& source,
         const std::array<float, 4>& destination, std::uint32_t color,
         LegacyTextureBlend sourceBlend, LegacyTextureBlend destinationBlend, bool linearSampling,
-        double angle = 0.0) noexcept;
+        double angle = 0.0, const std::array<std::int32_t, 4>* clip = nullptr) noexcept;
     [[nodiscard]] bool DrawTriangles(
         std::span<const ColorVertex> vertices, const std::array<std::int32_t, 4>& clip) noexcept;
+    [[nodiscard]] bool DrawSpatial(const SpatialBatch& batch) noexcept;
+    [[nodiscard]] bool SpatialAvailable() const noexcept;
     [[nodiscard]] bool ClearFrame(std::uint32_t color) noexcept;
     // 仅实际 CPU 像素消费者使用；常规绘制不回读 Back。
     [[nodiscard]] bool ReadFrame(std::span<std::uint32_t> pixels, int pitchBytes) noexcept;
+    // 仅回读最近完整成帧的游戏纹理；调用方保证该帧与本轮会话匹配。
+    // 返回独立 SDL_Surface，调用方负责 SDL_DestroySurface。
+    [[nodiscard]] SDL_Surface* ReadCompletedFrame() noexcept;
     void MarkCpuFrameModified() noexcept;
 
     // front原生失效检测；未创建返回false，已发布实例的失败锁存至Destroy。
@@ -69,6 +81,7 @@ public:
     [[nodiscard]] const wchar_t* LastError() const noexcept;
 
 private:
+    friend void RefreshHdOverlay() noexcept;
     struct Impl;
 
     // 仅实现文件持有 SDL 资源；诊断独立保存，避免失败清理覆盖错误。
@@ -90,8 +103,12 @@ extern std::uint32_t gFrameParity628FC8;
 [[nodiscard]] const wchar_t* RendererPresenterLastError() noexcept;
 void RepaintSessionWindow() noexcept;
 
-// 原 44C560／GRT01：呈现 GPU Back，失败置 lost，随后无条件翻转帧槽。
-void Flip_44C560();
+// 原 44C560／GRT01：呈现 GPU Back，返回是否完成，失败置 lost，随后无条件翻转帧槽。
+bool Flip_44C560();
+void PrepareNextSceneTextures(double remainingMs) noexcept;
+
+// 主线程读取独立游戏纹理，需由调用方在本轮 Flip 成功后立即使用。
+[[nodiscard]] SDL_Surface* ReadCompletedGameFrame() noexcept;
 
 // 原 453E80：原序写入已排好行的 BGR24 BMP；失败保留部分文件，返回 0/1。
 std::int32_t SaveScreenshotBitmap_453E80(

@@ -1,4 +1,5 @@
 #include "cg/session/ClientSession.hpp"
+#include "cg/core/LegacyNoOp.hpp"
 #include "LoginSavedState.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "cg/scene/login/LoginInput.hpp"
@@ -21,6 +22,7 @@
 #include <cstring>
 #include <cwchar>
 #include <cstddef>
+#include <optional>
 
 #include "cg/core/m_log.hpp"
 
@@ -92,6 +94,96 @@ static std::wstring& ReadStoredInputValue(std::wstring& output, const std::wstri
 {
     output = storedValue;
     return output;
+}
+
+namespace detail {
+
+bool CompleteInitialLoginForm(network::CgConnection& connection, InitialLoginPage page, bool saveCredentials)
+{
+    auto& session = connection.Owner();
+    auto& ui = connection.LoginSceneUi();
+    if (page == InitialLoginPage::Capability4) {
+        if (saveCredentials) {
+            if (!SaveCapability4InputSlot(connection)) return false;
+            SaveCredentialRecordsWithoutPasswords_533730(session);
+        }
+    } else {
+        cg::core::NullSub_509080();
+        if (saveCredentials) {
+            const bool reverse = page == InitialLoginPage::Capability3;
+            const auto& password = reverse ? ui.context9A5678 : ui.context9A5960;
+            const auto& account = reverse ? ui.context9A5960 : ui.context9A5678;
+            if (!SaveInputValues(session, input::ContextText(password), input::ContextText(account))) return false;
+            static_cast<void>(SaveCurrentLoginRecord_520200(session));
+        }
+    }
+
+    static_cast<void>(PlaySe(session, 53, 320, 240));
+    switch (page) {
+    case InitialLoginPage::Mode:
+        if (render::gPaletteCapability >= 1) static_cast<void>(render::SelectSessionPalette(session, 19, 30));
+        session.WorldScene().sceneState = 3;
+        break;
+    case InitialLoginPage::Outer:
+        if (render::gPaletteCapability < 1) static_cast<void>(render::SelectSessionPalette(session, 17, 30));
+        session.WorldScene().sceneState = 10;
+        break;
+    case InitialLoginPage::Capability3:
+        static_cast<void>(render::SelectSessionPalette(session, 30, 30));
+        session.WorldScene().sceneState = 10;
+        break;
+    case InitialLoginPage::Capability4:
+        static_cast<void>(render::SelectSessionPalette(session, 30, 30));
+        session.WorldScene().sceneState = 4;
+        break;
+    }
+    return true;
+}
+
+} // namespace detail
+
+static std::optional<detail::InitialLoginPage> ReadyInitialLoginPage(network::CgConnection& connection)
+{
+    auto& session = connection.Owner();
+    const auto& scene = session.WorldScene();
+    const auto& ui = connection.LoginSceneUi();
+    if (scene.sceneType != 1 || scene.pendingSceneType >= 0
+        || ui.context9A5960.maxLine != 1 || ui.context9A5678.maxLine != 1
+        || !session.UiFrame().ime.composition.empty() || session.UiFrame().ime.candidateList != nullptr) return {};
+
+    const auto* context = session.UiFrame().inputState.currentContext;
+    if (context != &ui.context9A5960 && context != &ui.context9A5678 && context != &ui.context9A4D20) return {};
+    using detail::InitialLoginPage;
+    switch (render::gPaletteCapability) {
+    case 0: case 1: if (scene.sceneState == 2) return InitialLoginPage::Mode; break;
+    case 2: if (scene.sceneState == 6) return InitialLoginPage::Outer; break;
+    case 3: if (scene.sceneState == 6) return InitialLoginPage::Capability3; break;
+    case 4: if (scene.sceneState == 3) return InitialLoginPage::Capability4; break;
+    }
+    return {};
+}
+
+bool InitialLoginFormReady(network::CgConnection& connection)
+{
+    return ReadyInitialLoginPage(connection).has_value();
+}
+
+bool SubmitInitialLoginForm(network::CgConnection& connection, std::wstring_view account, std::wstring_view password)
+{
+    const auto page = ReadyInitialLoginPage(connection);
+    if (!page || input::IsRejectedInputText_404060(account) || input::IsRejectedInputText_404060(password)) return false;
+    const auto& ui = connection.LoginSceneUi();
+    const bool reverse = *page == detail::InitialLoginPage::Capability3;
+    // 以当前表单的输入布局检查完整正文，避免原输入控件会截断的账号或口令。
+    const auto fitsField = [](input::InputContext context, std::wstring_view value) {
+        context.setText(value);
+        return input::SplitLines(context).size() <= static_cast<std::size_t>(context.maxLine);
+    };
+    if (!fitsField(reverse ? ui.context9A5960 : ui.context9A5678, account)
+        || !fitsField(reverse ? ui.context9A5678 : ui.context9A5960, password)) return false;
+
+    // 当前已打开的账号页推进原提交转场；新输入不进入登录记忆槽。
+    return detail::CompleteInitialLoginForm(connection, *page, false);
 }
 
 // 原0x005203B0/0x00520410：两项完整编码后再按原顺序发布，失败不改存档。

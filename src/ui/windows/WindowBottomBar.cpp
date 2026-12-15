@@ -1,7 +1,15 @@
 #include "cg/network/CgConnection.hpp"
+#include "cg/platform/LegacyMouse.hpp"
+#include "cg/render/Font.hpp"
+#include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/TextPendingQueue.hpp"
+#include "../WindowComponentHost.hpp"
+#include "../WindowComponents.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/ChatHistory.hpp"
+
+#include <algorithm>
 
 namespace cg::ui {
 
@@ -89,6 +97,139 @@ WindowPrototype gWindowPrototypeBottomBar {2, 5, 0, 452, 640, 30, 0x80010101u, 1
 
 // 窗口函数实现。
 
+WindowDragRect WindowBottomBar_TacticalRect() noexcept
+{
+    constexpr int width = 184;
+    constexpr int height = 28;
+    constexpr int margin = 8;
+    return {platform::gWindowWidth - width - margin, platform::gWindowHeight - height - margin, width, height};
+}
+
+void WindowBottomBar_RenderTactical(WindowInstance& window)
+{
+    auto& session = *window.ownerSession;
+    auto& frame = session.UiFrame();
+    const auto rect = WindowBottomBar_TacticalRect();
+    const bool acceptsMouse = frame.windowHasFocus == 0 && frame.mouse.state
+        && platform::IsSessionInputTarget(session) && !WindowRuntime_PointerDragBlocksMouse(session);
+    const int mouseX = acceptsMouse ? frame.mouse.state->mouseX.Peek() : -1;
+    const int mouseY = acceptsMouse ? frame.mouse.state->mouseY.Peek() : -1;
+    const bool inside = acceptsMouse && mouseX >= rect.x && mouseX < rect.x + rect.width
+        && mouseY >= rect.y && mouseY < rect.y + rect.height;
+    const bool click = inside
+        && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown) != 0;
+    if (inside) {
+        frame.windowHasFocus = 1;
+        frame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
+    }
+    constexpr int buttonWidth = 60;
+    const int hovered = inside ? std::min(2, (mouseX - rect.x) / buttonWidth) : -1;
+    const int windowIds[] {WindowId_PlayerAttributes, WindowId_None, WindowId_Settings};
+    const std::wstring_view labels[] {L"属性", frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天", L"设置"};
+    static_cast<void>(render::DrawRectangle(static_cast<std::int16_t>(rect.x),
+        static_cast<std::int16_t>(rect.y), static_cast<std::int16_t>(rect.width),
+        static_cast<std::int16_t>(rect.height), 0xD8, 0xFF29242Cu));
+    for (int i = 0; i < 3; ++i) {
+        const int x = rect.x + 2 + i * buttonWidth;
+        const bool active = i == 1 ? frame.tacticalHud.chatExpanded
+            : WindowRuntime_States(session)[windowIds[i]].window != nullptr;
+        const std::uint32_t color = i == hovered ? 0xFF655140u : active ? 0xFF514133u : 0xFF39313Bu;
+        static_cast<void>(render::DrawRectangle(static_cast<std::int16_t>(x),
+            static_cast<std::int16_t>(rect.y + 2), buttonWidth - 2,
+            static_cast<std::int16_t>(rect.height - 4), 0xD9, color));
+        const int labelX = x + (i == 1 && active ? 5 : 17);
+        static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(labelX),
+            static_cast<std::int16_t>(rect.y + 7), 3, 12, 0, labels[i], 0));
+    }
+    if (click) {
+        if (hovered == 1) {
+            WindowRuntime_ToggleTacticalChat(session);
+        } else if (auto* target = WindowRuntime_States(session)[windowIds[hovered]].window) {
+            target->state |= component_detail::WIN_STATE_CLOSE;
+            static_cast<void>(audio::PlaySe_52C450(session, 57, 320));
+        } else {
+            static_cast<void>(WindowRuntime_CreateAnimation(session, windowIds[hovered], 1, 0, nullptr));
+        }
+    }
+}
+
+void WindowBottomBar_RenderTacticalHint(session::ClientSession& session)
+{
+    auto& frame = session.UiFrame();
+    auto& hud = frame.tacticalHud;
+    auto& interaction = frame.native.interaction;
+    hud.hintBounds = {};
+    if (frame.mouse.state && platform::IsSessionInputTarget(session)
+        && (!frame.hoverText.empty() || !interaction.hoverTitle.empty())) {
+        constexpr int font = 12;
+        constexpr int padding = 8;
+        constexpr int gap = 14;
+        constexpr int margin = 6;
+        const int mouseX = frame.mouse.state->mouseX.Peek();
+        const int mouseY = frame.mouse.state->mouseY.Peek();
+        const int viewWidth = platform::gWindowWidth;
+        const int viewHeight = platform::gWindowHeight;
+        const int leftSpace = mouseX - margin - gap;
+        const int rightSpace = viewWidth - mouseX - margin - gap;
+        const int maxWidth = std::min(420, std::max(leftSpace, rightSpace));
+        const int rowHeight = std::max(16, render::GetFontMetrics(font).doubleHeight + 2);
+        const int maxRows = (viewHeight - 2 * (margin + padding)) / rowHeight;
+        if (mouseX >= 0 && mouseX < viewWidth && mouseY >= 0 && mouseY < viewHeight
+            && maxWidth > 2 * padding && maxRows > 0) {
+            auto text = std::wstring_view(frame.hoverText);
+            auto bodyColor = static_cast<std::int8_t>(interaction.hoverObjectValue);
+            if (text.ends_with(L"[han]") || text.ends_with(L"[kok]")) {
+                bodyColor = text.ends_with(L"[han]") ? 1 : 5;
+                text.remove_suffix(5);
+            }
+            const int wrapWidth = maxWidth - 2 * padding;
+            const auto titleLines = interaction.hoverTitle.empty() ? std::vector<std::wstring>{}
+                : render::Font::split(interaction.hoverTitle, font, wrapWidth);
+            const auto bodyLines = text.empty() ? std::vector<std::wstring>{}
+                : render::Font::split(text, font, wrapWidth);
+            int textWidth = 0;
+            const auto measure = [&](const auto& lines) {
+                for (const auto& line : lines)
+                    textWidth = std::max(textWidth, render::TextMeasure(line, font));
+            };
+            measure(titleLines);
+            measure(bodyLines);
+            const int totalRows = static_cast<int>(titleLines.size() + bodyLines.size());
+            const int rows = std::min(maxRows, totalRows);
+            if (rows > 0) {
+                const int width = std::min(maxWidth, textWidth + 2 * padding);
+                const int height = rows * rowHeight + 2 * padding;
+                const int x = width <= rightSpace ? mouseX + gap : mouseX - gap - width;
+                const int y = std::clamp(mouseY + gap, margin, viewHeight - margin - height);
+                hud.hintBounds = {x, y, x + width, y + height};
+                hud.hintMouseX = mouseX;
+                hud.hintMouseY = mouseY;
+                static_cast<void>(render::DrawRectangle(static_cast<std::int16_t>(x),
+                    static_cast<std::int16_t>(y), static_cast<std::int16_t>(width),
+                    static_cast<std::int16_t>(height), 0xE5, 0xFA26212Au));
+                int row = 0;
+                const auto draw = [&](const auto& lines, std::int8_t color) {
+                    for (const auto& line : lines) {
+                        if (row >= rows) break;
+                        const std::wstring_view contents = row == rows - 1 && totalRows > rows
+                            ? std::wstring_view(L"…") : std::wstring_view(line);
+                        static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(x + padding),
+                            static_cast<std::int16_t>(y + padding + row * rowHeight),
+                            5, font, color, contents, 0, &hud.hintBounds));
+                        ++row;
+                    }
+                };
+                draw(titleLines, static_cast<std::int8_t>(interaction.hoverTitleValue));
+                draw(bodyLines, bodyColor);
+            }
+        }
+    }
+    frame.hoverText.clear();
+    interaction.hoverTitle.clear();
+    interaction.hoverObjectValue = 0;
+    interaction.hoverTitleValue = 0;
+}
+
 // 原函数：0x00473840。
 static std::int32_t WindowBottomBar_HandleButtons(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
@@ -97,8 +238,9 @@ static std::int32_t WindowBottomBar_HandleButtons(WindowInstance& callbackWindow
     if (!currentWindow) return 0;
     auto& interaction = callbackWindow.ownerSession->UiFrame().native.interaction;
     auto& session = *currentWindow->ownerSession;
+    const auto button = static_cast<WindowBottomBarElementId>(elementId);
     std::int32_t consumed = 0;
-    switch (static_cast<WindowBottomBarElementId>(elementId)) {
+    switch (button) {
     case WindowBottomBarElementId::HandleButtons:
         interaction.bottomHover = static_cast<std::uint8_t>(state) & MouseFlag_Hover;
         return 0;

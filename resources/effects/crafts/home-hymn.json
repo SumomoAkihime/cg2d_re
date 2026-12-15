@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": 97021,
+  "label": "归途圣歌",
+  "duration": 2210,
+  "impact": 1360,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "pose": "cast", "forward": 0, "side": 0, "lift": 0},
+    {"at": 343, "pose": "cast", "forward": 0, "side": 0, "lift": 2},
+    {"at": 719, "pose": "cast", "forward": 0, "side": 0, "lift": 4},
+    {"at": 1150, "pose": "cast", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1536, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 2210, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.05, "shake": 0},
+    {"at": 400, "anchor": "actor", "zoom": 1.14, "shake": 0},
+    {"at": 890, "anchor": "target", "zoom": 1.03, "shake": 0},
+    {"at": 1250, "anchor": "allies", "zoom": 1.1, "shake": 0},
+    {"at": 1430, "anchor": "allies", "zoom": 1.11, "shake": 0},
+    {"at": 1835, "anchor": "allies", "zoom": 1.06, "shake": 0},
+    {"at": 2210, "anchor": "allies", "zoom": 1.02, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 0, "end": 1800, "shape": "veil", "anchor": "origin", "trigger": "always", "count": 1, "size": 1, "angle": 0, "color": "37221D37"},
+    {"begin": 20, "end": 740, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 11, "size": 42, "angle": -30, "color": "D4FFF5CE"},
+    {"begin": 303, "end": 865, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 2, "size": 41, "angle": 0, "color": "C8EDC770"},
+    {"begin": 673, "end": 1990, "shape": "feather", "anchor": "allies", "trigger": "always", "count": 9, "size": 61, "angle": 0, "color": "E4FEFEDA"},
+    {"begin": 1020, "end": 1730, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 2, "size": 40, "angle": 0, "color": "FACBDFFF"},
+    {"begin": 1360, "end": 2070, "shape": "prayer", "anchor": "allies", "trigger": "always", "count": 9, "size": 45, "angle": 0, "color": "F3FFDA8B"},
+    {"begin": 1360, "end": 1800, "shape": "halo", "anchor": "allies", "trigger": "always", "count": 1, "size": 32, "angle": 0, "color": "EEFCF6CC"}
+  ],
+  "sounds": [
+    {"at": 126, "id": 133, "anchor": "actor", "trigger": "always"},
+    {"at": 784, "id": 254, "anchor": "allies", "trigger": "always"},
+    {"at": 1360, "id": 133, "anchor": "allies", "trigger": "always"}
+  ]
+}

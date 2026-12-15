@@ -8,6 +8,7 @@
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/render/GraphicDxCache.hpp"
 #include "cg/render/Palette.hpp"
+#include "cg/world/PlayerItemRecord.hpp"
 
 #include <Windows.h>
 #include <wincodec.h>
@@ -15,6 +16,7 @@
 #include <SDL3/SDL_surface.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <format>
@@ -26,6 +28,159 @@
 #include <vector>
 
 namespace cg::render {
+std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, std::int32_t y,
+    std::int32_t size, std::uint8_t layer, std::uint32_t color) {
+    // 物品模板、七属性索引、图档档位。1/2级、3/4级、5级分别用0/1/2行。
+    static constexpr std::array<std::array<int, 3>, 107> schools{{
+        {20213000, 0, 0},
+        {20213001, 1, 0},
+        {20213002, 2, 0},
+        {20213003, 3, 0},
+        {20213004, 4, 0},
+        {20213005, 5, 0},
+        {20213006, 6, 0},
+        {20213007, 0, 0},
+        {20213008, 1, 0},
+        {20213009, 2, 0},
+        {20213010, 3, 0},
+        {20213011, 4, 0},
+        {20213012, 5, 0},
+        {20213013, 6, 0},
+        {20213100, 1, 1},
+        {20213101, 1, 1},
+        {20213102, 1, 2},
+        {20213103, 6, 1},
+        {20213104, 6, 1},
+        {20213105, 6, 2},
+        {20213106, 2, 1},
+        {20213107, 2, 1},
+        {20213108, 2, 2},
+        {20213109, 0, 1},
+        {20213110, 0, 1},
+        {20213111, 0, 2},
+        {20213112, 1, 0},
+        {20213113, 1, 0},
+        {20213114, 1, 1},
+        {20213115, 1, 1},
+        {20213116, 1, 2},
+        {20213117, 3, 1},
+        {20213118, 3, 1},
+        {20213119, 3, 2},
+        {20213120, 4, 1},
+        {20213121, 4, 1},
+        {20213122, 4, 2},
+        {20213123, 5, 1},
+        {20213124, 6, 0},
+        {20213125, 6, 0},
+        {20213126, 6, 1},
+        {20213127, 6, 1},
+        {20213128, 6, 2},
+        {20213129, 3, 0},
+        {20213130, 3, 0},
+        {20213131, 3, 1},
+        {20213132, 3, 1},
+        {20213133, 3, 2},
+        {20213134, 5, 0},
+        {20213135, 5, 0},
+        {20213136, 5, 1},
+        {20213137, 5, 1},
+        {20213138, 5, 2},
+        {20213139, 0, 1},
+        {20213140, 2, 1},
+        {20213141, 1, 1},
+        {20213200, 5, 0},
+        {20213201, 5, 1},
+        {20213202, 0, 0},
+        {20213203, 1, 0},
+        {20213204, 0, 0},
+        {20213205, 3, 0},
+        {20213206, 0, 0},
+        {20213207, 4, 0},
+        {20213208, 2, 0},
+        {20213209, 6, 0},
+        {20213210, 5, 0},
+        {20213211, 4, 0},
+        {20213212, 4, 1},
+        {20213213, 6, 0},
+        {20213214, 3, 0},
+        {20213215, 3, 0},
+        {20213216, 3, 1},
+        {20213217, 3, 1},
+        {20213218, 3, 2},
+        {20213219, 4, 0},
+        {20213220, 4, 1},
+        {20213221, 5, 0},
+        {20213222, 6, 0},
+        {20213223, 4, 1},
+        {20213224, 3, 0},
+        {20213225, 5, 0},
+        {20213226, 6, 0},
+        {20213227, 6, 1},
+        {20213228, 1, 1},
+        {20213229, 0, 1},
+        {20213230, 5, 1},
+        {20213231, 1, 1},
+        {20213232, 3, 1},
+        {20213233, 4, 1},
+        {20213234, 2, 1},
+        {20213235, 0, 1},
+        {20213236, 3, 1},
+        {20213237, 0, 1},
+        {20213238, 4, 1},
+        {20213239, 6, 1},
+        {20213240, 5, 1},
+        {20213241, 4, 1},
+        {20213242, 2, 1},
+        {20213243, 1, 1},
+        {20213244, 0, 2},
+        {20213245, 6, 2},
+        {20213246, 3, 2},
+        {20213247, 2, 2},
+        {20213248, 6, 2},
+        {20213249, 2, 2},
+        {20213250, 3, 2},
+    }};
+    const auto found = std::lower_bound(schools.begin(), schools.end(), itemTemplate,
+        [](const auto& item, int id) { return item[0] < id; });
+    if (found == schools.end() || (*found)[0] != itemTemplate) return -1;
+    const int school = (*found)[1], tier = (*found)[2];
+    const PngRectangle source{school * 128, tier * 128, school * 128 + 128, tier * 128 + 128};
+    const auto result = DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,
+        x, y, size, size, color, layer);
+    if (result >= 0) return result;
+    const PngRectangle original{school * 16, 0, school * 16 + 16, 16};
+    return DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png", &original,
+        x, y, size, size, color, layer);
+}
+
+std::int32_t DrawArcaneFragmentIcon(std::int32_t school, std::int32_t x, std::int32_t y,
+    std::int32_t size, std::uint8_t layer, std::uint32_t color) {
+    if (school < 0 || school >= 7) return -1;
+    const PngRectangle source{school * 128, 384, school * 128 + 128, 512};
+    const auto result = DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,
+        x, y, size, size, color, layer);
+    if (result >= 0) return result;
+    const PngRectangle original{school * 16, 0, school * 16 + 16, 16};
+    return DrawPngImage(L"effects/arcane-ui/quartz-fragments-original.png", &original,
+        x, y, size, size, color, layer);
+}
+std::int32_t DrawItemIcon(const world::PlayerItemRecord& item,std::int32_t x,std::int32_t y,
+    std::uint8_t layer,const GraphicDescriptor16* descriptor) {
+    if (item.itemType == 240) {
+        const auto result = DrawArcaneCrystalIcon(item.itemId, x - 24, y - 24, 48, layer,
+            descriptor ? descriptor->color : 0xFFFFFFFFu);
+        if (result >= 0) return result;
+    }
+    if (item.itemType == 26) {
+        const int school = item.itemId >= 18310 && item.itemId <= 18313 ? item.itemId - 18310 :
+            item.itemId >= 20213014 && item.itemId <= 20213016 ? item.itemId - 20213010 : -1;
+        const auto result = DrawArcaneFragmentIcon(school, x - 24, y - 24, 48, layer,
+            descriptor ? descriptor->color : 0xFFFFFFFFu);
+        if (result >= 0) return result;
+    }
+    return DrawGraphic(x,y,layer,item.imageNo,0,descriptor);
+}
+
 struct PixelImage {
     TextureSurfaceBinding surface;
     std::int32_t width = 0;
@@ -271,6 +426,8 @@ std::int32_t DrawPixelImage(PixelImage* const image,
     auto& batch = runtime.batches[index];
     batch.surface.Bind(image->surface.Get());
     batch.graphicIndex = -1;
+    batch.styled = false;
+    batch.clipActive = false;
     batch.source = source;
     batch.destination = destination;
     batch.color = color;
@@ -341,8 +498,11 @@ std::size_t ReadPngRectangle(
 std::int32_t DrawPngImage(
     const wchar_t* const path, const PngRectangle* const sourceRectangle,
     const std::int32_t x, const std::int32_t y, const std::int32_t width, const std::int32_t height,
-    const std::uint32_t color, const std::uint8_t layer, const PngRectangle* const clipRectangle)
+    const std::uint32_t color, const std::uint8_t layer, const PngRectangle* const clipRectangle,
+    const PngImageStyle* const style)
 {
+    if (style && (!std::isfinite(style->angle)
+        || (style->blend != PngImageBlend::Alpha && style->blend != PngImageBlend::Additive && style->blend != PngImageBlend::Multiply))) return -1;
     if (path == nullptr || gRenderer == nullptr || width <= 0 || height <= 0) {
         return -1;
     }
@@ -435,7 +595,7 @@ std::int32_t DrawPngImage(
     }
     TextureRectangle source {0, 0, image.width, image.height};
     TextureRectangle destination {x, y, x + width, y + height};
-    if (!ClipPngDestination(destination, source, clipRectangle)) {
+    if (!style && !ClipPngDestination(destination, source, clipRectangle)) {
         return -1;
     }
     const std::int32_t index = DrawGraphic(0, 0, layer, -2, 0, nullptr);
@@ -452,6 +612,10 @@ std::int32_t DrawPngImage(
     batch.destination = {drawX, drawY, drawX + drawWidth, drawY + drawHeight};
     batch.color = color;
     batch.graphicIndex = -1;
+    batch.styled = style != nullptr;
+    batch.style = style ? *style : PngImageStyle{};
+    batch.clipActive = style && clipRectangle;
+    if (batch.clipActive) batch.clip = *clipRectangle;
     auto& record = cg::render::gGraphicQueue.pending.records[index];
     record.reference.pngImage = &batch;
     record.batchType = GraphicBatch_PngImage;
@@ -473,6 +637,22 @@ void DrawPngImageBatch(const PngImageBatch& batch)
         node->reuseState = platform::gFrameCount;
         static_cast<void>(RenderImageTexture(
             node->surface, batch.source, batch.destination, GraphicMixFlag_None, batch.color));
+        return;
+    }
+    if (batch.styled) {
+        std::array<float, 4> source {static_cast<float>(batch.source[0]), static_cast<float>(batch.source[1]),
+            static_cast<float>(batch.source[2]), static_cast<float>(batch.source[3])};
+        if (batch.style.flipX) std::swap(source[0], source[2]);
+        if (batch.style.flipY) std::swap(source[1], source[3]);
+        const auto sourceBlend = batch.style.blend == PngImageBlend::Multiply ? LegacyTextureBlend::DestinationColor :
+            batch.style.blend == PngImageBlend::Additive ? LegacyTextureBlend::One : LegacyTextureBlend::SourceAlpha;
+        const auto destinationBlend = batch.style.blend == PngImageBlend::Multiply ? LegacyTextureBlend::Zero :
+            batch.style.blend == PngImageBlend::Additive ? LegacyTextureBlend::One : LegacyTextureBlend::InverseSourceAlpha;
+        static_cast<void>(DrawGpuTexture(batch.surface.Get(), source,
+            {static_cast<float>(batch.destination[0]), static_cast<float>(batch.destination[1]),
+             static_cast<float>(batch.destination[2]), static_cast<float>(batch.destination[3])},
+            batch.color, sourceBlend, destinationBlend,
+            true, batch.style.angle, batch.clipActive ? &batch.clip : nullptr));
         return;
     }
     static_cast<void>(RenderImageTexture(

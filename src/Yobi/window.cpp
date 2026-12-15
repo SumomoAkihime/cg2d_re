@@ -1,4 +1,5 @@
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/ui/WindowRuntime.hpp"
 #include "window.hpp"
 #include "base.hpp"
 #include "../scene/login/LoginMessageDependencies.hpp"
@@ -547,15 +548,18 @@ static void UpdateModalAction_5046D0(YobiAction* const action)
 static void UpdateWindowOpeningAnimation_4758D0(YobiAction* const action)
 {
     auto* const payload = action->payload.windowOpening;
+    const auto windowId = std::bit_cast<std::int16_t>(payload->id);
     const std::int32_t halfHeight = payload->halfHeight;
     const std::int32_t centerY = payload->centerY;
     const std::int32_t halfWidth = payload->halfWidth;
     const std::int32_t centerX = payload->centerX;
-    cg::render::DrawGraphicHover(
-        static_cast<std::uint16_t>(centerX - halfWidth),
-        static_cast<std::uint16_t>(centerY - halfHeight),
-        static_cast<std::uint16_t>(centerX + halfWidth),
-        static_cast<std::uint16_t>(centerY + halfHeight), 0xD4, 0, 0);
+    if (!ui::WindowRuntime_HidesHudWindow(*action->ownerSession, windowId)) {
+        cg::render::DrawGraphicHover(
+            static_cast<std::uint16_t>(centerX - halfWidth),
+            static_cast<std::uint16_t>(centerY - halfHeight),
+            static_cast<std::uint16_t>(centerX + halfWidth),
+            static_cast<std::uint16_t>(centerY + halfHeight), 0xD4, 0, 0);
+    }
     const std::int32_t deltaX = action->deltaX;
     const std::int32_t previousWidth = payload->halfWidth;
     const std::int32_t previousHeight = payload->halfHeight;
@@ -564,7 +568,7 @@ static void UpdateWindowOpeningAnimation_4758D0(YobiAction* const action)
     const bool complete = std::bit_cast<std::int16_t>(payload->counter) >= 10;
     payload->halfHeight = previousHeight + deltaY;
     if (complete) {
-        static_cast<void>(ui::WindowRuntime_Open(*action->ownerSession, std::bit_cast<std::int16_t>(payload->id)));
+        static_cast<void>(ui::WindowRuntime_Open(*action->ownerSession, windowId));
         static_cast<void>(MarkDeath(action));
         YobiAction** const completionSlot = action->windowCompletionSlot1D0;
         if (completionSlot != nullptr) {

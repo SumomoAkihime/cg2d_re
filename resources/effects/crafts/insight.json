@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": 97027,
+  "label": "洞察破绽",
+  "duration": 940,
+  "impact": 450,
+  "title": [20, 395],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 79, "forward": 0, "side": -0.04, "lift": 1, "pose": "guard"},
+    {"at": 198, "forward": 0, "side": 0.09, "lift": 1, "pose": "guard"},
+    {"at": 334, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 940, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.03, "shake": 0},
+    {"at": 215, "anchor": "target", "zoom": 1.05, "shake": 0},
+    {"at": 428, "anchor": "target", "zoom": 1.15, "shake": 0},
+    {"at": 707, "anchor": "target", "zoom": 1.11, "shake": 0},
+    {"at": 940, "anchor": "target", "zoom": 1.05, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 35, "end": 232, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 4, "size": 20, "angle": 0, "color": "D9FCCD7D"},
+    {"begin": 136, "end": 913, "shape": "lens", "anchor": "target", "trigger": "always", "count": 4, "size": 36, "angle": 0, "color": "FEFFE3A4"},
+    {"begin": 450, "end": 884, "shape": "exposure", "anchor": "triggers", "trigger": "always", "count": 2, "size": 18, "angle": 0, "color": "ECFF9666"}
+  ],
+  "sounds": [
+    {"at": 105, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 450, "id": 133, "anchor": "target", "trigger": "always"},
+    {"at": 514, "id": 143, "anchor": "triggers", "trigger": "always"}
+  ]
+}

@@ -548,6 +548,53 @@ static void RefreshCaptionEntries(HWND window, const bool revealCurrent, const b
     if (tooltipVisible) ShowTooltip(window, POINT {tooltip.left, tooltip.top});
 }
 
+static void ShowControlMenu(HWND window, POINT point)
+{
+    using tactical::ControlMode;
+    constexpr UINT kLeaderFirst = 1;
+    constexpr UINT kFirstParticipant = 2;
+    constexpr UINT kDisabled = 3;
+    constexpr UINT kReturn = 4;
+    auto& host = session::GetClientHost();
+    auto& control = host.TacticalControl();
+    const auto menu = CreatePopupMenu();
+    const auto modes = CreatePopupMenu();
+    if (menu == nullptr || modes == nullptr) {
+        if (menu != nullptr) DestroyMenu(menu);
+        if (modes != nullptr) DestroyMenu(modes);
+        return;
+    }
+    AppendMenuW(modes, MF_STRING, kLeaderFirst, L"队长优先");
+    AppendMenuW(modes, MF_STRING, kFirstParticipant, L"首个参战页");
+    AppendMenuW(modes, MF_STRING, kDisabled, L"关闭");
+    const auto selected = control.Mode() == ControlMode::LeaderFirst ? kLeaderFirst
+        : (control.Mode() == ControlMode::FirstParticipant ? kFirstParticipant : kDisabled);
+    CheckMenuRadioItem(modes, kLeaderFirst, kDisabled, selected, MF_BYCOMMAND);
+    if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(modes), L"战斗集中操作")) {
+        DestroyMenu(modes);
+        DestroyMenu(menu);
+        return;
+    }
+    if (auto* current = host.CurrentSession()) {
+        const auto context = tactical::ResolveControl(*current);
+        if (context.centralized && !context.isController && context.controllerId != 0) {
+            AppendMenuW(menu, MF_STRING, kReturn, L"返回主控");
+        }
+    }
+    HideTooltip();
+    const auto choice = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        point.x, point.y, window, nullptr);
+    DestroyMenu(menu);
+    switch (choice) {
+    case kLeaderFirst: control.RequestMode(ControlMode::LeaderFirst); break;
+    case kFirstParticipant: control.RequestMode(ControlMode::FirstParticipant); break;
+    case kDisabled: control.RequestMode(ControlMode::Disabled); break;
+    case kReturn:
+        if (auto* current = host.CurrentSession()) static_cast<void>(tactical::RequestReturnToController(*current));
+        break;
+    }
+}
+
 static void ChangeTabPage(HWND window, const bool forward)
 {
     RefreshCaptionEntries(window, false);
@@ -807,6 +854,10 @@ bool HandleSessionWindowMessage(HWND window, const UINT message, const WPARAM wP
             RouteSessionMouseRelease(false, PackPoint(point));
             return true;
         }
+        if (message == WM_NCRBUTTONUP && (wParam == HTCAPTION || wParam == HTMENU)) {
+            ShowControlMenu(window, ScreenPoint(lParam));
+            return true;
+        }
         return false;
     case WM_LBUTTONDOWN:
     case WM_RBUTTONDOWN:
@@ -855,6 +906,7 @@ bool ProcessSessionWindowCommands()
         const Command command = gCommands.front();
         gCommands.pop_front();
         if (command.kind == CommandKind::New) {
+            host.TacticalControl().NoteSessionSelection();
             static_cast<void>(CreateClientSession());
             continue;
         }
@@ -862,6 +914,7 @@ bool ProcessSessionWindowCommands()
             [&](const auto& item) { return item.id == command.id && item.initialized; });
         if (entry == host.Sessions().end()) continue;
         if (command.kind == CommandKind::Select) {
+            host.TacticalControl().NoteSessionSelection();
             if (!host.SelectSession(command.id)) {
                 ShowWideMessage(L"切换会话失败，已保留原会话。", L"确认", MB_OK | MB_ICONERROR);
             }

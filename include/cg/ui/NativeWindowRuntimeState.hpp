@@ -161,7 +161,7 @@ struct WindowState {
 };
 
 inline constexpr std::size_t kSavedWindowCount = 71; // WinSaveDate格式固定，新增窗口不扩磁盘记录。
-inline constexpr std::size_t kWindowCount = 73; // 原71槽加大地图、宠物装备原型。
+inline constexpr std::size_t kWindowCount = 74; // 原71槽加大地图、宠物装备原型。
 
 // 原D40B30的521CH磁盘格式，不与含原生指针的WindowState布局混用。
 struct WindowSavedRecord {
@@ -643,6 +643,8 @@ struct SkillWindowRuntimeState {
     std::int32_t hover = 0; // 原0xD2F744。
     std::int32_t recipeLevel = 0; // 原0xC8B1B4。
     std::int32_t maximum = 0; // 原0xCA000C。
+    std::int32_t professionRow = -1; // 仅场外人物首页：-1 原技能，否则为固定查看的职业战技行。
+    std::int32_t hoveredSkillTab = -1;
     // 原前15项为配对行号；现有30行仅统计有效槽，保留原S8存储。
     std::array<std::int8_t, world::kSkillSlotCount> battleRows {}; // 原0xD3FABC。
 };

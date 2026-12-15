@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../TacticalStatusResistance.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
@@ -132,7 +133,7 @@ static WindowTextPrototype gWindowText5607A8 { // 原全局：0x005607A8。
 };
 
 static WindowTextPrototype gWindowText5607B0 { // 原全局：0x005607B0。
-    {0, 12, 0, 0}, L"精神", // 原常量参考：0x00586160。
+    {0, 12, 0, 0}, L"", // 原常量参考：0x00586160。
 };
 
 static WindowTextPrototype gWindowText5607B8 { // 原全局：0x005607B8。
@@ -203,7 +204,29 @@ static WindowTextPrototype gWindowText560838 { // 原全局：0x00560838。
     {0, 12, 0, 0}, L"魔防", // 原常量参考：0x005860D8。
 };
 
-static WindowElementPrototype gWindowElements560840[43] { // 原全局：0x00560840。
+static std::array<CombatAttributeValue,6> PlayerCombatAttributes(session::ClientSession& session) {
+    std::array<CombatAttributeValue,6> values{{{L"攻击",{}},{L"魔攻",{}},{L"防御",{}},{L"魔防",{}},
+        {L"敏捷",{}},{L"魅力",{}}}};
+    const auto* player=session.WorldScene().player.get();
+    if(player) {
+        values[0].value=player->values78[8];values[2].value=player->values78[9];
+        values[4].value=player->values78[10];values[5].value=player->values78[13];
+    }
+    const auto& magic=session.TacticalProtocol().statusResistances.attributes[0];
+    if(magic){values[1].value=magic->magicAttack;values[3].value=magic->magicDefense;}
+    return values;
+}
+static std::int32_t PlayerCombatHover(WindowInstance& window,ElementId,std::int32_t state) {
+    if((state&MouseFlag_Hover)!=0)
+        window.ownerSession->UiFrame().hoverText=L"魔防主要由强度提供基础成长。\n"+CombatAttributesText(PlayerCombatAttributes(*window.ownerSession));
+    return 0;
+}
+static std::int32_t PlayerResistanceHover(WindowInstance& window,ElementId,std::int32_t state) {
+    if((state&MouseFlag_Hover)!=0)
+        window.ownerSession->UiFrame().hoverText=StatusResistancesText(*window.ownerSession,0);
+    return 0;
+}
+static WindowElementPrototype gWindowElements560840[46] { // 原全局：0x00560840。
     {WindowElementType_Text, 70, 10, 0, 0, 1, {.text = &gWindowText560758}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element1)},
     {WindowElementType_Text, 272, 11, 0, 0, 1, {.text = &gWindowText560760}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element2)},
     {WindowElementType_Text, 130, 31, 0, 0, 1, {.text = &gWindowText560768}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element3)},
@@ -247,10 +270,47 @@ static WindowElementPrototype gWindowElements560840[43] { // 原全局：0x00560
     {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gWindowGraphic560710}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element41)},
     {WindowElementType_Graphic, 12, 27, 0, 0, 1, {.graphic = &gWindowGraphic560728}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element42)},
     {WindowElementType_EventArea, 315, 0, 20, 130, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::HandleSideArea)},
+    {WindowElementType_EventArea, 15, 146, 148, 70, 1, {.unusedValue = 0}, &PlayerCombatHover, -1, 700},
+    {WindowElementType_EventArea, 169, 28, 140, 98, 1, {.unusedValue = 0}, &PlayerResistanceHover, -1, 701},
+    {WindowElementType_EventArea, 15, 128, 148, 16, 1, {.unusedValue = 0}, &CombatDistanceHover, -1, 702},
 };
 
 // 原型：窗口8；原全局：0x0054E390。
-WindowPrototype gWindowPrototypePlayerAttributes {0, 4, 15, 97, 315, 261, 0x80000080u, 43, gWindowElements560840, &WindowPlayerAttributes_Update, &WindowRuntime_DrawDefault, &WindowPlayerAttributes_Release}; // 8: 54E390
+static std::int32_t DrawPlayerAttributes(WindowInstance& window, std::int32_t value) {
+    if ((window.state & 0x8000u) || window.scriptHidden) return WindowRuntime_DrawDefault(window, value);
+    // 同层按入队逆序绘制。先登记透明标签和数值，原生底色、外框及按钮仍交给窗口绘制。
+    const bool labels = render::DrawPngImage(L"effects/arcane-ui/status-player-labels.png", nullptr,
+        window.x + 15, window.y + 28, 296, 193, 0xFFFFFFFFu, 0xDF) >= 0;
+    if (auto* original = window.FindElementById(WindowPlayerAttributesElementId::Element40))
+        original->visible = labels ? 0 : 1;
+    const bool noLegacyResistance = !labels && tactical::UnifiedAilmentsActive(*window.ownerSession);
+    for (int index = 8; index <= 28; ++index) {
+        if (auto* element = window.FindElementById(NativeElementKey(index)))
+            element->visible = labels || (noLegacyResistance && index >= 16 && index <= 21) ? 0 : 1;
+    }
+    if (!labels) return WindowRuntime_DrawDefault(window, value);
+    auto& session = *window.ownerSession;
+    render::ClearTextQueueTail_456D50(3);
+    const auto* player=session.WorldScene().player.get();
+    std::array<CombatAttributeValue,3> modifiers{{{L"必杀",{}},{L"命中",{}},{L"闪躲",{}}}};
+    std::array<CombatAttributeValue,3> life{{{L"耐力",{}},{L"灵巧",{}},{L"智力",{}}}};
+    if(player) {
+        modifiers[0].value=player->valuesD4[0];modifiers[1].value=player->valuesD4[2];modifiers[2].value=player->valuesD4[3];
+        for(std::size_t index=0;index<life.size();++index)life[index].value=player->values78[index+5];
+    }
+    DrawResistanceNumbers(session, 0, window.x + 235, window.y + 48, 72, 16, 24);
+    DrawCombatDistances(session, 0, window.x + 18, window.y + 130, 78, 58);
+    DrawCombatNumbers(PlayerCombatAttributes(session), window.x + 76, window.y + 169, 78, 16);
+    for (int row = 0; row < 3; ++row) {
+        const int y = window.y + 169 + row * 16;
+        DrawAttributeNumber(window.x + 235, y, 34, modifiers[row].value);
+        DrawAttributeNumber(window.x + 307, y, 34, life[row].value);
+    }
+    render::ClearTextQueueTail_456D50(3);
+    return WindowRuntime_DrawDefault(window, value);
+}
+
+WindowPrototype gWindowPrototypePlayerAttributes {0, 4, 15, 97, 315, 261, 0x80000080u, 46, gWindowElements560840, &WindowPlayerAttributes_Update, &DrawPlayerAttributes, &WindowPlayerAttributes_Release}; // 8: 54E390
 
 // 窗口函数实现。
 
@@ -398,8 +458,11 @@ static void WindowPlayerAttributes_Refresh(WindowInstance* callbackWindow)
         writeNumber(index + 1, callbackWindow->ownerSession->WorldScene().player->values78[static_cast<std::int32_t>(index)], L"{:5}");
     }
     writeNumber(15, callbackWindow->ownerSession->WorldScene().player->valuesB0[static_cast<std::int32_t>(1)], L"{:5}");
+    const bool newResistances=tactical::UnifiedAilmentsActive(*callbackWindow->ownerSession);
     for (std::int32_t index = 0; index < 6; ++index) {
-        writeNumber(index + 16, callbackWindow->ownerSession->WorldScene().player->valuesBC[static_cast<std::int32_t>(index)], L"{:4}");
+        if(auto* element=currentWindow->FindElementById(NativeElementKey(index+16)))element->visible=newResistances?0:1;
+        if(!newResistances)
+            writeNumber(index + 16, callbackWindow->ownerSession->WorldScene().player->valuesBC[static_cast<std::int32_t>(index)], L"{:4}");
     }
     for (std::int32_t index = 0; index < 4; ++index) {
         writeNumber(index + 22, callbackWindow->ownerSession->WorldScene().player->valuesD4[static_cast<std::int32_t>(index)], L"{:4}");
@@ -436,6 +499,9 @@ static void WindowPlayerAttributes_Refresh(WindowInstance* callbackWindow)
 // 原函数：0x00475DF0。
 static std::int32_t WindowPlayerAttributes_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
+    if (auto* profileTab = callbackWindow.FindElementById(WindowPlayerAttributesElementId::HandleButtons_36)) {
+        profileTab->visible = WindowRuntime_HidesHudWindow(*callbackWindow.ownerSession, WindowId_PlayerProfile) ? 0 : 1;
+    }
     WindowPlayerAttributes_Refresh(&callbackWindow);
     return 1;
 }

@@ -1,8 +1,14 @@
 #include "cg/tactical/TacticalProtocol.hpp"
+#include "TacticalLatency.hpp"
+#include "cg/audio/LegacyAudio.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
+#include "cg/tactical/TacticalControl.hpp"
 
 #include "cg/platform/MainLoop.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/text/Encoding.hpp"
+#include "cg/world/PetTechniqueRecord.hpp"
+#include "cg/world/PlayerSlots.hpp"
 
 #include "../world/ChatHistory.hpp"
 
@@ -22,6 +28,12 @@ namespace cg::tactical {
 namespace {
 
 constexpr int kMaxAreaRadius = 24;
+constexpr std::size_t kMaxTacticalTechniques = world::kSkillSlotCount * world::kTechniqueSlotCount;
+constexpr std::size_t kMaxStatePartBytes = 4096;
+constexpr std::size_t kMaxStateParts = 128;
+constexpr std::size_t kMaxStateBytes = kMaxStatePartBytes * kMaxStateParts;
+// 最长租约 20 位，两个分片数字各最多 3 位，分隔符 3 个。每个未转义字节最多占两个线上字节。
+constexpr std::size_t kMaxStatePartTokenBytes = 2 * (kMaxStatePartBytes + 20 + 3 + 3 + 3);
 
 struct InvalidSnapshot {};
 
@@ -217,12 +229,6 @@ YAML::Node Sequence(const YAML::Node& map, const char* key, std::size_t limit)
 bool CellValid(int cell) { return cell >= 0 && cell < kBoardCells; }
 bool SlotValid(int slot) { return slot >= 0 && slot < kBattleSlots; }
 
-const Unit* FindUnit(const Snapshot& snapshot, int id)
-{
-    const auto found = std::ranges::find(snapshot.units, id, &Unit::id);
-    return found == snapshot.units.end() ? nullptr : &*found;
-}
-
 Timing ReadTiming(const YAML::Node& node)
 {
     Timing result;
@@ -245,6 +251,9 @@ Area ReadArea(const YAML::Node& node)
         {"single", Shape::Single}, {"circle", Shape::Circle}, {"line", Shape::Line},
         {"fan", Shape::Fan}, {"all", Shape::All}});
     result.unitTarget = Boolean(node, "unitTarget");
+    result.gridLength = Boolean(node, "gridLength");
+    result.centeredRow = Boolean(node, "centeredRow");
+    Require(!result.gridLength || result.shape == Shape::Line);
     const bool directed = result.shape == Shape::Line || result.shape == Shape::Fan;
     Require(!result.unitTarget || directed);
     if (result.shape == Shape::Line && node["length"]) {
@@ -252,6 +261,7 @@ Area ReadArea(const YAML::Node& node)
     }
 
     const auto offsets = node["offsetsByDirection"];
+    Require(!result.centeredRow || (result.shape == Shape::Line && result.length > 0 && !offsets));
     if (offsets) {
         constexpr std::array directions{"E", "SE", "S", "SW", "W", "NW", "N", "NE"};
         Require((directed || result.shape == Shape::Circle) && offsets.IsMap());
@@ -315,7 +325,185 @@ void ReadCost(const YAML::Node& node, Entry& entry)
     entry.free = Boolean(node, "free");
 }
 
-Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas)
+bool IsSacrifice(int command, int tech)
+{
+    return command == kSacrificeCommand || tech == kSacrificeTech;
+}
+
+bool IsSelfDestruct(int command, int tech)
+{
+    return command == kSelfDestructCommand || tech == kSelfDestructTech;
+}
+
+bool RequiresTacticalCapability30(int tech)
+{
+    const int group = tech / 100;
+    const int index = tech % 100;
+    return (group >= 19 && group <= 31 && index >= 16 && index <= 25)
+        || (group >= 27 && group <= 30 && index == 48)
+        || (group >= 19 && group <= 22 && index == 99)
+        || ((group == 283 || (group >= 403 && group <= 405)) && index <= 14)
+        || tech == 27800;
+}
+
+template<class Targeting>
+void ValidateRemainingSkills(const Targeting& value)
+{
+    if (IsResourceAttack(value.command) || IsResourceAttackTech(value.tech)) {
+        Require((value.command == kEnergyDrainCommand && value.tech >= 8400 && value.tech <= 8409)
+            || (value.command == kGoldAttackCommand && value.tech >= 8700 && value.tech <= 8709));
+        Require(value.aim == Aim::Enemy && value.recipients == Recipients::Enemy && value.area.shape == Shape::Single);
+    }
+    if (value.command == kCopyCommand || IsCopyTech(value.tech)) {
+        Require(value.command == kCopyCommand && IsCopyTech(value.tech)
+            && value.aim == Aim::Ally && value.recipients == Recipients::Ally && value.area.shape == Shape::Single);
+    }
+}
+
+template<class Targeting>
+bool ValidSelfDestructTargeting(const Targeting& value)
+{
+    return value.aim == Aim::Automatic && value.recipients == Recipients::Enemy
+        && value.area.shape == Shape::Circle && !value.area.offsetsByDirection && value.area.diameter >= 3;
+}
+
+template<class Targeting>
+bool ValidAttributeDanceTargeting(const Targeting& value, int command)
+{
+    const bool ally = AttributeDanceAlly(command);
+    return value.aim == (ally ? Aim::Ally : Aim::Enemy) && value.recipients == (ally ? Recipients::Ally : Recipients::Enemy)
+        && value.area.shape == Shape::Circle && value.area.diameter >= 3 && !value.area.offsetsByDirection;
+}
+
+template<class Targeting>
+bool ValidDanceTargeting(const Targeting& value)
+{
+    return value.aim == Aim::Automatic && value.recipients == Recipients::All && value.area.shape == Shape::All;
+}
+
+bool SameSacrificeUnit(const Unit& before, const Unit& after)
+{
+    return before.enemy == after.enemy && before.owner == after.owner && before.name == after.name;
+}
+
+template<class Targeting>
+bool ValidSacrificeTargeting(const Targeting& value)
+{
+    return value.aim == Aim::Automatic && value.recipients == Recipients::Ally && value.area.shape == Shape::All;
+}
+
+// 仅校验会改变选人、移动或事件解释的协议字段；CP、AT 和射程沿用本场快照。
+struct CraftTargeting {
+    Aim aim;
+    int diameter; // 0 表示单体。
+    bool move;
+    bool charge = false;
+};
+
+constexpr std::array<CraftTargeting, kEarlyWarningTech - kGaleSlashTech + 1> kCraftTargeting{{
+    {Aim::Enemy, 0, true},        // 疾风斩
+    {Aim::Enemy, 3, true, true},  // 剑刃风暴
+    {Aim::Ground, 5, false, true}, // 箭雨
+    {Aim::Ally, 5, false},        // 集结号令
+    {Aim::Enemy, 0, false},       // 钉足箭
+    {Aim::Ally, 9, false},        // 急行令
+    {Aim::Ally, 0, true},         // 誓约守护
+    {Aim::Enemy, 0, true},        // 凿甲
+    {Aim::Enemy, 0, true, true},  // 断岳
+    {Aim::Enemy, 0, true},        // 推山掌
+    {Aim::Ally, 3, false},        // 烟遁
+    {Aim::Enemy, 0, true},        // 追命飞刀
+    {Aim::Ally, 0, false},        // 急祷
+    {Aim::Ground, 3, false},      // 缚影咒
+    {Aim::Ally, 3, false},        // 不落枪阵
+    {Aim::Ground, 0, false},      // 隔山劲，单独校验直线模板。
+    {Aim::Enemy, 0, true},        // 夹影袭
+    {Aim::Ally, 3, false},        // 解围刃，选友方、打相邻敌方。
+    {Aim::Enemy, 0, true},        // 血誓斩
+    {Aim::Enemy, 0, true},        // 归魂刃
+    {Aim::Ally, 0, false, true},  // 归途圣歌
+    {Aim::Ally, 3, false},        // 一叶结界
+    {Aim::Enemy, 0, false},       // 无相弹
+    {Aim::Enemy, 3, false, true}, // 四象共鸣
+    {Aim::Ally, 0, false},        // 两仪化身
+    {Aim::Ally, 5, false},        // 返璞归真
+    {Aim::Enemy, 0, false},       // 洞察破绽
+    {Aim::Enemy, 0, false},       // 抢先示警，选敌人，支援其公开落区内的友军。
+}};
+
+std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
+{
+    if (!node) return std::nullopt;
+    // 可选扩展单独校验。旧服或未来版本的陌生条目不应拖累原人物、宠物属性。
+    try {
+        Require(node.IsMap());
+        ProfessionGuide guide;
+        guide.rank = InRange(Integer(node, "rank"), 0, 7);
+        const auto rows = node["rows"];
+        Require(rows.IsSequence() && rows.size() <= 2 && (guide.rank > 0 || rows.size() == 0));
+        for (const auto& row : rows) {
+            Require(row.IsSequence() && row.size() == 8);
+            ProfessionGuideEntry entry{
+                Decimal<int>(row[0]), InRange(Decimal<int>(row[1]), 1, 7),
+                InRange(Decimal<int>(row[2]), -2, 5), InRange(Decimal<int>(row[3]), 0, kCpResourceLimit),
+                InRange(Decimal<int>(row[4]), 0, kBoardWidth - 1), InRange(Decimal<int>(row[5]), 0, 9999),
+                InRange(Decimal<int>(row[6]), 0, 9999), InRange(Decimal<int>(row[7]), -kBoardWidth, kBoardWidth)};
+            if (entry.tech == 0) {
+                Require(entry.weapon == -1 && !entry.cp && !entry.cast && !entry.recovery &&
+                    entry.range > 0 && entry.span >= 0);
+            } else {
+                Require(IsJobCraftTech(entry.tech) && entry.weapon != 3 && entry.cp > 0);
+                const auto& profile = kCraftTargeting[entry.tech - kGaleSlashTech];
+                Require((entry.cast > 0) == profile.charge && (!IsSelfCenteredCraft(entry.tech) || !entry.range));
+                Require(entry.tech == kPiercingFistTech ? entry.span < 0 : entry.span == profile.diameter);
+                entry.aim = profile.aim;
+                entry.move = profile.move;
+            }
+            if (!guide.rows.empty()) {
+                const auto& first = guide.rows.front();
+                Require(entry.tech ? first.tech && entry.tech != first.tech : !first.tech && (entry.span > 0) != (first.span > 0));
+            }
+            guide.rows.push_back(entry);
+        }
+        std::sort(guide.rows.begin(), guide.rows.end(), [](const auto& left, const auto& right) {
+            return left.minimumRank < right.minimumRank;
+        });
+        if (const auto extra = node["interrupt"]) {
+            Require(guide.rank > 0 && extra.IsSequence() && extra.size() == 2);
+            guide.rows.push_back({kInterruptGuideTech, 1, -1,
+                InRange(Decimal<int>(extra[0]), 0, kCpResourceLimit), 0, 0,
+                InRange(Decimal<int>(extra[1]), 0, 9999), 0, Aim::Enemy, true});
+        }
+        return guide;
+    } catch (const InvalidSnapshot&) {
+    } catch (const YAML::Exception&) {
+    }
+    return std::nullopt;
+}
+
+template<class Entry>
+void ValidateJobCraft(const Entry& value)
+{
+    if (!IsJobCraftTech(value.tech)) {
+        Require(value.command < JobCraftCommand(kGaleSlashTech) || value.command > JobCraftCommand(kEarlyWarningTech));
+        return;
+    }
+    const auto& profile = kCraftTargeting[value.tech - kGaleSlashTech];
+    Require(value.command == JobCraftCommand(value.tech)
+        && value.level == 1 && value.effectCommand == value.tech
+        && value.prepare == (profile.charge ? Preparation::Physical : Preparation::None)
+        && value.aim == profile.aim
+        && value.recipients == (profile.aim == Aim::Ally && value.tech != kReliefBladeTech ? Recipients::Ally : Recipients::Enemy)
+        && value.area.fromTemplate && !value.area.offsetsByDirection);
+    // 既有 line 共用 unitAreaTemplate 序列化；点地还是点人看 aim，不能从模板名推断。
+    if (value.tech == kPiercingFistTech)
+        Require(value.area.shape == Shape::Line && value.area.gridLength && value.area.width == 1
+            && value.area.length == 4 && value.area.unitTarget && !value.area.centeredRow);
+    else if (profile.diameter == 0) Require(value.area.shape == Shape::Single);
+    else Require(value.area.shape == Shape::Circle && value.area.diameter == profile.diameter);
+}
+
+Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& unit)
 {
     Require(node.IsMap());
     Skill skill;
@@ -325,53 +513,226 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas)
     skill.command = Integer(node, "command");
     skill.level = Integer(node, "level");
     skill.effectCommand = Integer(node, "effectCommand");
+    skill.menuMetadata = static_cast<bool>(node["menuMagic"]);
+    if (skill.menuMetadata) {
+        Require(node["menuEligible"] && node["menuUsesCp"] && node["menuSchool"]);
+        skill.magic = Boolean(node, "menuMagic");
+        skill.usesCp = Boolean(node, "menuUsesCp");
+        skill.eligible = Boolean(node, "menuEligible");
+        skill.school = static_cast<MagicSchool>(InRange(Integer(node, "menuSchool"), -1, 6));
+        Require(skill.magic || skill.school == MagicSchool::Unknown);
+    }
+    skill.skillSlot = InRange(Integer(node, "skillSlot", -1), -1, world::kSkillSlotCount - 1);
+    skill.subSlot = InRange(Integer(node, "subSlot", -1), -1, world::kTechniqueSlotCount - 1);
+    Require(skill.subSlot < 0 || skill.skillSlot >= 0);
+    if (skill.skillSlot >= 0) {
+        Require(!unit.enemy && (unit.id == unit.owner
+            ? skill.subSlot >= 0 && skill.effectCommand >= 0
+            : skill.subSlot < 0 && skill.skillSlot < world::kPetTechniqueSlotCount));
+    }
     skill.range = InRange(Integer(node, "range"), 0, kBoardCells);
     skill.radius = InRange(Integer(node, "radius"), 0, kBoardCells);
     skill.cast = Integer(node, "cast");
     skill.recovery = Integer(node, "recovery");
     skill.push = InRange(Integer(node, "push"), 0, kBoardWidth - 1);
     skill.move = Boolean(node, "move");
+    skill.moveBonus = InRange(Integer(node, "moveBonus", 0), 0, 16);
     skill.unlimitedRange = Boolean(node, "unlimitedRange");
     ReadCost(node, skill);
     ReadTargeting(node, areas, skill);
     skill.prepare = ReadPreparation(node);
+    ValidateJobCraft(skill);
+    if (IsJobCraftTech(skill.tech)) {
+        Require(CopyCharacter(unit) && skill.skillSlot == -1 && skill.subSlot == -1
+            && skill.menuMetadata && !skill.magic && skill.usesCp && skill.cpKnown && !skill.free
+            && skill.cpOwner == unit.id && skill.cp > 0 && skill.cp <= kCpResourceLimit
+            && !skill.unlimitedRange && skill.push == (skill.tech == kMountainPalmTech ? 1 : 0) && skill.moveBonus == 0
+            && skill.move == kCraftTargeting[skill.tech - kGaleSlashTech].move
+            && (!IsSelfCenteredCraft(skill.tech) || skill.range == 0)
+            && (skill.cast > 0) == (skill.prepare == Preparation::Physical)
+            && std::ranges::find(unit.skills, skill.tech, &Skill::tech) == unit.skills.end());
+    }
+    if (skill.command == 4090) Require(skill.menuMetadata && skill.magic);
+    ValidateRemainingSkills(skill);
+    if (IsResourceAttack(skill.command) || skill.command == kCopyCommand) Require(skill.push == 0);
+    if (IsSacrifice(skill.command, skill.tech)) {
+        Require(skill.command == kSacrificeCommand && skill.tech == kSacrificeTech
+            && ValidSacrificeTargeting(skill) && !skill.move && skill.push == 0);
+    }
+    if (IsSelfDestruct(skill.command, skill.tech)) {
+        Require(skill.command == kSelfDestructCommand && skill.tech == kSelfDestructTech
+            && ValidSelfDestructTargeting(skill) && !skill.move && skill.push == 0);
+    }
+    if (skill.command == kDanceCommand || IsDanceTech(skill.tech)) {
+        Require(skill.command == kDanceCommand && IsDanceTech(skill.tech)
+            && ValidDanceTargeting(skill) && !skill.move && skill.push == 0);
+    }
+    if (IsAttributeDance(skill.command) || IsAttributeDance(AttributeDanceCommand(skill.tech))) {
+        Require(skill.command == AttributeDanceCommand(skill.tech) && ValidAttributeDanceTargeting(skill, skill.command)
+            && skill.unlimitedRange && !skill.move && skill.push == 0);
+    }
     return skill;
 }
 
-Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas)
+Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, bool unifiedAilments)
 {
     Require(node.IsMap());
     Unit unit;
     unit.id = InRange(Integer(node, "id"), 0, kBattleSlots - 1);
     unit.owner = InRange(Integer(node, "owner"), -1, kBattleSlots - 1);
     unit.cell = InRange(Integer(node, "cell"), 0, kBoardCells - 1);
+    unit.size = InRange(Integer(node, "size", 1), 1, kBoardWidth);
+    unit.actions = InRange(Integer(node, "actions", 1), 1, 2);
+    if (node["facing"]) {
+        unit.facing = InRange(Integer(node, "facing"), 0, 8);
+        Require(unit.facing != 4);
+    }
     unit.name = text::FromUtf8Wide(String(node["name"]));
     unit.graphic = Integer(node, "graphic");
+    unit.copied = Boolean(node, "copied");
     unit.hp = Integer(node, "hp");
     unit.maxHp = Integer(node, "maxHp");
     unit.mp = Integer(node, "mp");
     unit.maxMp = Integer(node, "maxMp");
     unit.cp = Integer(node, "cp");
     unit.maxCp = Integer(node, "maxCp");
+    unit.hasInterrupt = Boolean(node, "hasInterrupt");
     unit.range = InRange(Integer(node, "range"), 0, kBoardCells);
+    const int attributeRules=InRange(Integer(node,"attributeRules",0),0,1);
+    if(attributeRules==1 && Boolean(node,"attributesReady")) {
+        unit.combatAttributes=CombatAttributes{
+            InRange(Integer(node,"magicAttack"),0,(std::numeric_limits<int>::max)()),
+            InRange(Integer(node,"magicDefense"),0,(std::numeric_limits<int>::max)())};
+    }
     unit.enemy = Boolean(node, "enemy");
+    unit.darkness = InRange(Integer(node, "darkness", 0), 0, 10000);
     unit.pushImmune = Boolean(node, "pushImmune");
+    unit.defending = Boolean(node, "defending");
+    unit.escaped = Boolean(node, "escaped");
+    unit.marchReady = Boolean(node, "marchReady");
+    if (unit.marchReady) Require(capability >= kProfessionCraftCapability2 && !unit.enemy && EligibleRecipient(unit, false));
+    if (node["oathGuard"]) {
+        Require(capability >= kProfessionCraftCapability2 && !unit.enemy && EligibleRecipient(unit, false));
+        unit.oathGuard = InRange(Integer(node, "oathGuard"), 0, kBattleSlots - 1);
+        Require(unit.oathGuard != unit.id);
+    }
+    if (node["lanceCharges"]) {
+        Require(capability >= kProfessionCraftCapability3 && unit.oathGuard >= 0);
+        unit.lanceCharges = InRange(Integer(node, "lanceCharges"), 1, 3);
+    }
+    if (node["dualForm"] || node["formTurns"]) {
+        Require(capability >= kProfessionCraftCapability4 && CopyCharacter(unit) && EligibleRecipient(unit, false));
+        unit.dualForm = InRange(Integer(node, "dualForm"), 1, 2);
+        unit.formTurns = InRange(Integer(node, "formTurns"), 1, 3);
+    }
+    if (node["insightTurns"] || node["affinityMask"]) {
+        Require(capability >= kProfessionCraftCapability4 && unit.enemy && EligibleRecipient(unit, false));
+        unit.insightTurns = InRange(Integer(node, "insightTurns"), 1, 2);
+        unit.affinityMask = InRange(Integer(node, "affinityMask"), 1, 15);
+    }
+    if (const auto stance = node["stance"]) {
+        Require(stance.IsMap());
+        const int command = Integer(stance, "command");
+        Require((command >= 40 && command <= 44) || command == 2502);
+        if (command == 40) {
+            const int target = InRange(Integer(stance, "target"), 0, kBattleSlots - 1);
+            Require(target != unit.id);
+            unit.stance = Stance{command, target};
+        } else {
+            Require(!stance["target"]);
+            unit.stance = Stance{command};
+        }
+    }
+    unit.protection = static_cast<unsigned>(InRange(Integer(node, "protection", 0), 0, 63));
+    unit.ailments = static_cast<unsigned>(InRange(Integer(node, "ailments", 0), 0, 63));
+    if (const auto values=node["resistances"]) {
+        Require(unifiedAilments && capability>=kUnifiedAilmentCapability && values.IsSequence() &&
+            (values.size()>=kAilmentResistanceCount && values.size()<=kStatusResistanceCount));
+        unit.instantDeathResistanceKnown=values.size()>kInstantDeathResistance;
+        unit.attributeDownResistanceKnown=values.size()>kAttributeDownResistance;
+        auto& resistances=unit.statusResistances.emplace();
+        for (std::size_t index=0;index<values.size();++index)
+            resistances[index]=InRange(Decimal<int>(values[index]),0,100);
+        Require((unit.ailments&0x28U)==0);
+    }
+    if (const auto effects = node["effects"]) {
+        Require(capability >= kMultiStatusCapability && effects.IsSequence()
+            && effects.size() <= kMaxUnitStatuses * 5 && effects.size() % 5 == 0
+            && !node["arcaneEffects"] && !node["attributeDance"]);
+        std::bitset<kMaxUnitStatuses> identities;
+        for (std::size_t index = 0; index < effects.size(); index += 5) {
+            StatusEffect effect;
+            effect.kind = InRange(Decimal<int>(effects[index]), 0, 23);
+            if(unifiedAilments)Require(effect.kind!=15 && effect.kind!=17);
+            effect.value = Decimal<int>(effects[index + 1]);
+            effect.turns = Decimal<int>(effects[index + 2]);
+            effect.sourceTech = InRange(Decimal<int>(effects[index + 3]), 0, (std::numeric_limits<int>::max)());
+            effect.sourceUnit = InRange(Decimal<int>(effects[index + 4]), -1, kBattleSlots - 1);
+            const bool modifier = effect.kind >= 3 && effect.kind <= 8;
+            Require(effect.value != 0 && (effect.turns > 0 ||
+                ((effect.kind == 9 || effect.kind >= 18) && effect.turns == -1)));
+            if (!modifier && effect.kind < 18) Require(effect.value == 1);
+            if (effect.kind >= 18) Require((effect.kind % 2 == 0) == (effect.value > 0));
+            const auto identity = static_cast<std::size_t>(modifier && effect.value < 0 ? 24 + effect.kind - 3 : effect.kind);
+            Require(!identities.test(identity));
+            identities.set(identity);
+            unit.effects.push_back(effect);
+        }
+        unit.unifiedStatus = true;
+    }
+    if (const auto effects = node["arcaneEffects"]) {
+        Require(effects.IsSequence() && effects.size() <= 12);
+        std::bitset<12> kinds;
+        for (const auto& entry : effects) {
+            Require(entry.IsMap());
+            const int kind = InRange(Integer(entry, "kind"), 0, 11);
+            const int value = InRange(Integer(entry, "value"), -100, 100);
+            const int turns = Integer(entry, "turns");
+            Require(value != 0 && (turns >= 1 && turns <= 9 || (kind == 9 && turns == -1))
+                && !kinds.test(static_cast<std::size_t>(kind)));
+            kinds.set(static_cast<std::size_t>(kind));
+            unit.arcaneEffects.push_back({kind, value, turns});
+        }
+    }
+    if (const auto attributeDance = node["attributeDance"]) {
+        unit.attributeDance = InRange(Decimal<int>(attributeDance), 67, 72);
+    }
+    if (const auto reversal = node["reversal"]) {
+        unit.reversal = Decimal<int>(reversal);
+        Require(unit.reversal > 0);
+    }
+    if (const auto taunt = node["taunt"]) {
+        unit.taunt = Decimal<int>(taunt);
+        Require(unit.taunt > 0);
+    }
+    unit.revivable = Boolean(node, "revivable");
+    unit.transformed = Boolean(node, "transformed");
+    unit.transformMode = InRange(Integer(node, "transformMode", -1), -1, 1);
+    Require(!unit.escaped || (!unit.enemy && unit.hp == 0 && unit.graphic == 0));
+    Require(!unit.revivable || (unit.hp == 0 && !unit.escaped));
+    Require(!unit.copied || (CopyCharacter(unit) && !unit.escaped && unit.graphic > 0));
+    Require(!unit.transformed || (CopyCharacter(unit) && !unit.escaped));
+    Require(unit.transformMode < 0 || (CopyCharacter(unit) && EligibleRecipient(unit, false)
+        && (unit.transformMode == 0) == unit.transformed));
     unit.timing = ReadTiming(node);
     Require(unit.graphic >= 0 && unit.hp >= 0 && unit.maxHp >= 0 && unit.mp >= 0 && unit.maxMp >= 0
         && unit.cp >= 0 && unit.cp <= unit.maxCp);
     if (node["skills"]) {
-        for (const auto& entry : Sequence(node, "skills", 256)) {
-            unit.skills.push_back(ReadSkill(entry, areas));
+        for (const auto& entry : Sequence(node, "skills", kMaxTacticalTechniques)) {
+            auto skill = ReadSkill(entry, areas, unit);
+            if (!IsPausedDanceTech(skill.tech)) unit.skills.push_back(std::move(skill));
         }
     }
     if (node["extraSkills"]) {
-        for (const auto& entry : Sequence(node, "extraSkills", 256)) {
-            auto skill = ReadSkill(entry, areas);
-            if (std::ranges::find(unit.skills, skill.tech, &Skill::tech) == unit.skills.end()) {
+        for (const auto& entry : Sequence(node, "extraSkills", kMaxTacticalTechniques)) {
+            auto skill = ReadSkill(entry, areas, unit);
+            if (!IsPausedDanceTech(skill.tech)
+                && std::ranges::find(unit.skills, skill.tech, &Skill::tech) == unit.skills.end()) {
                 unit.skills.push_back(std::move(skill));
             }
         }
     }
+    Require(unit.skills.size() <= kMaxTacticalTechniques);
     return unit;
 }
 
@@ -392,13 +753,94 @@ void ReadEffect(const YAML::Node& node, const YAML::Node& areas, Effect& effect)
     effect.radius = InRange(Integer(node, "radius", 0), 0, kBoardCells);
     ReadTargeting(node, areas, effect);
     effect.prepare = ReadPreparation(node);
+    if (node["warningCells"]) {
+        for (const auto& entry : Sequence(node, "warningCells", kBoardCells)) {
+            const int cell = InRange(Decimal<int>(entry), 0, kBoardCells - 1);
+            Require(!effect.warningCells.test(cell));
+            effect.warningCells.set(cell);
+        }
+        Require(effect.warningCells.any());
+    }
+    ValidateJobCraft(effect);
+    ValidateRemainingSkills(effect);
+    if (IsSacrifice(effect.command, effect.tech)) {
+        Require(effect.command == kSacrificeCommand && effect.tech == kSacrificeTech
+            && effect.target == -1 && ValidSacrificeTargeting(effect));
+    }
+    if (IsSelfDestruct(effect.command, effect.tech)) {
+        Require(effect.command == kSelfDestructCommand && effect.tech == kSelfDestructTech
+            && effect.target == -1 && ValidSelfDestructTargeting(effect));
+    }
+    if (effect.command == kDanceCommand || IsDanceTech(effect.tech)) {
+        Require(effect.command == kDanceCommand && IsDanceTech(effect.tech)
+            && effect.target == -1 && ValidDanceTargeting(effect));
+    }
+    if (IsAttributeDance(effect.command) || IsAttributeDance(AttributeDanceCommand(effect.tech))) {
+        Require(effect.command == AttributeDanceCommand(effect.tech)
+            && ValidAttributeDanceTargeting(effect, effect.command));
+    }
+    if (const auto side = node["barrierSide"]) {
+        Require(effect.command == kBarrierCommand && effect.tech >= 40230 && effect.tech <= 40239
+            && effect.aim == Aim::Automatic && effect.target == -1);
+        effect.barrierSide = InRange(Decimal<int>(side), 0, 1);
+    }
 }
 
-Cast ReadCast(const YAML::Node& node, const YAML::Node& areas)
+bool IsStealEffect(const Effect& effect)
+{
+    return effect.command == kStealCommand
+        && ((effect.effectCommand == 72 && effect.tech >= 7200 && effect.tech <= 7214)
+            || (effect.effectCommand == 2017 && effect.tech >= 201700 && effect.tech <= 201709));
+}
+
+Cast ReadCast(const YAML::Node& node, const YAML::Node& areas, int capability)
 {
     Cast cast;
     ReadEffect(node, areas, cast);
-    Require(CellValid(cast.cell) && CellValid(cast.origin) && (cast.target == -1 || SlotValid(cast.target)));
+    Require(!node["steal"]);
+    if (const auto warning = node["bossWarning"]) {
+        Require(capability >= kBossWarningCapability && warning.IsMap() && warning["kind"]
+            && cast.prepare == Preparation::Physical && cast.aim == Aim::Enemy
+            && cast.recipients == Recipients::Enemy && cast.unit >= kBattleSlots / 2
+            && cast.target < kBattleSlots / 2);
+        using Pattern = BossWarning::Kind;
+        const auto kind = Choice(warning, "kind", Pattern::Duel, {
+            {"duel", Pattern::Duel}, {"barrage", Pattern::Barrage}});
+        const int inner = Integer(warning, "inner");
+        const int outer = Integer(warning, "outer");
+        if (kind == Pattern::Duel) {
+            Require(cast.command == 17 && cast.tech == 303 && inner == 1 && outer == 1);
+        } else {
+            Require(cast.command == 18 && cast.tech == 409
+                && ((inner == 1 && (outer == 2 || outer == 3)) || ((inner == 2 || inner == 3) && outer == 5)));
+        }
+        cast.bossWarning = BossWarning{kind, inner, outer};
+    }
+    const bool lostMissileTarget = cast.command == kMagicMissileCommand && cast.area.shape == Shape::Line
+        && cast.cell == -1 && cast.direction == -1;
+    const bool lostDeathTarget = cast.command == kDeathCommand && cast.aim == Aim::Enemy
+        && cast.area.shape == Shape::Single && SlotValid(cast.target) && cast.cell == -1 && cast.direction == -1;
+    const bool automaticBarrier = cast.barrierSide && cast.cell == -1;
+    const bool lostAttributeDanceTarget = IsAttributeDance(cast.command)
+        && cast.target == -1 && cast.cell == -1 && cast.direction == -1;
+    const bool remainingSkill = IsResourceAttack(cast.command) || cast.command == kCopyCommand;
+    const bool lostRemainingTarget = remainingSkill && cast.target == -1 && cast.cell == -1 && cast.direction == -1;
+    const bool lostStealTarget = IsStealEffect(cast) && cast.prepare == Preparation::Physical
+        && cast.aim == Aim::Enemy && cast.recipients == Recipients::Enemy && cast.area.shape == Shape::Single
+        && cast.target == -1 && cast.cell == -1 && cast.direction == -1;
+    const bool lostCraftTarget = (cast.tech == kBladeStormTech || cast.tech == kMountainCleaverTech
+        || cast.tech == kHomeHymnTech || cast.tech == kResonanceTech)
+        && cast.target == -1 && cast.cell == -1;
+    if (IsJobCraftTech(cast.tech)) {
+        Require(capability >= kProfessionCraftCapability && cast.prepare == Preparation::Physical);
+        if (cast.tech == kArrowRainTech) Require(cast.target == -1 && CellValid(cast.cell));
+        else Require(lostCraftTarget || (SlotValid(cast.target) && CellValid(cast.cell)));
+    }
+    if (IsAttributeDance(cast.command)) Require(lostAttributeDanceTarget || SlotValid(cast.target));
+    if (remainingSkill) Require(lostRemainingTarget || SlotValid(cast.target));
+    Require((CellValid(cast.cell) || lostMissileTarget || lostDeathTarget || automaticBarrier
+        || lostAttributeDanceTarget || lostStealTarget || lostRemainingTarget || lostCraftTarget) && CellValid(cast.origin)
+        && (cast.target == -1 || SlotValid(cast.target)));
     cast.releaseAt = Decimal<std::uint64_t>(node["releaseAt"]);
     cast.releaseOrder = Decimal<std::uint64_t>(node["releaseOrder"]);
     cast.nextAt = Decimal<std::uint64_t>(node["nextAt"]);
@@ -406,13 +848,198 @@ Cast ReadCast(const YAML::Node& node, const YAML::Node& areas)
     return cast;
 }
 
-Action ReadAction(const YAML::Node& node, const YAML::Node& areas)
+ItemKind ReadItemKind(const YAML::Node& node)
+{
+    Require(node.IsMap() && node["type"]);
+    return Choice(node, "type", ItemKind::Recovery, {
+        {"recovery", ItemKind::Recovery}, {"bomb", ItemKind::Bomb}, {"seal", ItemKind::Seal}});
+}
+
+int ReadItemDiameter(const YAML::Node& node, ItemKind type, bool groupMedicine)
+{
+    const int diameter = InRange(Integer(node, "diameter"), 1, 7);
+    Require(diameter == 1 || (type == ItemKind::Bomb && diameter % 2 == 1)
+        || (groupMedicine && type == ItemKind::Recovery && diameter == 3));
+    return diameter;
+}
+
+bool IsMonWindRelease(const Action& action)
+{
+    return action.kind == Kind::Skill && action.command == kMonWindCommand
+        && (action.tech == 40000 || (action.tech >= 40030 && action.tech <= 40039))
+        && (action.phase == Phase::Instant || action.phase == Phase::Release);
+}
+
+bool IsUltimateAttackRelease(const Action& action)
+{
+    return action.kind == Kind::Skill && action.command == kUltimateAttackCommand
+        && (action.tech == 11201 || action.tech == 11209)
+        && (action.phase == Phase::Instant || action.phase == Phase::Release);
+}
+
+// 对齐 World 的魔晶普攻、沉默十字和能附加冰冻、气绝、封技或封魔的星盘魔法。
+// 打断的是受体正在准备的动作，不能把物理准备（如归途圣歌）一律按吟唱过滤。
+bool IsArcaneInterruptSource(const Action& action)
+{
+    if (action.kind == Kind::Attack)
+        return action.tech == 0 && action.command == -1 && action.phase == Phase::Instant;
+    if (action.kind != Kind::Skill || (action.phase != Phase::Instant && action.phase != Phase::Release))
+        return false;
+    const int tech = action.tech;
+    if (action.command == 4090) return tech == 96063 || (tech >= 96067 && tech <= 96069);
+    return action.command == 46 && (tech == 96015 || tech == 96016 || (tech >= 96027 && tech <= 96029)
+        || (tech >= 96033 && tech <= 96036) || tech == 96058);
+}
+
+Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capability)
 {
     Action action;
     ReadEffect(node, areas, action);
     action.kind = static_cast<Kind>(InRange(Integer(node, "kind"), 0, static_cast<int>(Kind::Interrupt)));
+    if (Boolean(node, "defend")) {
+        Require(action.kind == Kind::Wait && action.target == -1 && action.tech == 0);
+        action.kind = Kind::Defend;
+    }
+    if (const auto escape = node["escape"]) {
+        Require(action.kind == Kind::Wait && action.target == -1 && action.tech == 0);
+        action.kind = Kind::Escape;
+        action.escape = static_cast<EscapeResult>(InRange(Decimal<int>(escape), 0,
+            static_cast<int>(EscapeResult::Feigned)));
+    }
     action.phase = Choice(node, "phase", Phase::Instant, {
         {"instant", Phase::Instant}, {"cast", Phase::Cast}, {"release", Phase::Release}, {"fizzle", Phase::Fizzle}});
+    const bool jobCraft = IsJobCraftTech(action.tech);
+    const bool resolvedCraft = jobCraft && (action.phase == Phase::Instant || action.phase == Phase::Release);
+    if (jobCraft) {
+        Require(capability >= kProfessionCraftCapability && action.kind == Kind::Skill);
+        if (action.phase != Phase::Fizzle)
+            Require((action.phase == Phase::Instant) == (action.prepare == Preparation::None));
+        if (resolvedCraft && IsSelfCenteredCraft(action.tech)) Require(action.target == action.unit);
+        if (resolvedCraft && action.tech == kOathGuardTech) Require(SlotValid(action.target) && action.target != action.unit);
+        if (resolvedCraft && IsFourthJobCraftTech(action.tech)) Require(SlotValid(action.target));
+    }
+    if (node["craftForm"]) {
+        Require(resolvedCraft && (action.tech == kDualFormTech || action.tech == kReturnOriginTech));
+        action.craftForm = InRange(Integer(node, "craftForm"), 1, 2);
+    }
+    if (node["craftElement"]) {
+        Require(resolvedCraft && action.tech == kResonanceTech);
+        action.craftElement = InRange(Integer(node, "craftElement"), 1, 4);
+    }
+    Require(action.warningCells.any() == (resolvedCraft && action.tech == kEarlyWarningTech));
+    if (resolvedCraft && (action.tech == kDualFormTech || action.tech == kReturnOriginTech))
+        Require(action.craftForm != 0);
+    if (resolvedCraft && action.tech == kResonanceTech) Require(action.craftElement != 0);
+    if (node["craftAllies"]) {
+        Require(resolvedCraft && (action.recipients == Recipients::Ally || action.tech == kGaleSlashTech
+            || action.tech == kBladeStormTech || action.tech == kSoulReturnTech || action.tech == kEarlyWarningTech));
+        const bool allowSelf = action.tech == kRallyOrderTech || action.tech == kSmokeVeilTech
+            || action.tech == kQuickPrayerTech || action.tech == kSoulReturnTech || action.tech == kLeafWardTech
+            || action.tech == kDualFormTech || action.tech == kEarlyWarningTech;
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "craftAllies", kBattleSlots / 2)) {
+            const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
+            Require(!seen.test(unit) && (allowSelf || unit != action.unit));
+            if (action.aim == Aim::Ally && action.area.shape == Shape::Single) Require(unit == action.target);
+            if (action.tech == kSoulReturnTech) Require(unit == action.unit);
+            seen.set(unit);
+            action.craftAllies.push_back(unit);
+        }
+        Require(action.tech != kGaleSlashTech || action.craftAllies.size() <= 1);
+    }
+    if (node["craftTriggers"]) {
+        Require(resolvedCraft && (IsSecondJobCraftTech(action.tech) || IsThirdJobCraftTech(action.tech)
+            || action.tech == kInsightTech));
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "craftTriggers", kBattleSlots)) {
+            const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
+            Require(!seen.test(unit));
+            if (action.tech == kInsightTech) Require(unit == action.target);
+            seen.set(unit);
+            action.craftTriggers.push_back(unit);
+        }
+    }
+    if (node["craftHpCost"]) {
+        Require(resolvedCraft && action.tech == kBloodOathTech);
+        action.craftHpCost = InRange(Integer(node, "craftHpCost"), 1, (std::numeric_limits<int>::max)());
+    }
+    if (node["craftDrain"]) {
+        Require(resolvedCraft && action.tech == kSoulReturnTech);
+        action.craftDrain = InRange(Integer(node, "craftDrain"), 1, (std::numeric_limits<int>::max)());
+    }
+    if (node["leafBreaks"]) {
+        Require(capability >= kProfessionCraftCapability3);
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "leafBreaks", kBattleSlots)) {
+            const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
+            Require(!seen.test(unit));
+            seen.set(unit);
+            action.leafBreaks.push_back(unit);
+        }
+    }
+    Require(!action.barrierSide || action.kind == Kind::Skill);
+    if (const auto steal = node["steal"]) {
+        Require(steal.IsMap() && action.kind == Kind::Skill && IsStealEffect(action)
+            && SlotValid(action.target) && action.target != action.unit
+            && (action.phase == Phase::Instant || action.phase == Phase::Release));
+        const int result = Integer(steal, "result");
+        Require((result >= 746 && result <= 750) || result == 0x2ad);
+        Require(steal["physical"].IsDefined());
+        action.steal = StealResult{result, Boolean(steal, "physical")};
+    }
+    if (node["barrierBlocks"]) {
+        for (const auto& entry : Sequence(node, "barrierBlocks", kBattleSlots)) {
+            const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
+            Require(!action.barrierBlocks.test(unit));
+            action.barrierBlocks.set(unit);
+        }
+    }
+    if (const auto sealed = node["sealedMagic"]) {
+        action.sealedMagic = Boolean(node, "sealedMagic");
+        Require(action.sealedMagic && action.kind == Kind::Skill && action.phase == Phase::Fizzle);
+    }
+    if (const auto recovery = node["statusRecovery"]) {
+        Require(recovery.IsMap() && action.phase != Phase::Cast);
+        const int before = Integer(recovery, "before");
+        const int after = Integer(recovery, "after");
+        Require(before >= 0 && after > before);
+        action.statusRecovery = StatusRecovery{before, after, InRange(Integer(recovery, "grade"), 0, 9)};
+    }
+    if (node["cpRecoveries"]) {
+        Require(capability >= kCpResourcesCapability && action.phase != Phase::Cast);
+        std::bitset<kBattleSlots> units;
+        for (const auto& entry : Sequence(node, "cpRecoveries", kBattleSlots)) {
+            Require(entry.IsMap());
+            const int unit = InRange(Integer(entry, "unit"), 0, kBattleSlots - 1);
+            const int before = InRange(Integer(entry, "before"), 0, kCpResourceLimit - 1);
+            const int after = InRange(Integer(entry, "after"), before + 1, kCpResourceLimit);
+            Require(!units.test(unit));
+            units.set(unit);
+            action.cpRecoveries.push_back({unit, before, after});
+        }
+    }
+    if (const auto item = node["item"]) {
+        Require(action.kind == Kind::Wait && action.phase == Phase::Instant && SlotValid(action.target));
+        const auto type = ReadItemKind(item);
+        const bool captured = Boolean(item, "captured");
+        Require(!captured || type == ItemKind::Seal);
+        action.kind = Kind::Item;
+        const int maxMode = type == ItemKind::Recovery && capability >= kCpResourcesCapability ? kCpItemMode : 1;
+        const int mode = InRange(Integer(item, "mode"), 0, maxMode);
+        action.item = ItemAction{type, mode, captured,
+            ReadItemDiameter(item, type, capability >= kProfessionCraftCapability3 && mode != kCpItemMode)};
+    }
+    if (const auto pet = node["pet"]) {
+        Require(action.kind == Kind::Wait && action.phase == Phase::Instant && action.target == -1 && pet.IsMap());
+        action.kind = Kind::Pet;
+        action.pet = PetAction{InRange(Integer(pet, "unit"), 0, kBattleSlots - 1),
+            Boolean(pet, "removed"), Boolean(pet, "added")};
+    }
+    if (const auto transform = node["transform"]) {
+        Require(action.kind == Kind::Wait && action.phase == Phase::Instant && action.target == -1 && action.tech == 0);
+        action.kind = Kind::Transform;
+        action.transformMode = InRange(Decimal<int>(transform), 0, 1);
+    }
     if (action.kind == Kind::Move || (action.kind == Kind::Skill && action.aim == Aim::Ground)) {
         Require(CellValid(action.target));
     } else {
@@ -421,10 +1048,186 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas)
     for (const auto& cell : Sequence(node, "path", kBoardCells)) {
         action.path.push_back(InRange(Decimal<int>(cell), 0, kBoardCells - 1));
     }
+    if (const auto dance = node["dance"]) {
+        Require(dance.IsMap() && action.kind == Kind::Skill && action.command == kDanceCommand
+            && (action.phase == Phase::Instant || action.phase == Phase::Release));
+        auto& result = action.dance.emplace();
+        result.effect = InRange(Integer(dance, "effect"), 0, 17);
+        result.focus = InRange(Integer(dance, "focus", -1), -1, kBattleSlots - 1);
+        Require(result.focus < 0 || result.effect == 12 || result.effect == 13);
+        if (dance["moves"]) {
+            Require(result.effect == 7);
+            std::bitset<kBattleSlots> units;
+            std::bitset<kBoardCells> origins, destinations;
+            for (const auto& entry : Sequence(dance, "moves", kBattleSlots)) {
+                Require(entry.IsMap());
+                const DanceMove move{InRange(Integer(entry, "unit"), 0, kBattleSlots - 1),
+                    InRange(Integer(entry, "from"), 0, kBoardCells - 1),
+                    InRange(Integer(entry, "to"), 0, kBoardCells - 1)};
+                Require(move.from != move.to && !units.test(move.unit)
+                    && !origins.test(move.from) && !destinations.test(move.to));
+                units.set(move.unit);
+                origins.set(move.from);
+                destinations.set(move.to);
+                result.moves.push_back(move);
+            }
+            Require(!result.moves.empty());
+        }
+        if (dance["departed"]) {
+            Require(result.effect == 9);
+            std::bitset<kBattleSlots> seen;
+            for (const auto& entry : Sequence(dance, "departed", kBattleSlots)) {
+                const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
+                Require(!seen.test(unit));
+                seen.set(unit);
+                result.departed.push_back(unit);
+            }
+            Require(!result.departed.empty());
+        }
+    }
     if (node["contacts"]) {
-        for (const auto& entry : Sequence(node, "contacts", kBattleSlots)) {
+        constexpr int kMaxContacts = 256;
+        const bool acidRelease = action.kind == Kind::Skill && action.command == kAcidCommand
+            && action.tech >= 40130 && action.tech <= 40139
+            && (action.phase == Phase::Instant || action.phase == Phase::Release);
+        for (const auto& entry : Sequence(node, "contacts", kMaxContacts)) {
             Require(entry.IsMap());
-            action.contacts.push_back({InRange(Integer(entry, "unit"), 0, kBattleSlots - 1), Boolean(entry, "hit")});
+            Contact contact;
+            contact.unit = InRange(Integer(entry, "unit"), 0, kBattleSlots - 1);
+            contact.hit = Boolean(entry, "hit");
+            if (entry["source"]) contact.source = InRange(Integer(entry, "source"), 0, kBattleSlots - 1);
+            if (entry["intended"]) contact.intended = InRange(Integer(entry, "intended"), 0, kBattleSlots - 1);
+            if (entry["guard"]) contact.guard = InRange(Integer(entry, "guard"), 0, kBattleSlots - 1);
+            if (entry["counter"]) contact.counter = Boolean(entry, "counter");
+            if (entry["oathGuard"]) {
+                contact.oathGuard = Boolean(entry, "oathGuard");
+                Require(capability >= kProfessionCraftCapability2 && contact.oathGuard
+                    && contact.guard >= 0 && contact.intended >= 0 && contact.guard != contact.intended);
+            }
+            if (jobCraft) {
+                Require(resolvedCraft && action.recipients == Recipients::Enemy && action.tech != kShadowBindTech
+                    && action.tech != kInsightTech && action.tech != kEarlyWarningTech);
+                if (contact.counter) Require(!entry["craftStep"]);
+                else contact.craftStep = InRange(Integer(entry, "craftStep"), 1, action.tech == kGaleSlashTech ? 2 : 1);
+                contact.hpAfter = InRange(Integer(entry, "hpAfter"), 0, (std::numeric_limits<int>::max)());
+                if (entry["barrierBlocked"]) {
+                    contact.barrierBlocked = Boolean(entry, "barrierBlocked");
+                    Require(contact.barrierBlocked && entry["hit"].IsDefined() && !contact.hit);
+                }
+            } else {
+                Require(!entry["craftStep"] && !entry["hpAfter"] && !entry["barrierBlocked"]);
+            }
+            if (entry["linked"]) {
+                contact.linked = Boolean(entry, "linked");
+                Require(contact.linked && action.command == kWattackCommand && !contact.counter);
+            }
+            if (entry["returning"]) {
+                contact.returning = Boolean(entry, "returning");
+                Require(contact.returning && !contact.counter
+                    && (action.command == kMadmaxCommand || action.command == kKarmaCycleCommand));
+            }
+            if (entry["reaction"]) contact.reaction = static_cast<Reaction>(InRange(Integer(entry, "reaction"), 1, 3));
+            if (entry["physicalProtection"]) {
+                contact.physicalProtection = Boolean(entry, "physicalProtection");
+                Require(contact.physicalProtection && action.command == kMagicMissileCommand
+                    && contact.reaction != Reaction::None);
+            }
+            if (entry["rebirthGuard"]) {
+                contact.rebirthGuard = Boolean(entry, "rebirthGuard");
+                Require(IsMonWindRelease(action) && contact.rebirthGuard && !contact.hit
+                    && contact.reaction == Reaction::None);
+            }
+            if (entry["acidGuard"]) {
+                contact.acidGuard = Boolean(entry, "acidGuard");
+                Require(acidRelease && contact.acidGuard && !contact.hit);
+            }
+            if (entry["acidWear"]) {
+                Require(acidRelease && contact.hit);
+                contact.acidWear = InRange(Integer(entry, "acidWear"), 1, 8);
+            }
+            if (entry["equipBreak"]) {
+                Require(IsEquipBreakPrimary(action, contact) && contact.hit);
+                contact.equipBreak = InRange(Integer(entry, "equipBreak"), 1, 3);
+            }
+            if (entry["ailment"]) {
+                Require(action.command == 25 || action.command == 74 || (action.command == 48 && contact.hit));
+                contact.ailment = InRange(Integer(entry, "ailment"), 0, 5);
+            }
+            if (entry["reviveCell"]) {
+                Require(action.dance && action.dance->effect == 11);
+                contact.reviveCell = InRange(Integer(entry, "reviveCell"), 0, kBoardCells - 1);
+            }
+            action.contacts.push_back(contact);
+        }
+    }
+    if (action.tech == kGaleSlashTech) {
+        int step = 0;
+        for (const auto& contact : action.contacts) {
+            if (contact.counter) continue;
+            ++step;
+            Require(contact.craftStep == step);
+        }
+    }
+    if (node["summoned"]) {
+        Require(action.kind == Kind::Skill && action.command == kSummonCommand && action.tech >= 9300 && action.tech <= 9309
+            && action.target == -1 && action.aim == Aim::Automatic && action.recipients == Recipients::Self
+            && action.area.shape == Shape::Single && (action.phase == Phase::Instant || action.phase == Phase::Release));
+        constexpr int enemySlots = kBattleSlots / 2;
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "summoned", enemySlots)) {
+            const int unit = InRange(Decimal<int>(entry), kBattleSlots - enemySlots, kBattleSlots - 1);
+            Require(unit != action.unit && !seen.test(unit));
+            seen.set(unit);
+            action.summoned.push_back(unit);
+        }
+        Require(!action.summoned.empty());
+    }
+    if (node["bounceOut"]) {
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "bounceOut", kBattleSlots)) {
+            Require(entry.IsMap());
+            const int unit = InRange(Integer(entry, "unit"), 0, kBattleSlots - 1);
+            Require(!seen.test(static_cast<std::size_t>(unit)));
+            seen.set(static_cast<std::size_t>(unit));
+            action.bounceOut.push_back({unit, InRange(Integer(entry, "source"), -1, kBattleSlots - 1)});
+        }
+    }
+    if (node["recalledPets"]) {
+        Require(IsMonWindRelease(action) || IsUltimateAttackRelease(action)
+            || (action.dance && (action.dance->effect == 8 || action.dance->effect == 12 || action.dance->effect == 13))
+            || ((action.command == kSacrificeCommand || action.command == kSelfDestructCommand)
+                && (action.phase == Phase::Instant || action.phase == Phase::Release)));
+        constexpr int allySlots = kBattleSlots / 2;
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "recalledPets", allySlots)) {
+            const int unit = InRange(Decimal<int>(entry), 0, allySlots - 1);
+            Require(unit != action.unit && !seen.test(unit)
+                && std::ranges::find(action.bounceOut, unit, &BounceOut::unit) == action.bounceOut.end());
+            seen.set(unit);
+            action.recalledPets.push_back(unit);
+        }
+        Require(!action.recalledPets.empty());
+    }
+    if (action.command == kUltimateAttackCommand) {
+        Require(action.kind == Kind::Skill && (action.tech == 11201 || action.tech == 11209)
+            && action.aim == Aim::Enemy && action.recipients == Recipients::Enemy && action.area.shape == Shape::Single);
+        if (IsUltimateAttackRelease(action) && !action.contacts.empty()) {
+            Require(SlotValid(action.target) && action.target != action.unit && action.contacts.size() == 1);
+            const auto& contact = action.contacts.front();
+            const bool reflected = contact.reaction == Reaction::Reflect;
+            const bool canBlowOut = reflected || contact.reaction == Reaction::None;
+            Require(contact.source == action.unit && contact.intended == action.target
+                && contact.unit == (reflected ? action.unit : action.target)
+                && contact.guard < 0 && !contact.counter && !contact.linked && !contact.returning
+                && (!contact.hit || canBlowOut)
+                && action.bounceOut.size() == static_cast<std::size_t>(contact.hit));
+            if (contact.hit) {
+                const auto& result = action.bounceOut.front();
+                Require(result.unit == contact.unit && result.source == (reflected ? action.target : action.unit));
+            }
+            Require(action.recalledPets.empty() || canBlowOut);
+        } else {
+            Require(action.contacts.empty() && action.bounceOut.empty() && action.recalledPets.empty());
         }
     }
     if (const auto push = node["push"]) {
@@ -432,7 +1235,166 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas)
         action.push = Push{InRange(Integer(push, "unit"), 0, kBattleSlots - 1),
             InRange(Integer(push, "from"), 0, kBoardCells - 1), InRange(Integer(push, "to"), 0, kBoardCells - 1)};
     }
+    if (node["pushes"]) {
+        // 风之枪击退、暗物质·改牵引同样走 World 的逐目标位移表。
+        const int arcaneLimit = capability >= kFullArcaneCapability && action.command == 46
+            ? (action.tech == 96030 ? 3 : action.tech == 96041 ? 2 : 0) : 0;
+        Require((action.command == kMagicMissileCommand || arcaneLimit > 0) && action.kind == Kind::Skill && !action.push
+            && (action.phase == Phase::Instant || action.phase == Phase::Release));
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "pushes", kBattleSlots)) {
+            Require(entry.IsMap());
+            const Push push{InRange(Integer(entry, "unit"), 0, kBattleSlots - 1),
+                InRange(Integer(entry, "from"), 0, kBoardCells - 1), InRange(Integer(entry, "to"), 0, kBoardCells - 1)};
+            if (arcaneLimit) Require(FootprintDistance(push.from, 1, push.to, 1) <= arcaneLimit);
+            Require(push.from != push.to && !seen.test(push.unit)
+                && std::ranges::any_of(action.contacts, [&](const Contact& contact) {
+                    return contact.unit == push.unit && contact.hit && contact.reaction == Reaction::None && !contact.counter
+                        && (!arcaneLimit || (contact.source == action.unit && !contact.returning));
+                }));
+            seen.set(push.unit);
+            action.pushes.push_back(push);
+        }
+    }
+    if (const auto assassin = node["assassin"]) {
+        Require(assassin.IsMap() && action.kind == Kind::Attack && action.phase == Phase::Instant
+            && action.tech == 0 && SlotValid(action.target) && action.target != action.unit && !action.push);
+        const int tech = Integer(assassin, "tech");
+        const int facing = InRange(Integer(assassin, "facing"), 0, 8);
+        Require(tech > 0 && facing != 4
+            && std::ranges::find(action.bounceOut, action.target, &BounceOut::unit) == action.bounceOut.end());
+        action.assassin = AssassinAction{tech, InRange(Integer(assassin, "targetCell"), 0, kBoardCells - 1),
+            facing, InRange(Integer(assassin, "rear", -1), -1, kBoardCells - 1),
+            InRange(Integer(assassin, "landing"), 0, kBoardCells - 1)};
+    }
     action.interrupted = InRange(Integer(node, "interrupted", -1), -1, kBattleSlots - 1);
+    if (node["interruptedUnits"]) {
+        Require((action.kind == Kind::Skill && action.command == kEarthquakeCommand)
+            || (capability >= kFullArcaneCapability && IsArcaneInterruptSource(action)));
+        std::bitset<kBattleSlots> seen;
+        for (const auto& entry : Sequence(node, "interruptedUnits", kBattleSlots)) {
+            const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
+            Require(!seen.test(static_cast<std::size_t>(unit)));
+            seen.set(static_cast<std::size_t>(unit));
+            action.interruptedUnits.push_back(unit);
+        }
+    }
+    if (action.command == kSacrificeCommand) {
+        Require(action.kind == Kind::Skill && !action.push && action.pushes.empty() && action.barrierBlocks.none()
+            && !action.sealedMagic && action.interrupted == -1 && action.interruptedUnits.empty()
+            && (action.phase == Phase::Fizzle ? action.path.size() <= 1
+                : std::ranges::all_of(action.path, [&](int cell) { return cell == action.origin; })));
+        if (action.phase == Phase::Cast || action.phase == Phase::Fizzle) {
+            Require(action.contacts.empty() && action.bounceOut.empty() && action.recalledPets.empty());
+        }
+        Require(action.bounceOut.size() <= 1);
+        if (!action.bounceOut.empty()) {
+            const auto& out = action.bounceOut.front();
+            Require(out.unit == action.unit && out.source == action.unit);
+        }
+        constexpr int sideSlots = kBattleSlots / 2;
+        Require(action.recalledPets.empty() || action.unit < sideSlots);
+        std::bitset<kBattleSlots> seen;
+        for (const auto& contact : action.contacts) {
+            Require(contact.unit / sideSlots == action.unit / sideSlots && contact.unit != action.unit && contact.intended == contact.unit && contact.source == action.unit
+                && contact.hit && !seen.test(contact.unit) && contact.guard < 0 && !contact.counter
+                && contact.reaction == Reaction::None);
+            seen.set(contact.unit);
+        }
+    }
+    if (action.command == kSelfDestructCommand) {
+        Require(action.kind == Kind::Skill && !action.push && action.pushes.empty() && action.barrierBlocks.none()
+            && !action.sealedMagic && action.interrupted == -1 && action.interruptedUnits.empty());
+        const bool released = action.phase == Phase::Instant || action.phase == Phase::Release;
+        if (released) {
+            Require(CellValid(action.origin) && action.cell == action.origin
+                && action.path.size() == 1 && action.path.front() == action.origin);
+        } else {
+            Require(action.path.size() <= 1 && action.contacts.empty()
+                && action.bounceOut.empty() && action.recalledPets.empty());
+        }
+        constexpr int sideSlots = kBattleSlots / 2;
+        std::bitset<kBattleSlots> seen;
+        for (const auto& contact : action.contacts) {
+            Require(contact.unit / sideSlots != action.unit / sideSlots && contact.intended == contact.unit
+                && contact.source == action.unit && contact.hit && !seen.test(contact.unit)
+                && contact.guard < 0 && !contact.counter && contact.reaction == Reaction::None);
+            seen.set(contact.unit);
+        }
+        for (const auto& out : action.bounceOut) {
+            Require(out.source == action.unit && (out.unit == action.unit || seen.test(out.unit)));
+        }
+    }
+    if (action.command == kDanceCommand) {
+        Require(action.kind == Kind::Skill && action.path.size() <= 1 && !action.push && action.pushes.empty()
+            && action.barrierBlocks.none() && !action.sealedMagic && action.interrupted == -1
+            && action.interruptedUnits.empty());
+        if (action.dance) {
+            const auto& dance = *action.dance;
+            const bool focused = dance.effect == 12 || dance.effect == 13;
+            const int source = focused ? dance.focus : action.unit;
+            Require(!focused || source >= 0 || (action.contacts.empty() && action.bounceOut.empty()
+                && action.recalledPets.empty()));
+            Require(dance.effect < 14 || action.contacts.empty());
+            constexpr int sideSlots = kBattleSlots / 2;
+            std::bitset<kBattleSlots> contacts;
+            std::bitset<kBoardCells> revivals;
+            for (const auto& contact : action.contacts) {
+                Require(contact.hit && contact.source == source && contact.intended == contact.unit
+                    && contact.guard < 0 && !contact.counter && contact.reaction == Reaction::None
+                    && !contacts.test(contact.unit) && ((contact.reviveCell >= 0) == (dance.effect == 11)));
+                if (focused) {
+                    Require(contact.unit != source && ((contact.unit / sideSlots == source / sideSlots) == (dance.effect == 13)));
+                }
+                if (contact.reviveCell >= 0) {
+                    Require(!revivals.test(contact.reviveCell));
+                    revivals.set(contact.reviveCell);
+                }
+                contacts.set(contact.unit);
+            }
+            for (const int unit : dance.departed) Require(contacts.test(unit));
+            for (const auto& out : action.bounceOut) {
+                Require(focused && out.source == source
+                    && (out.unit == source || (dance.effect == 12 && contacts.test(out.unit))));
+            }
+        } else {
+            Require(action.contacts.empty() && action.bounceOut.empty() && action.recalledPets.empty());
+        }
+    }
+    if (IsAttributeDance(action.command)) {
+        Require(action.kind == Kind::Skill && action.path.size() <= 1 && !action.push && action.pushes.empty()
+            && action.barrierBlocks.none() && !action.sealedMagic && action.interrupted == -1
+            && action.interruptedUnits.empty() && action.bounceOut.empty() && action.recalledPets.empty());
+        const bool released = action.phase == Phase::Instant || action.phase == Phase::Release;
+        if (released) {
+            Require(CellValid(action.origin) && CellValid(action.cell) && (SlotValid(action.target) || action.direction == -1)
+                && (action.path.empty() || action.path.front() == action.origin));
+        } else {
+            Require(action.contacts.empty() && (SlotValid(action.target) ? CellValid(action.cell)
+                : action.cell == -1 && action.direction == -1));
+        }
+        constexpr int sideSlots = kBattleSlots / 2;
+        const auto sameSide = [&](int unit) { return unit / sideSlots == action.unit / sideSlots; };
+        const bool ally = AttributeDanceAlly(action.command);
+        if (SlotValid(action.target)) Require(sameSide(action.target) == ally);
+        std::bitset<kBattleSlots> seen;
+        for (const auto& contact : action.contacts) {
+            Require(contact.hit && contact.source == action.unit && contact.intended == contact.unit
+                && contact.guard < 0 && !contact.counter && contact.reaction == Reaction::None
+                && sameSide(contact.unit) == ally && !seen.test(contact.unit));
+            seen.set(contact.unit);
+        }
+    }
+    if (action.steal && !action.steal->physical) {
+        Require(std::ranges::all_of(action.contacts, [](const Contact& contact) { return contact.counter; }));
+    }
+    if (IsResourceAttack(action.command) || action.command == kCopyCommand) {
+        Require(action.kind == Kind::Skill && !action.push && action.pushes.empty());
+    }
+    if (action.command == kCopyCommand) {
+        Require(action.contacts.empty() && (SlotValid(action.target) ? CellValid(action.cell)
+            : action.cell == -1 && action.direction == -1));
+    }
     return action;
 }
 
@@ -441,6 +1403,7 @@ Prediction ReadPrediction(const YAML::Node& node, const YAML::Node& areas)
     Require(node.IsMap());
     Prediction result;
     result.timing = ReadTiming(node);
+    result.timing.atEstimated = Boolean(node, "atEstimated");
     result.tech = Integer(node, "tech", 0);
     Require(result.tech >= 0);
     result.range = InRange(Integer(node, "range", 0), 0, kBoardCells);
@@ -449,6 +1412,12 @@ Prediction ReadPrediction(const YAML::Node& node, const YAML::Node& areas)
     result.unlimitedRange = Boolean(node, "unlimitedRange");
     ReadTargeting(node, areas, result);
     ReadCost(node, result);
+    if (result.tech == kSacrificeTech) Require(ValidSacrificeTargeting(result) && result.push == 0);
+    if (result.tech == kSelfDestructTech) Require(ValidSelfDestructTargeting(result) && result.push == 0);
+    if (IsDanceTech(result.tech)) Require(ValidDanceTargeting(result) && result.push == 0);
+    if (const int command = AttributeDanceCommand(result.tech); IsAttributeDance(command)) {
+        Require(ValidAttributeDanceTargeting(result, command) && result.unlimitedRange && result.push == 0);
+    }
     return result;
 }
 
@@ -457,33 +1426,236 @@ Preview ReadPreview(const YAML::Node& node, const YAML::Node& areas)
     Require(node.IsMap());
     Preview preview;
     preview.wait = ReadPrediction(node["wait"], areas);
+    if (const auto defend = node["defend"]) preview.defend = ReadPrediction(defend, areas);
+    if (const auto escape = node["escape"]) preview.escape = ReadPrediction(escape, areas);
     preview.move = ReadPrediction(node["move"], areas);
     preview.attack = ReadPrediction(node["attack"], areas);
     preview.interrupt = ReadPrediction(node["interrupt"], areas);
-    for (const auto& entry : Sequence(node, "skills", 256)) {
-        preview.skills.push_back(ReadPrediction(entry, areas));
+    for (const auto& entry : Sequence(node, "skills", kMaxTacticalTechniques)) {
+        auto skill = ReadPrediction(entry, areas);
+        if (!IsPausedDanceTech(skill.tech)) preview.skills.push_back(std::move(skill));
     }
     return preview;
 }
 
+void ReadCommandOptions(const YAML::Node& root, Snapshot& snapshot)
+{
+    const auto page = root["bagPage"];
+    if (page) {
+        snapshot.bagPage = Decimal<int>(page);
+        Require(*snapshot.bagPage >= 0);
+    }
+    if (const auto pages = root["bagPages"]) {
+        snapshot.bagPages = Decimal<int>(pages);
+        Require(snapshot.bagPage && *snapshot.bagPages > 0);
+    }
+    if (root["items"]) {
+        Require(snapshot.active == snapshot.owner && snapshot.bagPage.has_value());
+        auto& items = snapshot.items.emplace();
+        std::bitset<20> seen;
+        for (const auto& entry : Sequence(root, "items", seen.size())) {
+            const auto type = ReadItemKind(entry);
+            const int slot = InRange(Integer(entry, "slot"), 8, 27);
+            const auto key = Decimal<std::uint64_t>(entry["key"], true);
+            Require(key != 0 && !seen.test(slot - 8));
+            seen.set(slot - 8);
+            const int range = Integer(entry, "range");
+            Require(range == (type == ItemKind::Bomb ? 3 : 2)
+                || (snapshot.professionCrafts2 && type == ItemKind::Recovery && range == 5));
+            items.push_back({slot, key, type, range,
+                ReadItemDiameter(entry, type, snapshot.professionCrafts3 && range == 5), ReadTiming(entry)});
+        }
+    }
+    if (root["pets"]) {
+        Require(snapshot.active == snapshot.owner);
+        auto& pets = snapshot.pets.emplace();
+        std::bitset<6> seen;
+        for (const auto& entry : Sequence(root, "pets", seen.size())) {
+            Require(entry.IsMap());
+            const int slot = Integer(entry, "slot");
+            const bool recall = slot == 255;
+            const int index = recall ? 5 : InRange(slot, 0, 4);
+            const auto key = Decimal<std::uint64_t>(entry["key"], true);
+            const int cell = Integer(entry, "cell");
+            Require(key != 0 && !seen.test(index) && (recall ? cell == -1 : CellValid(cell)));
+            seen.set(index);
+            pets.push_back({slot, key, cell, ReadTiming(entry)});
+        }
+    }
+}
+
 // 所有字段和引用先落到独立对象，任一字段失败均不影响当前租约、输入锁或演出。
-Snapshot ReadSnapshot(const std::string& text)
+void ValidateCpRecoveries(const Snapshot& snapshot, const Snapshot* prior, const Unit* actor)
+{
+    const auto& action = *snapshot.action;
+    const bool recoveryItem = action.item && action.item->type == ItemKind::Recovery;
+    if (recoveryItem && action.item->mode == kCpItemMode) {
+        Require(std::ranges::find(action.cpRecoveries, action.target, &CpRecovery::unit) != action.cpRecoveries.end()
+            && std::ranges::any_of(action.contacts, [&](const Contact& contact) {
+                return contact.unit == action.target && contact.hit;
+            }));
+    }
+    if (action.cpRecoveries.empty()) return;
+
+    Require(actor && !actor->enemy);
+    if (prior) {
+        const auto* previousActor = FindUnit(*prior, action.unit);
+        Require(previousActor && SameSacrificeUnit(*previousActor, *actor) && EligibleRecipient(*previousActor, false));
+    }
+    for (const auto& recovery : action.cpRecoveries) {
+        const bool itemTarget = recoveryItem && recovery.unit == action.target
+            && std::ranges::any_of(action.contacts, [&](const Contact& contact) {
+                return contact.unit == recovery.unit && contact.hit;
+            });
+        Require(recovery.unit == action.unit || itemTarget);
+        const auto* member = FindUnit(snapshot, recovery.unit);
+        Require(member && member->enemy == actor->enemy && EligibleRecipient(*member, false) && member->cp == recovery.after);
+        if (prior) {
+            const auto* previous = FindUnit(*prior, recovery.unit);
+            Require(previous && SameSacrificeUnit(*previous, *member) && EligibleRecipient(*previous, false));
+            // 行动者可能已支付 CP 或取得攻击收益，before 对应其道具或装备回复开始时的值。
+            if (recovery.unit != action.unit) Require(previous->cp == recovery.before);
+        }
+    }
+}
+
+AtBonusTrack ReadAtBonus(const YAML::Node& node, const Snapshot& snapshot)
+{
+    Require(node.IsMap() && node["boss"].IsDefined());
+    AtBonusTrack track;
+    track.cursor = Decimal<std::uint64_t>(node["cursor"]);
+    track.boss = Boolean(node, "boss");
+    track.current = InRange(Integer(node, "current"), -1, kBattleSlots - 1);
+    if (track.current >= 0) {
+        const auto* current = FindUnit(snapshot, track.current);
+        Require(track.cursor != 0 && current && EligibleRecipient(*current, false));
+    }
+    const int maxKind = static_cast<int>(AtBonusKind::Critical);
+    const auto slots = Sequence(node, "slots", track.slots.size());
+    Require(slots.size() == track.slots.size());
+    for (std::size_t index = 0; index < track.slots.size(); ++index) {
+        track.slots[index] = static_cast<AtBonusKind>(InRange(Decimal<int>(slots[index]), 0, maxKind));
+    }
+    if (const auto reward = node["award"]) {
+        Require(reward.IsMap());
+        const AtBonusAward award{Decimal<std::uint64_t>(reward["serial"]),
+            InRange(Integer(reward, "unit"), 0, kBattleSlots - 1),
+            static_cast<AtBonusKind>(InRange(Integer(reward, "kind"), 1, maxKind)),
+            Integer(reward, "before"), Integer(reward, "after")};
+        const auto* unit = FindUnit(snapshot, award.unit);
+        Require(award.serial < track.cursor && unit && EligibleRecipient(*unit, false)
+            && award.before >= 0 && award.before <= award.after);
+        if (track.current >= 0 && award.serial == track.cursor - 1) Require(award.unit == track.current);
+        switch (award.kind) {
+        case AtBonusKind::Hp: Require(award.after == unit->hp && award.after <= unit->maxHp); break;
+        case AtBonusKind::Mp: Require(award.after == unit->mp && award.after <= unit->maxMp); break;
+        case AtBonusKind::Cp:
+            Require(award.after == unit->cp && award.after <= unit->maxCp && award.after <= kCpResourceLimit);
+            break;
+        case AtBonusKind::Critical: Require(award.before == 0 && award.after == 1); break;
+        case AtBonusKind::None: Require(false); break;
+        }
+        track.award = award;
+    }
+    return track;
+}
+
+void ValidateAtBonusSequence(const AtBonusTrack& before, const AtBonusTrack& after)
+{
+    Require(after.cursor >= before.cursor && after.boss == before.boss);
+    const auto advanced = after.cursor - before.cursor;
+    if (advanced < before.slots.size()) {
+        const auto dropped = static_cast<std::size_t>(advanced);
+        for (std::size_t index = dropped; index < before.slots.size(); ++index) {
+            Require(before.slots[index] == after.slots[index - dropped]);
+        }
+    }
+    if (after.award && after.award->serial >= before.cursor) {
+        const auto offset = after.award->serial - before.cursor;
+        if (offset < before.slots.size()) {
+            Require(after.award->kind == before.slots[static_cast<std::size_t>(offset)]);
+        }
+    }
+    if (before.award && after.award && after.award->serial == before.award->serial) {
+        Require(*before.award == *after.award);
+    }
+}
+
+bool NewAtBonusAward(const Snapshot& before, const Snapshot& after)
+{
+    const auto* award = LatestAtBonusAward(after);
+    if (!award || award->serial != AtBonusCursor(before) || after.atBonus->current != award->unit) return false;
+    const auto* oldUnit = FindUnit(before, award->unit);
+    const auto* newUnit = FindUnit(after, award->unit);
+    return oldUnit && newUnit && EligibleRecipient(*oldUnit, false) && SameSacrificeUnit(*oldUnit, *newUnit);
+}
+
+Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capability)
 {
     Require(JsonSyntax(text).CompleteObject());
     const auto root = YAML::Load(text);
     Require(root.IsMap() && Integer(root, "width") == kBoardWidth && Integer(root, "height") == kBoardWidth);
     Snapshot snapshot;
+    const int statusRules=Integer(root,"statusRules",0);
+    Require(statusRules==0 || (statusRules==kUnifiedAilmentCapability && capability>=kUnifiedAilmentCapability));
+    snapshot.unifiedAilments=statusRules>=kUnifiedAilmentCapability;
     snapshot.lease = Decimal<std::uint64_t>(root["lease"], true);
     Require(snapshot.lease != 0);
     snapshot.sequence = Decimal<std::uint64_t>(root["seq"], true);
     snapshot.revision = Decimal<std::uint64_t>(root["revision"]);
     snapshot.now = Decimal<std::uint64_t>(root["now"]);
+    const auto serverInstance = root["serverInstance"];
+    const auto leader = root["leader"];
+    Require(static_cast<bool>(serverInstance) == static_cast<bool>(leader));
+    if (serverInstance) {
+        Require(capability >= kCentralControlCapability);
+        const auto id = String(serverInstance);
+        Require(id.size() == snapshot.serverInstance.size() && std::ranges::all_of(id, [](char ch) {
+            return (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f');
+        }));
+        std::ranges::copy(id, snapshot.serverInstance.begin());
+        snapshot.leader = InRange(Decimal<int>(leader), 0, kBattleSlots - 1);
+    }
+    if (const auto wave = root["wave"]) {
+        Require(capability >= kWaveCapability);
+        snapshot.wave = Decimal<std::uint64_t>(wave);
+        Require(snapshot.wave > 0);
+    }
+    if (const auto field = root["elementField"]) {
+        Require(field.IsMap());
+        snapshot.elementField = ElementField{InRange(Integer(field, "mode"), 1, 31),
+            Integer(field, "strength"), Decimal<std::uint64_t>(field["until"])};
+    }
+    if (root["barriers"]) {
+        for (const auto& entry : Sequence(root, "barriers", snapshot.barriers.size())) {
+            Require(entry.IsMap());
+            const int side = InRange(Integer(entry, "side"), 0, 1);
+            const auto until = Decimal<std::uint64_t>(entry["until"]);
+            Require(!snapshot.barriers[side] && until > snapshot.now);
+            snapshot.barriers[side] = Barrier{InRange(Integer(entry, "tech"), 40230, 40239), until};
+        }
+    }
     snapshot.owner = InRange(Integer(root, "owner"), 0, kBattleSlots - 1);
     snapshot.active = InRange(Integer(root, "active"), -1, kBattleSlots - 1);
-    snapshot.movement = InRange(Integer(root, "movement"), 1, kBoardWidth - 1);
+    snapshot.movement = InRange(Integer(root, "movement"), 0, kBoardWidth - 1);
     snapshot.timeout = InRange(Integer(root, "timeout"), 1, 300);
     snapshot.remaining = InRange(Integer(root, "remaining"), 0, snapshot.timeout * 1000);
+    if (root["inputPending"]) {
+        Require(capability >= kPresentationClockCapability);
+        snapshot.inputPending = Boolean(root, "inputPending");
+        Require(!snapshot.inputPending || (snapshot.active >= 0 && snapshot.remaining == snapshot.timeout * 1000));
+    }
     snapshot.opening = Boolean(root, "opening");
+    snapshot.craftShowcase = Boolean(root, "craftShowcase");
+    snapshot.professionCrafts = Boolean(root, "professionCrafts");
+    Require(!snapshot.professionCrafts || capability >= kProfessionCraftCapability);
+    snapshot.professionCrafts2 = Boolean(root, "professionCrafts2");
+    Require(!snapshot.professionCrafts2 || (snapshot.professionCrafts && capability >= kProfessionCraftCapability2));
+    snapshot.professionCrafts3 = Boolean(root, "professionCrafts3");
+    Require(!snapshot.professionCrafts3 || (snapshot.professionCrafts2 && capability >= kProfessionCraftCapability3));
+    snapshot.professionCrafts4 = Boolean(root, "professionCrafts4");
+    Require(!snapshot.professionCrafts4 || (snapshot.professionCrafts3 && capability >= kProfessionCraftCapability4));
+    snapshot.leftBattle = Boolean(root, "leftBattle");
     if (const auto ground = root["ground"]) {
         Require(ground.IsMap());
         constexpr auto maxOrigin = (std::numeric_limits<int>::max)() - kBoardWidth * 4;
@@ -498,47 +1670,434 @@ Snapshot ReadSnapshot(const std::string& text)
     const auto areas = root["areaTemplates"];
     Require(!areas || areas.IsMap());
     std::bitset<kBattleSlots> identifiers;
-    std::bitset<kBoardCells> occupied;
+    auto occupied = snapshot.blocked;
     for (const auto& entry : Sequence(root, "units", kBattleSlots)) {
-        auto unit = ReadUnit(entry, areas);
+        auto unit = ReadUnit(entry, areas, capability, snapshot.unifiedAilments);
+        if (unit.marchReady) Require(snapshot.professionCrafts2 && snapshot.active >= 0 && unit.id != snapshot.active);
+        if (unit.lanceCharges > 0) Require(snapshot.professionCrafts3);
+        if (unit.dualForm || unit.insightTurns) Require(snapshot.professionCrafts4);
+        for (const auto& skill : unit.skills)
+            if (IsJobCraftTech(skill.tech)) Require(JobCraftEnabled(snapshot, skill.tech));
+        for (const auto& effect : unit.effects)
+            if (IsJobCraftTech(effect.sourceTech)) Require(JobCraftEnabled(snapshot, effect.sourceTech));
         const auto id = static_cast<std::size_t>(unit.id);
-        const auto cell = static_cast<std::size_t>(unit.cell);
-        Require(!identifiers.test(id) && (unit.hp == 0 || !occupied.test(cell)));
+        const auto cells = Footprint(unit);
+        const bool alive = EligibleRecipient(unit, false);
+        Require(!identifiers.test(id) && cells.any() && (!alive || (occupied & cells).none()));
         identifiers.set(id);
-        if (unit.hp > 0) occupied.set(cell);
+        if (alive) occupied |= cells;
         snapshot.units.push_back(std::move(unit));
+    }
+    if (root["enemyIntel"]) {
+        for (const auto& row : Sequence(root, "enemyIntel", kBattleSlots)) {
+            Require(row.IsSequence() && row.size() == 6);
+            const int id = InRange(Decimal<int>(row[0]), 0, kBattleSlots - 1);
+            auto enemy = std::ranges::find(snapshot.units, id, &Unit::id);
+            Require(enemy != snapshot.units.end() && enemy->enemy && !enemy->intel);
+            enemy->intel = EnemyIntel{Decimal<int>(row[1]), Decimal<int>(row[2]), Decimal<int>(row[3]),
+                Decimal<int>(row[4]), InRange(Decimal<int>(row[5]), 0, 16)};
+        }
     }
     const auto owner = FindUnit(snapshot, snapshot.owner);
     Require(owner && !owner->enemy && owner->owner == owner->id);
     for (const auto& unit : snapshot.units) {
         const auto player = FindUnit(snapshot, unit.owner);
         Require(unit.enemy ? unit.owner == -1 : player && !player->enemy && player->owner == player->id);
+        if (unit.stance && unit.stance->command == 40) {
+            const auto* target = FindUnit(snapshot, unit.stance->target);
+            Require(target && target->hp > 0 && !target->escaped && target->enemy == unit.enemy);
+        }
+        if (unit.oathGuard >= 0) {
+            const auto* knight = FindUnit(snapshot, unit.oathGuard);
+            Require(snapshot.professionCrafts2 && knight && CopyCharacter(*knight) && EligibleRecipient(*knight, false));
+        }
     }
     if (snapshot.active != -1) {
         const auto active = FindUnit(snapshot, snapshot.active);
         Require(active && !active->enemy && active->hp > 0);
     }
+    if (const auto atBonus = root["atBonus"]) {
+        Require(capability >= kAtBonusCapability);
+        snapshot.atBonus = ReadAtBonus(atBonus, snapshot);
+    }
     if (root["casts"]) {
         std::bitset<kBattleSlots> casters;
         for (const auto& entry : Sequence(root, "casts", kBattleSlots)) {
-            auto cast = ReadCast(entry, areas);
+            auto cast = ReadCast(entry, areas, capability);
+            if (cast.warningCells.any()) {
+                const auto* enemy = FindUnit(snapshot, cast.unit);
+                Require(snapshot.professionCrafts4 && enemy && enemy->enemy && EligibleRecipient(*enemy, false)
+                    && cast.prepare != Preparation::None && enemy->cell == cast.origin);
+                // 封包给定实际落区；只核对公开的固定地格准备或首领弹幕，不从跟人技能推导范围。
+                if (cast.bossWarning) Require(cast.bossWarning->kind == BossWarning::Kind::Barrage);
+                else Require(cast.aim == Aim::Ground && cast.recipients == Recipients::Enemy
+                    && cast.area.shape != Shape::All && cast.command != kMagicMissileCommand);
+            }
+            if (IsJobCraftTech(cast.tech)) {
+                const auto* caster = FindUnit(snapshot, cast.unit);
+                Require(JobCraftEnabled(snapshot, cast.tech) && caster && CopyCharacter(*caster));
+            }
             const auto id = static_cast<std::size_t>(cast.unit);
             Require(identifiers.test(id) && !casters.test(id));
             casters.set(id);
             snapshot.casts.push_back(std::move(cast));
         }
     }
-    if (const auto preview = root["preview"]) snapshot.preview = ReadPreview(preview, areas);
-    if (const auto action = root["action"]) {
-        snapshot.action = ReadAction(action, areas);
-        const auto& effect = *snapshot.action;
-        Require(FindUnit(snapshot, effect.unit) != nullptr);
-        if (effect.target != -1 && effect.kind != Kind::Move && effect.aim != Aim::Ground) {
-            Require(FindUnit(snapshot, effect.target) != nullptr);
+    if (const auto preview = root["preview"]) {
+        snapshot.preview = ReadPreview(preview, areas);
+        const auto* active = FindUnit(snapshot, snapshot.active);
+        std::bitset<kCraftTargeting.size()> seen;
+        for (const auto& prediction : snapshot.preview->skills) {
+            if (!IsJobCraftTech(prediction.tech)) continue;
+            const auto index = static_cast<std::size_t>(prediction.tech - kGaleSlashTech);
+            Require(JobCraftEnabled(snapshot, prediction.tech) && active && CopyCharacter(*active) && !seen.test(index));
+            seen.set(index);
+            const auto skill = std::ranges::find(active->skills, prediction.tech, &Skill::tech);
+            Require(skill != active->skills.end() && prediction.range == skill->range && !prediction.unlimitedRange
+                && prediction.aim == skill->aim && prediction.recipients == skill->recipients
+                && prediction.area.shape == skill->area.shape && prediction.area.diameter == skill->area.diameter
+                && prediction.area.fromTemplate && !prediction.area.offsetsByDirection
+                && prediction.area.width == skill->area.width && prediction.area.length == skill->area.length
+                && prediction.area.gridLength == skill->area.gridLength && prediction.area.unitTarget == skill->area.unitTarget
+                && prediction.area.centeredRow == skill->area.centeredRow
+                && prediction.cpKnown && !prediction.free && prediction.cpOwner == active->id
+                && prediction.cp == skill->cp && prediction.timing.releaseAt.has_value() == (skill->cast > 0));
         }
-        for (const auto& contact : effect.contacts) Require(FindUnit(snapshot, contact.unit) != nullptr);
-        if (effect.push) Require(FindUnit(snapshot, effect.push->unit) != nullptr);
+    }
+    if (root["resonancePreview"]) {
+        const auto* caster = FindUnit(snapshot, snapshot.active);
+        Require(snapshot.professionCrafts4 && caster && CopyCharacter(*caster) && caster->id == snapshot.owner);
+        const auto skill = std::ranges::find(caster->skills, kResonanceTech, &Skill::tech);
+        Require(skill != caster->skills.end());
+        for (const auto& pair : Sequence(root, "resonancePreview", kBattleSlots / 2)) {
+            Require(pair.IsSequence() && pair.size() == 2);
+            const int id = InRange(Decimal<int>(pair[0]), 0, kBattleSlots - 1);
+            const auto* target = FindUnit(snapshot, id);
+            Require(!snapshot.resonancePreview[id] && target && target->enemy && EligibleRecipient(*target, false)
+                && FootprintDistance(caster->cell, caster->size, target->cell, target->size) <= skill->range);
+            snapshot.resonancePreview[id] = InRange(Decimal<int>(pair[1]), 1, 4);
+        }
+    }
+    ReadCommandOptions(root, snapshot);
+    if (const auto action = root["action"]) {
+        snapshot.action = ReadAction(action, areas, capability);
+        const auto& effect = *snapshot.action;
+        const auto* actor = FindUnit(snapshot, effect.unit);
+        const bool wind = IsMonWindRelease(effect);
+        const bool ultimate = IsUltimateAttackRelease(effect);
+        const bool sacrifice = effect.command == kSacrificeCommand;
+        const bool selfDestruct = effect.command == kSelfDestructCommand;
+        const bool hasPrior = prior && prior->lease == snapshot.lease && prior->wave == snapshot.wave;
+        const bool contiguous = hasPrior && snapshot.revision > prior->revision && snapshot.revision - prior->revision == 1;
+        const auto* previousActor = hasPrior ? FindUnit(*prior, effect.unit) : nullptr;
+        const bool enemyEscape = IsEnemyEscape(effect);
+        if (enemyEscape) {
+            Require(capability >= kEnemyAiCapability && effect.phase == Phase::Instant
+                && effect.tech == 0 && effect.target == -1 && effect.command == -1
+                && effect.cell == -1 && effect.origin == -1 && effect.direction == -1 && effect.path.size() == 1
+                && effect.contacts.empty() && effect.bounceOut.empty() && !effect.push && effect.pushes.empty()
+                && effect.interrupted == -1 && effect.interruptedUnits.empty() && effect.barrierBlocks.none());
+            const auto atEscapeCell = [&](const Unit* unit) {
+                return unit && unit->enemy && unit->owner == -1 && EligibleRecipient(*unit, false)
+                    && unit->cell == effect.path.front();
+            };
+            if (effect.escape == EscapeResult::Escaped) Require(!actor);
+            else Require(effect.escape == EscapeResult::Failed && atEscapeCell(actor));
+            // 连续帧核对原战位的活体及棋格。断片后的快照只用于同步结果。
+            if (contiguous) Require(atEscapeCell(previousActor) && (!actor || SameSacrificeUnit(*previousActor, *actor)));
+        } else if (effect.escape) {
+            Require(actor && CopyCharacter(*actor) && actor->escaped == (*effect.escape != EscapeResult::Failed));
+        }
+        const auto removedByHit = [&](int unit) {
+            return std::ranges::find(effect.bounceOut, unit, &BounceOut::unit) != effect.bounceOut.end()
+                && ((hasPrior && FindUnit(*prior, unit)) || ((wind || ultimate || sacrifice || selfDestruct || effect.dance) && !contiguous));
+        };
+        const bool danceDeath = effect.dance
+            && std::ranges::find(effect.dance->departed, effect.unit) != effect.dance->departed.end();
+        Require(actor || enemyEscape || removedByHit(effect.unit) || danceDeath);
+        if (!effect.leafBreaks.empty()) {
+            Require(snapshot.professionCrafts3);
+            for (const int id : effect.leafBreaks)
+                Require(FindUnit(snapshot, id) || removedByHit(id) || (hasPrior && FindUnit(*prior, id)));
+        }
+        if (IsJobCraftTech(effect.tech)) {
+            const auto* source = actor ? actor : previousActor;
+            Require(JobCraftEnabled(snapshot, effect.tech) && source && CopyCharacter(*source));
+            for (const int id : effect.craftAllies) {
+                const auto* member = FindUnit(snapshot, id);
+                // 归魂刃先吸血，随后可能被同次反击打飞；仅沿已核实的离场记录回看本人。
+                if (!member && effect.tech == kSoulReturnTech && id == effect.unit && removedByHit(id))
+                    member = previousActor;
+                Require(member && !member->enemy);
+            }
+            for (const int id : effect.craftTriggers) Require(FindUnit(snapshot, id) || removedByHit(id));
+        }
+        if (effect.kind == Kind::Transform) {
+            Require(actor && CopyCharacter(*actor) && (effect.transformMode == 1) == actor->transformed);
+        }
+        const bool attributeDance = IsAttributeDance(effect.command);
+        if (attributeDance) {
+            constexpr int sideSlots = kBattleSlots / 2;
+            Require(actor && actor->enemy == (effect.unit >= sideSlots));
+            if (contiguous && previousActor) Require(SameSacrificeUnit(*previousActor, *actor));
+            if (!effect.path.empty()) Require(effect.path.front() == actor->cell);
+            if (SlotValid(effect.target)) {
+                const auto* center = FindUnit(snapshot, effect.target);
+                const auto* oldCenter = contiguous ? FindUnit(*prior, effect.target) : nullptr;
+                Require(center && (center->enemy == actor->enemy) == AttributeDanceAlly(effect.command));
+                if (effect.phase != Phase::Fizzle) {
+                    Require(EligibleRecipient(*center, false));
+                    if (oldCenter) Require(SameSacrificeUnit(*oldCenter, *center));
+                }
+            }
+        }
+        if (effect.command == kDanceCommand) {
+            const auto* frameActor = contiguous ? previousActor : actor;
+            if (actor && previousActor && contiguous) Require(SameSacrificeUnit(*previousActor, *actor));
+            int actionCell = frameActor ? frameActor->cell : -1;
+            if (!contiguous && effect.dance) {
+                const auto moved = std::ranges::find(effect.dance->moves, effect.unit, &DanceMove::unit);
+                if (moved != effect.dance->moves.end()) actionCell = moved->from;
+            }
+            if (CellValid(actionCell) && !effect.path.empty()) Require(effect.path.front() == actionCell);
+            if (effect.dance) {
+                const auto& dance = *effect.dance;
+                if (SlotValid(dance.focus)) {
+                    const auto* center = FindUnit(snapshot, dance.focus);
+                    const auto* oldCenter = contiguous ? FindUnit(*prior, dance.focus) : nullptr;
+                    Require(center || !contiguous || oldCenter);
+                    if (oldCenter) Require(EligibleRecipient(*oldCenter, false)
+                        && (!center || SameSacrificeUnit(*oldCenter, *center)));
+                }
+                for (const int unit : dance.departed) {
+                    const auto* member = FindUnit(snapshot, unit);
+                    Require(!member || member->hp == 0);
+                }
+                for (const auto& move : dance.moves) {
+                    const auto* member = FindUnit(snapshot, move.unit);
+                    const auto* oldMember = contiguous ? FindUnit(*prior, move.unit) : nullptr;
+                    Require(member && member->cell == move.to && (snapshot.blocked & Footprint(*member)).none());
+                    if (oldMember) {
+                        Require(oldMember->cell == move.from && EligibleRecipient(*oldMember, false)
+                            && SameSacrificeUnit(*oldMember, *member));
+                    }
+                    if (contiguous) {
+                        const auto destination = Footprint(*member);
+                        for (const auto& unit : prior->units) {
+                            if (unit.id == move.unit || !EligibleRecipient(unit, false)
+                                || (destination & Footprint(unit)).none()) continue;
+                            const auto reverse = std::ranges::find(dance.moves, unit.id, &DanceMove::unit);
+                            Require(reverse != dance.moves.end() && reverse->from == move.to && reverse->to == move.from);
+                        }
+                    }
+                }
+            }
+        }
+        if (selfDestruct) {
+            constexpr int sideSlots = kBattleSlots / 2;
+            if (actor) Require(actor->enemy == (effect.unit >= sideSlots));
+            if (contiguous) {
+                Require(previousActor && previousActor->enemy == (effect.unit >= sideSlots)
+                    && (!actor || SameSacrificeUnit(*previousActor, *actor)));
+            }
+            const bool released = effect.phase == Phase::Instant || effect.phase == Phase::Release;
+            const auto* caster = contiguous ? previousActor : actor;
+            if (released && caster) Require(effect.origin == caster->cell);
+            if (!released && actor && !effect.path.empty()) Require(effect.path.front() == actor->cell);
+        }
+        if (sacrifice && actor) {
+            Require(actor->enemy == (effect.unit >= kBattleSlots / 2));
+            if (effect.phase == Phase::Fizzle && !effect.path.empty()) Require(effect.path.front() == actor->cell);
+        }
+        if (sacrifice && contiguous) {
+            Require(previousActor);
+            if (!effect.contacts.empty() || !effect.bounceOut.empty() || !effect.recalledPets.empty()) {
+                Require(EligibleRecipient(*previousActor, false));
+            }
+            Require(!actor || (SameSacrificeUnit(*previousActor, *actor) && actor->cell == previousActor->cell));
+        }
+        if (ultimate) {
+            const auto* target = FindUnit(snapshot, effect.target);
+            const auto* previousTarget = hasPrior ? FindUnit(*prior, effect.target) : nullptr;
+            const auto* sourceIdentity = actor ? actor : previousActor;
+            const auto* targetIdentity = target ? target : previousTarget;
+            Require(!sourceIdentity || !targetIdentity || sourceIdentity->enemy != targetIdentity->enemy);
+        }
+        for (const int unit : effect.summoned) {
+            const auto* summoned = FindUnit(snapshot, unit);
+            Require((!actor || actor->enemy) && summoned && summoned->enemy
+                && EligibleRecipient(*summoned, false) && CellValid(summoned->cell));
+        }
+        if (effect.statusRecovery) {
+            Require(actor && !actor->escaped);
+        }
+        if (effect.item || effect.pet) Require(actor && !actor->enemy && actor->owner == actor->id);
+        if (effect.item && effect.item->type == ItemKind::Recovery && effect.item->diameter == 3) {
+            Require(snapshot.professionCrafts3);
+            std::bitset<kBattleSlots> seen;
+            for (const auto& contact : effect.contacts) {
+                const auto* member = FindUnit(snapshot, contact.unit);
+                Require(member && !member->enemy && !seen.test(contact.unit));
+                seen.set(contact.unit);
+            }
+            Require(seen.test(effect.target));
+        }
+        ValidateCpRecoveries(snapshot, contiguous ? prior : nullptr, actor);
+        const bool captured = effect.item && effect.item->captured;
+        if (effect.assassin) {
+            const auto* target = FindUnit(snapshot, effect.target);
+            Require(actor && actor->cell == effect.assassin->landing && (!target || target->hp == 0));
+        }
+        if (effect.target != -1 && effect.kind != Kind::Move && effect.aim != Aim::Ground) {
+            Require(captured || effect.assassin || FindUnit(snapshot, effect.target) || removedByHit(effect.target));
+        }
+        for (const auto& contact : effect.contacts) {
+            if (contact.oathGuard) Require(snapshot.professionCrafts2);
+            if (attributeDance) {
+                const auto* target = FindUnit(snapshot, contact.unit);
+                const auto* oldTarget = contiguous ? FindUnit(*prior, contact.unit) : nullptr;
+                if (target) Require((target->enemy == actor->enemy) == AttributeDanceAlly(effect.command));
+                if (oldTarget) {
+                    const auto area = TacticalAreaCells(effect.area, effect.cell, effect.cell, 0);
+                    Require((oldTarget->enemy == actor->enemy) == AttributeDanceAlly(effect.command)
+                        && EligibleRecipient(*oldTarget, false) && (area & Footprint(*oldTarget)).any()
+                        && (!target || SameSacrificeUnit(*oldTarget, *target)));
+                }
+                continue;
+            }
+            if (effect.dance) {
+                const auto* member = FindUnit(snapshot, contact.unit);
+                const auto* oldMember = contiguous ? FindUnit(*prior, contact.unit) : nullptr;
+                if (member) Require(member->enemy == (contact.unit >= kBattleSlots / 2));
+                if (oldMember) {
+                    Require(oldMember->enemy == (contact.unit >= kBattleSlots / 2)
+                        && (contact.reviveCell >= 0 ? EligibleRecipient(*oldMember, true)
+                            : EligibleRecipient(*oldMember, false))
+                        && (!member || SameSacrificeUnit(*oldMember, *member)));
+                }
+                if (contact.reviveCell >= 0) {
+                    Require(member && EligibleRecipient(*member, false) && member->cell == contact.reviveCell);
+                }
+                continue;
+            }
+            if (selfDestruct) {
+                const auto* recipient = FindUnit(snapshot, contact.unit);
+                const auto* previous = contiguous ? FindUnit(*prior, contact.unit) : nullptr;
+                if (recipient) Require(recipient->enemy == (contact.unit >= kBattleSlots / 2));
+                if (previous) {
+                    const auto area = TacticalAreaCells(effect.area, effect.origin, effect.origin, 0);
+                    Require(previous->enemy == (contact.unit >= kBattleSlots / 2) && EligibleRecipient(*previous, false)
+                        && (area & Footprint(*previous)).any()
+                        && (!recipient || SameSacrificeUnit(*previous, *recipient)));
+                }
+                Require(!contiguous || recipient || previous);
+                continue;
+            }
+            if (sacrifice) {
+                const auto* recipient = FindUnit(snapshot, contact.unit);
+                const auto* previous = hasPrior ? FindUnit(*prior, contact.unit) : nullptr;
+                const bool recalled = std::ranges::find(effect.recalledPets, contact.unit) != effect.recalledPets.end();
+                const auto* sourceIdentity = actor ? actor : contiguous ? previousActor : nullptr;
+                const auto* identity = recipient ? recipient : contiguous ? previous : nullptr;
+                Require((!contiguous || recipient || recalled || previous)
+                    && (!identity || !sourceIdentity || identity->enemy == sourceIdentity->enemy));
+                Require(!recipient || recipient->enemy == (contact.unit >= kBattleSlots / 2));
+                if (contiguous) {
+                    Require(!previous || (EligibleRecipient(*previous, false) && previous->enemy == previousActor->enemy
+                        && (!recipient || SameSacrificeUnit(*previous, *recipient))));
+                }
+                continue;
+            }
+            Require(((captured || effect.assassin) && contact.unit == effect.target)
+                || FindUnit(snapshot, contact.unit) || removedByHit(contact.unit));
+            for (const int slot : {contact.source, contact.intended, contact.guard}) {
+                Require(slot < 0 || FindUnit(snapshot, slot) || removedByHit(slot));
+            }
+        }
+        if (effect.pet && effect.pet->added) {
+            const auto* pet = FindUnit(snapshot, effect.pet->unit);
+            Require(pet && pet->owner == actor->id && pet->id != actor->id);
+        }
+        if (effect.push) Require(FindUnit(snapshot, effect.push->unit) || removedByHit(effect.push->unit));
+        for (const auto& push : effect.pushes) {
+            const auto* recipient = FindUnit(snapshot, push.unit);
+            Require(recipient && EligibleRecipient(*recipient, false) && recipient->cell == push.to);
+        }
         if (effect.interrupted != -1) Require(FindUnit(snapshot, effect.interrupted) != nullptr);
+        for (const int unit : effect.interruptedUnits) {
+            const auto* target = FindUnit(snapshot, unit);
+            const bool crystal = effect.kind == Kind::Attack;
+            const auto* source = crystal && !actor && removedByHit(effect.unit) ? previousActor : actor;
+            Require(source && target && source->enemy != target->enemy && (!crystal || CopyCharacter(*source))
+                && std::ranges::any_of(effect.contacts, [&](const Contact& contact) {
+                    // 护卫、改目标和多次命中都以实际接触为准，反击、回程不能替主击作证。
+                    if (contact.unit != unit || !contact.hit) return false;
+                    if (effect.command == kEarthquakeCommand) return true;
+                    return contact.source == effect.unit && !contact.counter && !contact.returning
+                        && (crystal || contact.reaction == Reaction::None);
+                }));
+        }
+        for (const int id : effect.recalledPets) {
+            const auto* recipient = FindUnit(snapshot, id);
+            const auto* previous = hasPrior ? FindUnit(*prior, id) : nullptr;
+            const auto* identity = recipient ? recipient : ((!sacrifice && !selfDestruct && !effect.dance) || contiguous) ? previous : nullptr;
+            Require(id != snapshot.owner && (!recipient || recipient->hp == 0)
+                && (identity ? !identity->enemy && SlotValid(identity->owner) && identity->owner != id : !contiguous));
+            if (ultimate && identity) Require(identity->owner == effect.contacts.front().unit);
+            if (effect.dance && identity) {
+                const int ownerId = identity->owner;
+                const auto* oldOwner = contiguous ? FindUnit(*prior, ownerId) : nullptr;
+                const auto* currentOwner = FindUnit(snapshot, ownerId);
+                const bool focused = effect.dance->effect != 8;
+                Require((focused && ownerId == effect.dance->focus)
+                    || std::ranges::find(effect.contacts, ownerId, &Contact::unit) != effect.contacts.end()
+                    || (!focused && std::ranges::find(effect.contacts, id, &Contact::unit) != effect.contacts.end()));
+                Require(!currentOwner || (!currentOwner->enemy && currentOwner->id == currentOwner->owner));
+                if (contiguous) Require(previous && SameSacrificeUnit(*previous, *identity)
+                    && oldOwner && !oldOwner->enemy && oldOwner->id == oldOwner->owner
+                    && (!currentOwner || SameSacrificeUnit(*oldOwner, *currentOwner)));
+            }
+            if (selfDestruct && identity) {
+                const int ownerId = identity->owner;
+                const bool affected = ownerId == effect.unit
+                    || std::ranges::find(effect.contacts, ownerId, &Contact::unit) != effect.contacts.end();
+                Require(affected && (!contiguous || (previous && SameSacrificeUnit(*previous, *identity))));
+                const auto* ownerIdentity = contiguous ? FindUnit(*prior, ownerId) : FindUnit(snapshot, ownerId);
+                Require(!ownerIdentity || (!ownerIdentity->enemy && ownerIdentity->id == ownerIdentity->owner));
+            }
+            if (sacrifice) {
+                const auto* sourceIdentity = actor ? actor : contiguous ? previousActor : nullptr;
+                Require(!sourceIdentity || (!sourceIdentity->enemy && sourceIdentity->owner == effect.unit));
+                Require(!recipient || recipient->owner == effect.unit);
+                if (contiguous) Require(previous && !previous->enemy && previous->owner == effect.unit
+                    && (!recipient || SameSacrificeUnit(*previous, *recipient)));
+            }
+        }
+        for (const auto& result : effect.bounceOut) {
+            const auto* recipient = FindUnit(snapshot, result.unit);
+            Require(recipient ? recipient->hp == 0 : removedByHit(result.unit));
+            if (wind) Require(std::ranges::any_of(effect.contacts, [&](const Contact& contact) {
+                return contact.unit == result.unit && contact.hit;
+            }));
+        }
+        if (wind) {
+            std::bitset<kBattleSlots> seen;
+            for (const auto& contact : effect.contacts) {
+                Require(!seen.test(contact.unit) && contact.hit ==
+                    (std::ranges::find(effect.bounceOut, contact.unit, &BounceOut::unit) != effect.bounceOut.end()));
+                seen.set(contact.unit);
+            }
+        }
+    }
+    if (snapshot.leftBattle) {
+        Require(snapshot.action.has_value());
+        const auto& action = *snapshot.action;
+        const bool escaped = owner->escaped && action.unit == snapshot.owner && action.escape &&
+            *action.escape != EscapeResult::Failed;
+        const bool danceDeath = action.dance && owner->hp == 0
+            && std::ranges::find(action.dance->departed, snapshot.owner) != action.dance->departed.end();
+        Require(escaped || danceDeath || std::ranges::find(action.bounceOut, snapshot.owner, &BounceOut::unit)
+            != action.bounceOut.end());
     }
     return snapshot;
 }
@@ -565,37 +2124,82 @@ bool ReadyWorld(session::ClientSession& session)
     return ConnectedWorld(session) && scene.sceneState == 3 && scene.worldEntryRepliesPendingMask == 0;
 }
 
+void EndLease(session::ClientSession& session, bool acknowledge) noexcept;
+
+// 已确认离场时撤销旧演出，保留当前连接的能力、角色绑定和已关闭租约水位。
+void FinishPresentation(session::ClientSession& session)
+{
+    auto& battle = session.Tactical();
+    battle.frames.clear();
+    battle.ending = false;
+    battle.announced = false;
+    battle.receivedAtMs = 0;
+    session.TacticalProtocol().recoveryVisuals = {};
+    session.TacticalProtocol().acknowledgeExit = false;
+    audio::StopFileSounds(session);
+    ResetControls(session);
+    ResetBattlePresentation(battle);
+}
+
 void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
 {
     auto& battle = session.Tactical();
-    if (battle.ending || session.TacticalProtocol().acknowledgeExit || snapshot.lease <= battle.closedLease) return;
+    if (snapshot.lease <= battle.closedLease) return;
     const auto& prior = battle.latest;
-    if (!prior && !ReadyWorld(session)) return;
+    const bool newWave = prior && snapshot.wave > prior->wave;
+    const bool supportedExit = snapshot.leftBattle && snapshot.action
+        && (snapshot.action->command == kSacrificeCommand || snapshot.action->command == kSelfDestructCommand
+            || snapshot.action->command == kDanceCommand);
+    if (!prior && ((!supportedExit && snapshot.leftBattle) || !ReadyWorld(session))) return;
     if (prior) {
         if (prior->lease != snapshot.lease || prior->owner != snapshot.owner || prior->revision > snapshot.revision
-            || prior->sequence > snapshot.sequence || prior->now > snapshot.now) return;
-        if (prior->sequence == snapshot.sequence && snapshot.active >= 0 && prior->active != snapshot.active) return;
+            || (prior->serverInstance.front() != '\0' && prior->serverInstance != snapshot.serverInstance)
+            || prior->sequence > snapshot.sequence || prior->now > snapshot.now || prior->wave > snapshot.wave
+            || (newWave && prior->revision == snapshot.revision)) return;
+        if (prior->sequence == snapshot.sequence && snapshot.active >= 0
+            && (newWave || prior->active != snapshot.active)) return;
         if (!snapshot.ground) snapshot.ground = prior->ground;
+        if (!newWave && prior->atBonus) {
+            Require(snapshot.atBonus.has_value());
+            ValidateAtBonusSequence(*prior->atBonus, *snapshot.atBonus);
+        }
     }
     if (!snapshot.ground) return;
+    if (battle.ending || session.TacticalProtocol().acknowledgeExit) {
+        // 只有通过完整开场校验的新战斗可接管。旧场 eL 不得再发给下一场。
+        if (prior || snapshot.leftBattle) return;
+        FinishPresentation(session);
+    }
+    snapshot.presentationSoundEpoch = !prior ? 0 : prior->revision == snapshot.revision
+        ? prior->presentationSoundEpoch : audio::FileSoundEpoch(session);
     if (!prior || prior->revision != snapshot.revision) {
         battle.frames.push_back(snapshot);
     } else {
         // 同修订号也可发生开场结束、换轮或队员离开。同步画面状态，但该动作只播放一次。
         auto update = snapshot;
         update.action.reset();
-        if (!battle.frames.empty() && battle.frames.back().revision == update.revision && !battle.frames.back().action) {
+        update.playAtAward = NewAtBonusAward(*prior, update);
+        if (!update.playAtAward && !battle.frames.empty() && battle.frames.back().revision == update.revision
+            && !battle.frames.back().action && !battle.frames.back().playAtAward) {
             battle.frames.back() = std::move(update);
         } else {
             battle.frames.push_back(std::move(update));
         }
     }
-    if (!prior || prior->sequence != snapshot.sequence || prior->active != snapshot.active) {
+    if (!prior || newWave || prior->sequence != snapshot.sequence || prior->active != snapshot.active) {
         battle.submitted = false;
+        battle.pendingSubmission.reset();
+        battle.inputReady.reset();
         battle.feedback.clear();
+    }
+    if (newWave) battle.pendingBagPage.reset();
+    if (snapshot.bagPage && (!battle.pendingBagPage || snapshot.bagPage == battle.pendingBagPage)) {
+        session.UiFrame().native.business.bagCurrentPage = *snapshot.bagPage;
+        battle.pendingBagPage.reset();
     }
     battle.receivedAtMs = platform::ReadTickCount64();
     battle.latest = std::move(snapshot);
+    if (battle.latest->leftBattle) EndLease(session, true);
 }
 
 std::wstring RejectMessage(std::string_view code)
@@ -608,6 +2212,38 @@ std::wstring RejectMessage(std::string_view code)
     if (code == "BOARD_NOT_READY") return L"战棋地图尚未就绪。";
     if (code == "BATTLE_UNAVAILABLE") return L"当前无法开启战斗。";
     return text::FromGbkWide(code);
+}
+
+void ReceiveRejection(session::ClientSession& session, const std::string& payload)
+{
+    auto& battle = session.Tactical();
+    std::string reason;
+    bool settleSubmission = !battle.latest || battle.latest->serverInstance.front() == '\0';
+    if (payload.starts_with('{')) {
+        Require(session.TacticalProtocol().capability >= kCentralControlCapability
+            && JsonSyntax(payload).CompleteObject());
+        const auto root = YAML::Load(payload);
+        Require(root.IsMap() && root.size() == 4);
+        const auto lease = Decimal<std::uint64_t>(root["lease"], true);
+        const auto sequence = Decimal<std::uint64_t>(root["seq"], true);
+        const auto actor = Integer(root, "actor");
+        const auto& submission = battle.pendingSubmission;
+        if (!submission || submission->lease != lease || submission->sequence != sequence
+            || submission->actor != actor) return;
+        reason = String(root["reason"]);
+        settleSubmission = true;
+    }
+    auto feedback = RejectMessage(payload.starts_with('{') ? reason : payload);
+    if (settleSubmission) {
+        battle.submitted = false;
+        const auto submission = std::exchange(battle.pendingSubmission, std::nullopt);
+        if (submission && battle.latest) {
+            if (submission->kind == Kind::Item) battle.latest->items.reset();
+            if (submission->kind == Kind::Pet) battle.latest->pets.reset();
+        }
+    }
+    battle.feedback = std::move(feedback);
+    if (!battle.latest) world::AppendChatMessage_44B050(session, battle.feedback, 4, 3);
 }
 
 network::SendResult SendCommand(network::CgConnection& connection, std::string_view packet)
@@ -629,10 +2265,154 @@ void EndLease(session::ClientSession& session, bool acknowledge) noexcept
     auto& battle = session.Tactical();
     battle.closedLease = battle.latest->lease;
     battle.latest.reset();
+    battle.pendingBagPage.reset();
     battle.submitted = false;
+    battle.pendingSubmission.reset();
+    battle.inputReady.reset();
     battle.feedback.clear();
     battle.ending = true;
-    session.TacticalProtocol().acknowledgeExit = acknowledge;
+    auto& state = session.TacticalProtocol();
+    state.parts = {};
+    state.acknowledgeExit = acknowledge;
+}
+
+void AcceptStateText(session::ClientSession& session, const std::string& text, std::uint64_t partLease = 0)
+{
+    const auto received = platform::ReadTickCount64();
+    const auto& prior = session.Tactical().latest;
+    auto snapshot = ReadSnapshot(text, prior ? &*prior : nullptr, session.TacticalProtocol().capability);
+    if (snapshot.action && (!prior || snapshot.revision > prior->revision))
+        RecordActionLatency("state-parsed",snapshot.lease,snapshot.sequence,snapshot.revision,snapshot.action->unit,
+            static_cast<std::int64_t>(platform::ReadTickCount64()-received));
+    Require(partLease == 0 || snapshot.lease == partLease);
+    if (session.TacticalProtocol().capability < kFullArcaneCapability) {
+        const auto requiresFullArcane = [](const auto& effect) { return effect.tech >= 96008 && effect.tech <= 96127; };
+        Require(!snapshot.action || !requiresFullArcane(*snapshot.action));
+        Require(std::ranges::none_of(snapshot.casts, requiresFullArcane));
+        for (const auto& unit : snapshot.units) {
+            Require(std::ranges::none_of(unit.skills, requiresFullArcane));
+        }
+        if (snapshot.preview) {
+            Require(std::ranges::none_of(snapshot.preview->skills, requiresFullArcane));
+        }
+    }
+    if (session.TacticalProtocol().capability < kNativeMenuCapability) {
+        Require(!snapshot.action || snapshot.action->kind != Kind::Transform);
+        for (const auto& unit : snapshot.units) {
+            Require(unit.transformMode < 0 && !unit.transformed);
+            Require(std::ranges::none_of(unit.skills, [](const Skill& skill) { return skill.skillSlot >= 0; }));
+        }
+    }
+    if (session.TacticalProtocol().capability < 30) {
+        const auto requiresCapability30 = [](const auto& effect) {
+            return RequiresTacticalCapability30(effect.tech);
+        };
+        Require(!snapshot.action || !requiresCapability30(*snapshot.action));
+        Require(std::ranges::none_of(snapshot.casts, requiresCapability30));
+        for (const auto& unit : snapshot.units) {
+            Require(std::ranges::none_of(unit.skills, requiresCapability30));
+        }
+        if (snapshot.preview) Require(std::ranges::none_of(snapshot.preview->skills, requiresCapability30));
+    }
+    if (session.TacticalProtocol().capability < 29) {
+        const auto remaining = [](const auto& effect) {
+            return IsResourceAttack(effect.command) || effect.command == kCopyCommand;
+        };
+        Require(!snapshot.action || !remaining(*snapshot.action));
+        Require(std::ranges::none_of(snapshot.casts, remaining));
+        for (const auto& unit : snapshot.units) {
+            Require(!unit.copied && std::ranges::none_of(unit.skills, remaining));
+        }
+        if (snapshot.preview) Require(std::ranges::none_of(snapshot.preview->skills, [](const Prediction& prediction) {
+            return IsResourceAttackTech(prediction.tech) || IsCopyTech(prediction.tech);
+        }));
+    }
+    if (session.TacticalProtocol().capability < 28) {
+        Require(!snapshot.action || snapshot.action->command != kStealCommand);
+        Require(std::ranges::none_of(snapshot.casts, [](const Cast& cast) { return cast.command == kStealCommand; }));
+        for (const auto& unit : snapshot.units) {
+            Require(std::ranges::none_of(unit.skills, [](const Skill& skill) { return skill.command == kStealCommand; }));
+        }
+    }
+    if (session.TacticalProtocol().capability < 27) {
+        Require(!snapshot.action || snapshot.action->command != kTauntCommand);
+        Require(std::ranges::none_of(snapshot.casts, [](const Cast& cast) { return cast.command == kTauntCommand; }));
+        for (const auto& unit : snapshot.units) {
+            Require(unit.taunt == 0 && std::ranges::none_of(unit.skills,
+                [](const Skill& skill) { return skill.command == kTauntCommand; }));
+        }
+    }
+    if (session.TacticalProtocol().capability < 25) {
+        Require(!snapshot.action || !IsAttributeDance(snapshot.action->command));
+        Require(std::ranges::none_of(snapshot.casts, [](const Cast& cast) { return IsAttributeDance(cast.command); }));
+        for (const auto& unit : snapshot.units) {
+            Require(unit.attributeDance == 0 && std::ranges::none_of(unit.skills,
+                [](const Skill& skill) { return IsAttributeDance(skill.command); }));
+        }
+    }
+    if (session.TacticalProtocol().capability < 24) {
+        Require(!snapshot.action || snapshot.action->command != kDanceCommand);
+        Require(std::ranges::none_of(snapshot.casts, [](const Cast& cast) { return cast.command == kDanceCommand; }));
+        for (const auto& unit : snapshot.units) {
+            Require(std::ranges::none_of(unit.skills, [](const Skill& skill) { return IsDanceTech(skill.tech); }));
+        }
+    }
+    if (session.TacticalProtocol().capability < 23) {
+        Require(!snapshot.action || snapshot.action->command != kSelfDestructCommand);
+        Require(std::ranges::none_of(snapshot.casts, [](const Cast& cast) { return cast.command == kSelfDestructCommand; }));
+        for (const auto& unit : snapshot.units) {
+            Require(std::ranges::find(unit.skills, kSelfDestructTech, &Skill::tech) == unit.skills.end());
+        }
+    }
+    if (session.TacticalProtocol().capability < 22) {
+        Require(!snapshot.action || snapshot.action->command != kSacrificeCommand);
+        Require(std::ranges::none_of(snapshot.casts, [](const Cast& cast) { return cast.command == kSacrificeCommand; }));
+        for (const auto& unit : snapshot.units) {
+            Require(std::ranges::find(unit.skills, kSacrificeTech, &Skill::tech) == unit.skills.end());
+        }
+    }
+    if (snapshot.leftBattle || ConnectedWorld(session)) AcceptSnapshot(session, std::move(snapshot));
+}
+
+void ReceiveStatePart(network::CgConnection& connection, std::string_view slice)
+{
+    auto& session = connection.Owner();
+    auto& parts = session.TacticalProtocol().parts;
+    std::array<std::string_view, 3> fields;
+    for (auto& field : fields) {
+        const auto split = slice.find('|');
+        if (split == slice.npos) {
+            parts = {};
+            return;
+        }
+        field = slice.substr(0, split);
+        slice.remove_prefix(split + 1);
+    }
+    std::uint64_t lease = 0;
+    std::size_t index = 0, count = 0;
+    const auto& battle = session.Tactical();
+    if (!ParseDecimal(fields[0], lease) || lease <= battle.closedLease ||
+        (battle.latest && battle.latest->lease != lease) ||
+        !ParseDecimal(fields[1], index) || !ParseDecimal(fields[2], count) ||
+        count > kMaxStateParts || index >= count || slice.empty() || slice.size() > kMaxStatePartBytes) {
+        parts = {};
+        return;
+    }
+    const auto id = connection.Id();
+    if (index == 0) {
+        RecordActionLatency("parts-begin",lease,0,0,-1,static_cast<std::int64_t>(count));
+        parts = {id, lease, 0, count, {}};
+    }
+    if (id != parts.connection || lease != parts.lease || count != parts.count ||
+        index != parts.next || slice.size() > kMaxStateBytes - parts.text.size()) {
+        parts = {};
+        return;
+    }
+    parts.text.append(slice);
+    if (++parts.next == count) {
+        auto complete = std::exchange(parts, {});
+        AcceptStateText(session, complete.text, lease);
+    }
 }
 
 // NR 文本仅允许其四种转义，检查 GBK 双字节边界后再交给旧解码器。
@@ -660,7 +2440,8 @@ bool ValidToken(std::string_view token, bool ascii)
 std::string_view ProtocolHeader(std::string_view line) noexcept
 {
     const auto header = line.substr(0, line.find_first_of(std::string_view(" \r\n\0", 4)));
-    if (header == "TcState" || header == "TcReject" || header == "TcEnd") return header;
+    if (header == "TcState" || header == "TcStatePart" || header == "TcReject" || header == "TcEnd"
+        || header == "TcPassive" || header == "TcRes" || header == "ArWear" || header == "ArState" || header == "ArStatePart") return header;
     return {};
 }
 
@@ -679,18 +2460,141 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
 
     auto& session = connection.Owner();
     auto& battle = session.Tactical();
-    if (!WorldSession(session) || (header != "TcEnd" && !ConnectedWorld(session))
-        || session.TacticalProtocol().capability != 2
-        || separator == line.size() || line[separator] != ' ' || !line.ends_with(" \n")) return true;
+    auto& state = session.TacticalProtocol();
+    if (header == "TcPassive") {
+        if (!WorldSession(session) || session.WorldScene().logoutToTownPending != 0) return true;
+        using Recovery = ProtocolState::Recovery;
+        constexpr std::uint64_t waitMs = 8000;
+        auto& visual = state.recoveryVisuals;
+        const auto until = platform::ReadTickCount64() + waitMs;
+        if ((line == "TcPassive hp\n" || line == "TcPassive both\n") && visual.playing != Recovery::Hp) {
+            visual.hpUntil = until;
+        }
+        if ((line == "TcPassive mp\n" || line == "TcPassive both\n") && visual.playing != Recovery::Mp) {
+            visual.mpUntil = until;
+        }
+        return true;
+    }
+    if(header=="TcRes") {
+        auto& resistances=state.statusResistances;
+        if(!WorldSession(session) || !ConnectedWorld(session) || state.capability<kUnifiedAilmentCapability ||
+            separator==line.size() || line[separator]!=' ' || !line.ends_with(" \n") || line.size()>4096)return true;
+        line.remove_suffix(2);
+        const auto token=line.substr(separator+1);
+        if(!ValidToken(token,true))return true;
+        try {
+            const auto payload=connection.UnescapeText(std::string(token).c_str());
+            Require(JsonSyntax(payload).CompleteObject());
+            const auto root=YAML::Load(payload);
+            Require(root.IsMap() && Integer(root,"schema")==1);
+            const auto request=Decimal<std::uint64_t>(root["request"],true);
+            if(!resistances.pending || request!=resistances.request)return true;
+            const auto values=root["values"];
+            Require(values.IsSequence() && values.size()==resistances.subjects.size());
+            std::array<std::optional<AilmentResistances>,6> subjects;
+            std::array<bool,6> instantDeathKnown{};
+            std::array<bool,6> attributeDownKnown{};
+            std::array<std::optional<CombatAttributes>,6> attributes;
+            std::array<std::optional<CombatDistances>,6> distances;
+            for(std::size_t subject=0;subject<subjects.size();++subject) {
+                if(values[subject].IsNull())continue;
+                Require(values[subject].IsSequence() &&
+                    (values[subject].size()>=kAilmentResistanceCount && values[subject].size()<=kStatusResistanceCount));
+                instantDeathKnown[subject]=values[subject].size()>kInstantDeathResistance;
+                attributeDownKnown[subject]=values[subject].size()>kAttributeDownResistance;
+                auto& current=subjects[subject].emplace();
+                for(std::size_t index=0;index<values[subject].size();++index)
+                    current[index]=InRange(Decimal<int>(values[subject][index]),0,100);
+            }
+            Require(subjects[0].has_value());
+            const int attributeRules=InRange(Integer(root,"attributeRules",0),0,1);
+            if(const auto entries=root["attributes"]) {
+                Require(entries.IsSequence() && entries.size()==attributes.size());
+                for(std::size_t subject=0;subject<attributes.size();++subject) {
+                    if(entries[subject].IsNull())continue;
+                    Require(attributeRules==1 && subjects[subject].has_value() && entries[subject].IsMap());
+                    attributes[subject]=CombatAttributes{
+                        InRange(Integer(entries[subject],"magicAttack"),0,(std::numeric_limits<int>::max)()),
+                        InRange(Integer(entries[subject],"magicDefense"),0,(std::numeric_limits<int>::max)())};
+                }
+            }
+            if(const auto entries=root["distances"]) {
+                Require(entries.IsSequence() && entries.size()==distances.size());
+                for(std::size_t subject=0;subject<distances.size();++subject) {
+                    const auto row=entries[subject];
+                    if(!subjects[subject]) {Require(row.IsNull());continue;}
+                    Require(row.IsSequence() && row.size()==2);
+                    distances[subject]=CombatDistances{
+                        InRange(Decimal<int>(row[0]),0,kBoardWidth-1),
+                        InRange(Decimal<int>(row[1]),1,kBoardWidth-1)};
+                }
+            }
+            resistances.profession=ReadProfessionGuide(root["profession"]);
+            resistances.subjects=std::move(subjects);
+            resistances.instantDeathKnown=instantDeathKnown;
+            resistances.attributeDownKnown=attributeDownKnown;
+            resistances.attributes=std::move(attributes);
+            resistances.distances=std::move(distances);
+            resistances.pending=false;
+            resistances.enabled=true;
+        } catch(const InvalidSnapshot&) {
+        } catch(const YAML::Exception&) {
+        } catch(const std::system_error&) {
+        }
+        return true;
+    }
+    if(header=="ArWear") {
+        // 磨损可在战斗内发生。独立包不占用 ArState 分片缓存，也不作为装卸或工房的回执。
+        if(!WorldSession(session) || !ConnectedWorld(session) || state.capability<kArcaneWearCapability ||
+            separator==line.size() || line[separator]!=' ' || !line.ends_with(" \n") || line.size()>4096)return true;
+        line.remove_suffix(2);
+        const auto token=line.substr(separator+1);
+        if(ValidToken(token,true)) {
+            const auto payload=connection.UnescapeText(std::string(token).c_str());
+            arcane::AcceptWear(session,JsonSyntax(payload).CompleteObject()?std::string_view(payload):std::string_view{});
+        } else arcane::AcceptWear(session,{});
+        return true;
+    }
+    if(header=="ArState"||header=="ArStatePart") {
+        auto& parts=state.arcaneParts;
+        if(!WorldSession(session)||!ConnectedWorld(session)||state.capability<kArcaneCapability||
+            separator==line.size()||line[separator]!=' '||!line.ends_with(" \n")){parts={};return true;}
+        line.remove_suffix(2);const auto token=line.substr(separator+1);
+        if(token.size()>kMaxStateBytes*2||!ValidToken(token,true)){parts={};return true;}
+        const auto text=connection.UnescapeText(std::string(token).c_str());
+        const auto accept=[&](std::string_view payload){if(JsonSyntax(payload).CompleteObject())arcane::AcceptState(session,payload);};
+        if(header=="ArState"){parts={};accept(text);return true;}
+        std::string_view slice(text);std::array<std::string_view,3> fields;
+        for(auto& field:fields){const auto split=slice.find('|');if(split==slice.npos){parts={};return true;}field=slice.substr(0,split);slice.remove_prefix(split+1);}
+        std::uint64_t lease=0;std::size_t index=0,count=0;
+        if(!ParseDecimal(fields[0],lease)||!lease||!ParseDecimal(fields[1],index)||!ParseDecimal(fields[2],count)||
+            count>kMaxStateParts||index>=count||slice.empty()||slice.size()>kMaxStatePartBytes){parts={};return true;}
+        const auto id=connection.Id();if(index==0)parts={id,lease,0,count,{}};
+        if(parts.connection!=id||parts.lease!=lease||parts.count!=count||parts.next!=index||slice.size()>kMaxStateBytes-parts.text.size()){parts={};return true;}
+        parts.text.append(slice);if(++parts.next==count){auto complete=std::exchange(parts,{});accept(complete.text);}return true;
+    }
+    const bool part = header == "TcStatePart";
+    if (header == "TcState" || header == "TcEnd") state.parts = {};
+    const bool mayCloseCurrentBattle = header == "TcState" && battle.latest.has_value();
+    if (!WorldSession(session) || (!part && header != "TcEnd" && !mayCloseCurrentBattle && !ConnectedWorld(session))
+        || state.capability < (part ? 3 : 2)
+        || separator == line.size() || line[separator] != ' ' || !line.ends_with(" \n")) {
+        if (part) state.parts = {};
+        return true;
+    }
     line.remove_suffix(2);
-    if (line.size() <= separator) return true;
-    const auto token = line.substr(separator + 1);
-    if (!ValidToken(token, header != "TcReject")) return true;
+    const auto token = line.size() > separator ? line.substr(separator + 1) : std::string_view {};
+    if ((part && token.size() > kMaxStatePartTokenBytes) || !ValidToken(token, header != "TcReject")) {
+        if (part) state.parts = {};
+        return true;
+    }
     try {
         const std::string encoded(token);
         const auto text = connection.UnescapeText(encoded.c_str());
         if (header == "TcState") {
-            if (!battle.ending) AcceptSnapshot(session, ReadSnapshot(text));
+            AcceptStateText(session, text);
+        } else if (part) {
+            ReceiveStatePart(connection, text);
         } else if (header == "TcEnd") {
             std::uint64_t lease = 0;
             if (ParseDecimal(text, lease) && battle.latest && battle.latest->lease == lease) {
@@ -698,10 +2602,7 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
                 AcknowledgeExit(session);
             }
         } else if (!battle.ending && !session.TacticalProtocol().acknowledgeExit) {
-            auto feedback = RejectMessage(text);
-            battle.submitted = false;
-            battle.feedback = std::move(feedback);
-            if (!battle.latest) world::AppendChatMessage_44B050(session, battle.feedback, 4, 3);
+            ReceiveRejection(session, text);
         }
     } catch (const InvalidSnapshot&) {
         return true;
@@ -716,20 +2617,79 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
 void ObserveMapChange(session::ClientSession& session) noexcept
 {
     // 简单登出先从战斗移除角色、后发 GmNM，原租约可能没有给该角色的 TcEnd。
-    if (session.WorldScene().logoutToTownPending != 0 && session.Tactical().latest) EndLease(session, false);
+    if (session.WorldScene().logoutToTownPending != 0) {
+        session.TacticalProtocol().parts = {};
+        session.TacticalProtocol().recoveryVisuals = {};
+        auto& battle = session.Tactical();
+        if (battle.latest) EndLease(session, false);
+        if (battle.ending || battle.view || !battle.frames.empty() || battle.controls)
+            FinishPresentation(session);
+    }
 }
 
-bool SubmitAction(session::ClientSession& session, Kind kind, int target, int tech)
+bool TacticalRoleReady(session::ClientSession& session) noexcept
 {
+    auto& connection = session.Connection();
+    return connection.Active() && connection.Id() != 0 && connection.DisconnectState() == 0
+        && ReadyWorld(session) && session.TacticalProtocol().capability >= 2;
+}
+
+bool AcknowledgeInputReady(session::ClientSession& presentation)
+{
+    const auto control = ResolveControl(presentation);
+    if (!control.commandSession || !control.synchronized) return false;
+    auto& session = *control.commandSession;
+    auto& battle = session.Tactical();
+    if (!battle.latest) return false;
+    if (!battle.latest->inputPending) return true;
+    if (session.TacticalProtocol().capability < kPresentationClockCapability
+        || !TacticalRoleReady(session) || !CommandFrameReady(presentation)) return false;
+    const auto& snapshot = *battle.latest;
+    const BattleSession::ReadyInput identity{snapshot.lease, snapshot.sequence, snapshot.wave,
+        snapshot.revision, snapshot.active};
+    if (battle.inputReady == identity) return true;
+    const auto packet = std::format("TcReady {}|{}|{}|{}|{} \n", identity.lease, identity.sequence,
+        identity.actor, identity.wave, identity.revision);
+    auto& connection = session.Connection();
+    const auto id = connection.Id();
+    const auto binding = session.TacticalProtocol().bindingEpoch;
+    if (SendCommand(connection, packet) != network::SendResult::Queued || connection.Id() != id
+        || session.TacticalProtocol().bindingEpoch != binding || !battle.latest
+        || battle.latest->lease != identity.lease || battle.latest->wave != identity.wave
+        || battle.latest->sequence != identity.sequence || battle.latest->revision != identity.revision
+        || battle.latest->active != identity.actor) return false;
+    battle.inputReady = identity;
+    return true;
+}
+
+bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, int tech, std::uint64_t key)
+{
+    const auto control = ResolveControl(presentation);
+    if (!control.commandSession || !control.synchronized
+        || (control.centralized && !CommandFrameReady(presentation))) return false;
+    auto& session = *control.commandSession;
     auto& battle = session.Tactical();
     const auto& snapshot = battle.latest;
-    if (!snapshot || battle.submitted || !ReadyWorld(session) || session.TacticalProtocol().capability != 2) return false;
+    if (!snapshot || battle.submitted || !TacticalRoleReady(session)) return false;
     const auto active = FindUnit(*snapshot, snapshot->active);
     if (!active || active->enemy || active->hp <= 0 || active->owner != snapshot->owner) return false;
 
+    const bool dualForm = kind == Kind::Skill && tech == kDualFormTech;
+    const bool usesKey = kind == Kind::Item || kind == Kind::Pet || dualForm;
+    if (usesKey != (key != 0)) return false;
+    if (dualForm && (key > 2 || static_cast<int>(key) == active->dualForm)) return false;
     switch (kind) {
-    case Kind::Wait:
-        if (target != -1 || tech != 0) return false;
+    case Kind::Defend:
+        if (target != -1 || tech != 0 || !snapshot->preview ||
+            !snapshot->preview->defend || !snapshot->preview->defend->available) return false;
+        break;
+    case Kind::Escape:
+        if (active->id != active->owner || target != -1 || tech != 0 || !snapshot->preview ||
+            !snapshot->preview->escape || !snapshot->preview->escape->available) return false;
+        break;
+    case Kind::Transform:
+        if (session.TacticalProtocol().capability < kNativeMenuCapability || !CopyCharacter(*active)
+            || target < 0 || target != active->transformMode || tech != 0) return false;
         break;
     case Kind::Move:
         if (!CellValid(target) || tech != 0) return false;
@@ -740,32 +2700,106 @@ bool SubmitAction(session::ClientSession& session, Kind kind, int target, int te
         break;
     case Kind::Skill: {
         const auto skill = std::ranges::find(active->skills, tech, &Skill::tech);
-        if (skill == active->skills.end()) return false;
+        if (skill == active->skills.end() || (tech == kSacrificeTech && session.TacticalProtocol().capability < 22)
+            || (tech == kSelfDestructTech && session.TacticalProtocol().capability < 23)
+            || IsPausedDanceTech(tech) || (IsDanceTech(tech) && session.TacticalProtocol().capability < 24)
+            || (IsAttributeDance(skill->command) && session.TacticalProtocol().capability < 25)
+            || (skill->command == kTauntCommand && session.TacticalProtocol().capability < 27)
+            || (skill->command == kStealCommand && session.TacticalProtocol().capability < 28)
+            || (session.TacticalProtocol().capability < 29 && (IsResourceAttack(skill->command)
+                || skill->command == kCopyCommand))
+            || (session.TacticalProtocol().capability < 30 && RequiresTacticalCapability30(tech))
+            || (skill->command == kCopyCommand && (!CopyCharacter(*active) || active->copied))) return false;
+        if (IsJobCraftTech(tech)) {
+            const int required = IsFourthJobCraftTech(tech) ? kProfessionCraftCapability4
+                : IsThirdJobCraftTech(tech) ? kProfessionCraftCapability3
+                : IsSecondJobCraftTech(tech) ? kProfessionCraftCapability2 : kProfessionCraftCapability;
+            if (session.TacticalProtocol().capability < required || !JobCraftEnabled(*snapshot, tech)
+                || !CopyCharacter(*active) || !skill->eligible || !snapshot->preview || active->cp < skill->cp) return false;
+            if (tech == kBloodOathTech && active->hp <= BloodOathCost(*active)) return false;
+            const auto& predictions = snapshot->preview->skills;
+            const auto prediction = std::ranges::find(predictions, tech, &Prediction::tech);
+            if (prediction == predictions.end() || !prediction->available) return false;
+        }
         switch (skill->aim) {
-        case Aim::Ground: if (!CellValid(target)) return false; break;
+        case Aim::Ground:
+            if (!CellValid(target)) return false;
+            if (IsJobCraftTech(tech) && FootprintDistance(active->cell, 1, target, 1) > skill->range) return false;
+            if (tech == kPiercingFistTech && PiercingFistTargets(*snapshot, *active, target, skill->range)[0] < 0) return false;
+            if (tech == kShadowBindTech) {
+                const auto area = TacticalAreaCells(skill->area, active->cell, target, skill->range);
+                if (std::ranges::none_of(snapshot->units, [&](const Unit& unit) {
+                    return unit.enemy != active->enemy && EligibleRecipient(unit, false) && (area & Footprint(unit)).any();
+                })) return false;
+            }
+            break;
         case Aim::Automatic: if (target != -1) return false; break;
         case Aim::Enemy:
-        case Aim::Ally: if (!SlotValid(target)) return false; break;
+        case Aim::Ally: {
+            const auto* recipient = FindUnit(*snapshot, target);
+            if (!SlotValid(target) || !recipient || !EligibleRecipient(*recipient, TargetsFallenAlly(*skill))
+                || !SelectableSkillRecipient(skill->command, *active, *recipient)
+                || ((recipient->enemy != active->enemy) != (skill->aim == Aim::Enemy))) return false;
+            if (tech == kReliefBladeTech && !ReliefBladeHasTarget(*snapshot, *recipient)) return false;
+            if (tech == kResonanceTech && !snapshot->resonancePreview[target]) return false;
+            if (tech == kEarlyWarningTech && !EarlyWarningCast(*snapshot, *active, *recipient)) return false;
+            if (tech == kReturnOriginTech && !active->dualForm) return false;
+            if ((tech == kLanceWallTech || tech == kReturnOriginTech)
+                && !HasOtherCraftAlly(*snapshot, *active, *skill)) return false;
+            if (IsJobCraftTech(tech) && !skill->move
+                && FootprintDistance(active->cell, active->size, recipient->cell, recipient->size) > skill->range) return false;
+            break;
         }
+        }
+        break;
+    }
+    case Kind::Item: {
+        if (active->id != active->owner || !snapshot->items || battle.pendingBagPage ||
+            snapshot->bagPage != session.UiFrame().native.business.bagCurrentPage || !SlotValid(target)) return false;
+        const auto entry = std::ranges::find(*snapshot->items, tech, &ItemOption::slot);
+        const auto* recipient = FindUnit(*snapshot, target);
+        if (entry == snapshot->items->end() || entry->key != key || !recipient || recipient->hp <= 0 ||
+            recipient->enemy == (entry->type == ItemKind::Recovery)) return false;
+        break;
+    }
+    case Kind::Pet: {
+        if (active->id != active->owner || !snapshot->pets || target != -1) return false;
+        const auto entry = std::ranges::find(*snapshot->pets, tech, &PetOption::slot);
+        if (entry == snapshot->pets->end() || entry->key != key) return false;
         break;
     }
     default: return false;
     }
 
     const auto lease = snapshot->lease;
+    const auto wave = snapshot->wave;
     const auto sequence = snapshot->sequence;
     const auto actor = active->id;
-    const auto packet = std::format("TcAct {}|{}|{}|{}|{}|{} \n", lease, sequence, actor,
-        static_cast<int>(kind), target, tech);
+    const auto revision = snapshot->revision;
+    const auto binding = session.TacticalProtocol().bindingEpoch;
+    auto packet = std::format("TcAct {}|{}|{}|{}|{}|{}", lease, sequence, actor, static_cast<int>(kind), target, tech);
+    if (usesKey) packet += std::format("|{}", key);
+    packet += " \n";
     auto& connection = session.Connection();
     const auto id = connection.Id();
+    if (!AcknowledgeInputReady(presentation) || connection.Id() != id
+        || session.TacticalProtocol().bindingEpoch != binding || !battle.latest
+        || battle.latest->lease != lease || battle.latest->wave != wave
+        || battle.latest->sequence != sequence || battle.latest->revision != revision
+        || battle.latest->active != actor) return false;
     battle.submitted = true;
+    battle.pendingSubmission = BattleSession::SubmittedAction{lease, sequence, actor, kind};
     const bool queued = SendCommand(connection, packet) == network::SendResult::Queued;
     // 发送 Hook 可能关闭连接。只有同一连接同一回合才写回入队结果。
-    if (connection.Id() == id && battle.latest && battle.latest->lease == lease
+    if (connection.Id() == id && session.TacticalProtocol().bindingEpoch == binding
+        && battle.latest && battle.latest->lease == lease && battle.latest->wave == wave
         && battle.latest->sequence == sequence && battle.latest->active == actor) {
         battle.submitted = queued;
-        if (queued) battle.feedback.clear();
+        if (queued) {
+            RecordActionLatency("command-queued",lease,sequence,static_cast<int>(revision),actor,static_cast<int>(kind));
+            battle.feedback.clear();
+        }
+        else battle.pendingSubmission.reset();
     }
     return queued;
 }
@@ -773,8 +2807,79 @@ bool SubmitAction(session::ClientSession& session, Kind kind, int target, int te
 void RequestSync(session::ClientSession& session)
 {
     const auto& battle = session.Tactical();
-    if (!battle.latest || !ConnectedWorld(session) || session.TacticalProtocol().capability != 2) return;
+    if (!battle.latest || !ConnectedWorld(session) || session.TacticalProtocol().capability < 2) return;
     static_cast<void>(SendCommand(session.Connection(), std::format("TcSync {} \n", battle.latest->lease)));
+}
+
+bool SelectTacticalBagPage(session::ClientSession& presentation, int page)
+{
+    const auto control = ResolveControl(presentation);
+    if (!control.commandSession || !control.synchronized || !OptionMenuAvailable(presentation, Kind::Item)
+        || presentation.Tactical().controls->optionMenu != Kind::Item) return false;
+    auto& session = *control.commandSession;
+    auto& battle = session.Tactical();
+    auto& business = session.UiFrame().native.business;
+    if (!battle.latest || battle.pendingBagPage) return false;
+    const int pages = battle.latest->bagPages.value_or(business.bagPageCount);
+    if (page < 0 || page >= pages || battle.latest->bagPage == page) return false;
+    const auto lease = battle.latest->lease;
+    const auto wave = battle.latest->wave;
+    const auto sequence = battle.latest->sequence;
+    const auto actor = battle.latest->active;
+    const auto binding = session.TacticalProtocol().bindingEpoch;
+    auto& connection = session.Connection();
+    const auto id = connection.Id();
+    if (connection.SelectBagPage(page) != network::SendResult::Queued || connection.Id() != id
+        || session.TacticalProtocol().bindingEpoch != binding || !battle.latest || battle.latest->lease != lease
+        || battle.latest->wave != wave || battle.latest->sequence != sequence || battle.latest->active != actor) return false;
+    battle.pendingBagPage = page;
+    business.bagCurrentPage = page;
+    // 同一连接先收原背包页，再接收当前页的道具选项。
+    RequestSync(session);
+    return true;
+}
+
+bool UnifiedAilmentsActive(session::ClientSession& session)
+{
+    const auto& state=session.TacticalProtocol();
+    const auto& battle=session.Tactical();
+    return state.capability>=kUnifiedAilmentCapability && state.statusResistances.enabled &&
+        (!battle.latest || battle.latest->unifiedAilments);
+}
+
+void InvalidateStatusResistances(session::ClientSession& session)
+{
+    auto& state=session.TacticalProtocol();
+    if(state.capability<kUnifiedAilmentCapability)return;
+    auto& resistances=state.statusResistances;
+    resistances.subjects={};
+    resistances.instantDeathKnown={};
+    resistances.attributeDownKnown={};
+    resistances.attributes={};
+    resistances.distances={};
+    resistances.pending=false;
+    resistances.dirty=true;
+}
+
+bool RequestStatusResistances(session::ClientSession& session)
+{
+    auto& state=session.TacticalProtocol();
+    if(state.capability<kUnifiedAilmentCapability || !ReadyWorld(session))return false;
+    auto& resistance=state.statusResistances;
+    const auto now=platform::ReadTickCount64();
+    const auto interval=resistance.pending ? 5000U : 2000U;
+    if(!resistance.dirty && resistance.request!=0 && now-resistance.requestedAt<interval)return false;
+    const auto next=resistance.request==std::numeric_limits<std::uint64_t>::max() ? 1 : resistance.request+1;
+    auto& connection=session.Connection();
+    const auto id=connection.Id();
+    const auto binding=state.bindingEpoch;
+    const auto packet="TcRes "+std::to_string(next)+" \n";
+    if(SendCommand(connection,packet)!=network::SendResult::Queued || connection.Id()!=id || state.bindingEpoch!=binding)return false;
+    resistance.request=next;
+    resistance.requestedAt=now;
+    resistance.pending=true;
+    resistance.dirty=false;
+    return true;
 }
 
 void UpdateProtocol(session::ClientSession& session)
@@ -782,8 +2887,9 @@ void UpdateProtocol(session::ClientSession& session)
     auto& connection = session.Connection();
     if (!connection.TacticalEndpoint()) {
         // Close 已清网络状态，宿主在同一帧关闭窗口后再释放界面对象。
+        session.TacticalProtocol().parts = {};
         auto& battle = session.Tactical();
-        if (battle.controls || battle.view) ResetBattlePresentation(battle);
+        if (battle.controls || battle.view) { audio::StopFileSounds(session); ResetBattlePresentation(battle); }
         return;
     }
     auto& state = session.TacticalProtocol();
@@ -791,29 +2897,181 @@ void UpdateProtocol(session::ClientSession& session)
     // 普通战斗从世界状态9进入10，已登记的仍是当前角色。其余场景解除角色绑定。
     if (!connection.IoEnabled() || session.Disconnected() || (sceneType != 9 && sceneType != 10)) {
         ResetProtocol(session);
+        ResetControls(session);
+        audio::StopFileSounds(session);
         ResetBattlePresentation(session.Tactical());
         return;
     }
     AcknowledgeExit(session);
     if (!ReadyWorld(session)) return;
     const auto id = connection.Id();
+    const auto binding = state.bindingEpoch;
     if (state.capability == 0 && SendCommand(connection, "TcCap 1 \n") == network::SendResult::Queued
         && connection.Id() == id) state.capability = 1;
     if (state.capability == 1 && ReadyWorld(session) && SendCommand(connection, "TcCap 2 \n") == network::SendResult::Queued
         && connection.Id() == id) state.capability = 2;
+    if (state.capability == 2 && ReadyWorld(session) && SendCommand(connection, "TcCap 3 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 3;
+    if (state.capability == 3 && ReadyWorld(session) && SendCommand(connection, "TcCap 4 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 4;
+    if (state.capability == 4 && ReadyWorld(session) && SendCommand(connection, "TcCap 5 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 5;
+    if (state.capability == 5 && ReadyWorld(session) && SendCommand(connection, "TcCap 6 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 6;
+    if (state.capability == 6 && ReadyWorld(session) && SendCommand(connection, "TcCap 7 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 7;
+    if (state.capability == 7 && ReadyWorld(session) && SendCommand(connection, "TcCap 8 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 8;
+    if (state.capability == 8 && ReadyWorld(session) && SendCommand(connection, "TcCap 9 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 9;
+    if (state.capability == 9 && ReadyWorld(session) && SendCommand(connection, "TcCap 10 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 10;
+    if (state.capability == 10 && ReadyWorld(session) && SendCommand(connection, "TcCap 11 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 11;
+    if (state.capability == 11 && ReadyWorld(session) && SendCommand(connection, "TcCap 12 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 12;
+    if (state.capability == 12 && ReadyWorld(session) && SendCommand(connection, "TcCap 13 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 13;
+    if (state.capability == 13 && ReadyWorld(session) && SendCommand(connection, "TcCap 14 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 14;
+    if (state.capability == 14 && ReadyWorld(session) && SendCommand(connection, "TcCap 15 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 15;
+    if (state.capability == 15 && ReadyWorld(session) && SendCommand(connection, "TcCap 16 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 16;
+    if (state.capability == 16 && ReadyWorld(session) && SendCommand(connection, "TcCap 17 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 17;
+    if (state.capability == 17 && ReadyWorld(session) && SendCommand(connection, "TcCap 18 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 18;
+    if (state.capability == 18 && ReadyWorld(session) && SendCommand(connection, "TcCap 19 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 19;
+    if (state.capability == 19 && ReadyWorld(session) && SendCommand(connection, "TcCap 20 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 20;
+    if (state.capability == 20 && ReadyWorld(session) && SendCommand(connection, "TcCap 21 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 21;
+    if (state.capability == 21 && ReadyWorld(session) && SendCommand(connection, "TcCap 22 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 22;
+    if (state.capability == 22 && ReadyWorld(session) && SendCommand(connection, "TcCap 23 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 23;
+    if (state.capability == 23 && ReadyWorld(session) && SendCommand(connection, "TcCap 24 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 24;
+    if (state.capability == 24 && ReadyWorld(session) && SendCommand(connection, "TcCap 25 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 25;
+    if (state.capability == 25 && ReadyWorld(session) && SendCommand(connection, "TcCap 26 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 26;
+    if (state.capability == 26 && ReadyWorld(session) && SendCommand(connection, "TcCap 27 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 27;
+    if (state.capability == 27 && ReadyWorld(session) && SendCommand(connection, "TcCap 28 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 28;
+    if (state.capability == 28 && ReadyWorld(session) && SendCommand(connection, "TcCap 29 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 29;
+    if (state.capability == 29 && ReadyWorld(session) && SendCommand(connection, "TcCap 30 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = 30;
+    if (state.capability == 30 && ReadyWorld(session) && SendCommand(connection, "TcCap 31 \n") == network::SendResult::Queued
+        && connection.Id() == id) state.capability = kNativeMenuCapability;
+    if (state.capability == kNativeMenuCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 32 \n") == network::SendResult::Queued && connection.Id() == id)
+        state.capability = kEnemyAiCapability;
+    if (state.capability == kEnemyAiCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 33 \n") == network::SendResult::Queued && connection.Id() == id)
+        state.capability = kCpResourcesCapability;
+    if (state.capability == kCpResourcesCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 34 \n") == network::SendResult::Queued && connection.Id() == id)
+        state.capability = kAtBonusCapability;
+    if (state.capability == kAtBonusCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 35 \n") == network::SendResult::Queued && connection.Id() == id)
+        state.capability = kWaveCapability;
+    if (state.capability == kWaveCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 36 \n") == network::SendResult::Queued && connection.Id() == id)
+        state.capability = kUnitFootprintCapability;
+    if (state.capability == kUnitFootprintCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 37 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kCentralControlCapability;
+    if(state.capability==kCentralControlCapability&&ReadyWorld(session)&&
+        SendCommand(connection,"TcCap 38 \n")==network::SendResult::Queued&&connection.Id()==id&&state.bindingEpoch==binding)
+        state.capability=kArcaneCapability;
+    if (state.capability == kArcaneCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 39 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kFullArcaneCapability;
+    if (state.capability == kFullArcaneCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 40 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kMultiStatusCapability;
+    if (state.capability == kMultiStatusCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 41 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kUnifiedAilmentCapability;
+    if (state.capability == kUnifiedAilmentCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 42 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kPresentationClockCapability;
+    if(state.capability==kPresentationClockCapability && ReadyWorld(session)
+        && SendCommand(connection,"TcCap 43 \n")==network::SendResult::Queued
+        && connection.Id()==id && state.bindingEpoch==binding)
+        state.capability=kExtendedAttributesCapability;
+    if(state.capability==kExtendedAttributesCapability && ReadyWorld(session)
+        && SendCommand(connection,"TcCap 44 \n")==network::SendResult::Queued
+        && connection.Id()==id && state.bindingEpoch==binding)
+        state.capability=kArcaneEquipmentCapability;
+    if (state.capability == kArcaneEquipmentCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 45 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kBossWarningCapability;
+    if (state.capability == kBossWarningCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 46 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kArcaneWearCapability;
+    if (state.capability == kArcaneWearCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 47 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kDistancePanelCapability;
+    if (state.capability == kDistancePanelCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 48 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kProfessionCraftCapability;
+    if (state.capability == kProfessionCraftCapability && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 49 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kProfessionCraftCapability2;
+    if (state.capability == kProfessionCraftCapability2 && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 50 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding)
+        state.capability = kProfessionCraftCapability3;
+    if (state.capability == kProfessionCraftCapability3 && ReadyWorld(session)
+        && SendCommand(connection, "TcCap 51 \n") == network::SendResult::Queued
+        && connection.Id() == id && state.bindingEpoch == binding) {
+        state.capability = kProfessionCraftCapability4;
+        // 前一帧若只来得及发送低版本请求，不能沿用那份没有职业资料的回执。
+        if (state.statusResistances.request != 0) InvalidateStatusResistances(session);
+    }
+    if(state.capability>=kUnifiedAilmentCapability && state.statusResistances.request==0)
+        (void)RequestStatusResistances(session);
+    if(state.capability>=kArcaneCapability&&ReadyWorld(session)&&!state.arcane.initialSyncSent&&arcane::Request(session,false))
+        state.arcane.initialSyncSent=true;
+    arcane::ObserveTimeout(session);
 }
 
 void ResetProtocol(session::ClientSession& session) noexcept
 {
-    session.TacticalProtocol() = {};
+    auto& state = session.TacticalProtocol();
     auto& battle = session.Tactical();
+    auto binding = state.bindingEpoch;
+    if (state.capability != 0 || battle.latest || battle.ending) {
+        binding = binding == std::numeric_limits<std::uint64_t>::max() ? 1 : binding + 1;
+    }
+    state = {};
+    state.bindingEpoch = binding;
     battle.latest.reset();
+    battle.inputReady.reset();
+    battle.pendingBagPage.reset();
     battle.frames.clear();
     battle.receivedAtMs = 0;
     battle.closedLease = 0;
     battle.feedback.clear();
     battle.announced = false;
     battle.submitted = false;
+    battle.pendingSubmission.reset();
     battle.ending = false;
 }
 } // namespace cg::tactical

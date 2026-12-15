@@ -3,6 +3,8 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/ChatHistory.hpp"
 
+#include <algorithm>
+
 namespace cg::ui {
 
 // 固定元素ID；创建与业务查找使用同一枚举，0保留给自动分配。
@@ -433,6 +435,7 @@ static std::int32_t WindowChat_Update(WindowInstance& callbackWindow, const std:
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     if (value == -1) {
+        if (WindowRuntime_HidesHudWindow(*callbackWindow.ownerSession, callbackWindow.id)) return 1;
         WindowInstance* const window = currentWindow;
         // R02：仅当前位置仍在适配后的默认位置±10内时贴右，保留拖动后的位置。
         const std::int32_t adaptedX = platform::gWindowWidth - (WindowRuntime_Settings(*callbackWindow.ownerSession).chatWidthUnits * 12 + 123) - 9;
@@ -762,6 +765,7 @@ static std::int32_t WindowCompactChat_Update(WindowInstance& callbackWindow, con
     const std::int32_t y = window->y;
     const std::int32_t x = window->x;
     if (value == -1) {
+        if (WindowRuntime_HidesHudWindow(*callbackWindow.ownerSession, callbackWindow.id)) return 1;
         static_cast<void>(WindowInput_ActivateElement(*callbackWindow.ownerSession, &inputs.chatPrototype, x, y, 3));
         WindowInstance* const current = currentWindow;
         auto* const handleInputElement = current->FindElementById(WindowChatElementId::HandleInput);
@@ -910,7 +914,8 @@ static std::int32_t WindowChat_RefreshCompactHeight(session::ClientSession& sess
 // 原函数：0x004A7590。
 void WindowChat_DrawInput(session::ClientSession& session, input::InputContext* const context)
 {
-    const std::int32_t font = session.UiFrame().inputState.currentContext->fontType;
+    const auto* const current = session.UiFrame().inputState.currentContext;
+    const std::int32_t font = current ? current->fontType : context->fontType;
     static_cast<void>(cg::render::TextMeasure(session.UiFrame().ime.composition, font));
     const std::int32_t fontWidth = render::GetFontMetrics(9).doubleWidth;
     const std::int32_t widthUnits = WindowRuntime_Settings(session).chatWidthUnits;
@@ -1005,12 +1010,25 @@ void WindowChat_DrawHistory(session::ClientSession& session, const std::int32_t 
     }
 }
 
+WindowDragRect WindowChat_TacticalRect(const WindowInstance& window) noexcept
+{
+    const auto& settings = WindowRuntime_Settings(*window.ownerSession);
+    const auto& font = render::GetFontMetrics(9);
+    const bool compact = window.id == WindowId_CompactChat;
+    const int historyWidth = (compact ? 44 : settings.chatWidthUnits + 7) * font.doubleWidth + 5;
+    const int historyHeight = settings.chatHeightUnits * font.doubleHeight;
+    return {window.x, window.y - historyHeight,
+        std::max(historyWidth, compact ? 0 : settings.chatWidthUnits * 12 + 123),
+        historyHeight + std::max(25, window.height)};
+}
+
 // 原函数：0x004A7B00。
 std::int32_t WindowChat_RestoreInput(session::ClientSession& session)
 {
     auto& inputs = session.UiFrame().native.inputs;
     const std::int32_t mode = WindowRuntime_Settings(session).chatMode;
     if (mode == 1) {
+        if (WindowRuntime_HidesHudWindow(session, WindowId_CompactChat)) return 0;
         WindowInstance* const window = WindowRuntime_States(session)[WindowId_CompactChat].window;
         if (window == nullptr) {
             return 0;
@@ -1025,7 +1043,7 @@ std::int32_t WindowChat_RestoreInput(session::ClientSession& session)
         input::SetContext_44B330(session, &inputs.chat);
         return 1;
     }
-    if (mode != 0) {
+    if (mode != 0 || WindowRuntime_HidesHudWindow(session, WindowId_Chat)) {
         return 0;
     }
     WindowInstance* const window = WindowRuntime_States(session)[WindowId_Chat].window;

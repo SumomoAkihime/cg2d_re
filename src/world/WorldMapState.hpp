@@ -111,6 +111,10 @@ double GetSquaredWorldDistance_46FB80(float x, float y, float targetX, float tar
 
 namespace detail {
 
+enum class FieldRequestResult { Queued, Applied, Unavailable, Blocked, Throttled, NoNpc, QueueFull };
+FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y);
+FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc);
+
 // 原四个地图绘制源计数，仍由 SceneState 持有并由 46BD40 逐项清零。
 extern std::uint32_t gPrimaryMapGraphicCount_9FB934; // 原全局：0x009FB934。
 extern std::uint32_t gMapObjectGraphicCount_9FB928; // 原全局：0x009FB928。

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": 6,
+  "label": "集结号令",
+  "duration": 1480,
+  "impact": 720,
+  "title": [35, 410],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 105, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 340, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 720, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 1050, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 1480, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "origin", "zoom": 1, "shake": 0},
+    {"at": 230, "anchor": "actor", "zoom": 1.08, "shake": 0},
+    {"at": 370, "anchor": "actor", "zoom": 1.05, "shake": 0},
+    {"at": 654, "anchor": "allies", "zoom": 0.87, "shake": 0},
+    {"at": 775, "anchor": "allies", "zoom": 0.92, "shake": 0},
+    {"at": 1240, "anchor": "allies", "zoom": 0.92, "shake": 0},
+    {"at": 1480, "anchor": "allies", "zoom": 0.97, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 80, "end": 495, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 40, "angle": 0, "color": "DDFFCC6F"},
+    {"begin": 112, "end": 852, "shape": "banner", "anchor": "actor", "trigger": "always", "count": 1, "size": 73, "angle": 0, "color": "EAFFC55B"},
+    {"begin": 330, "end": 740, "shape": "ripple", "anchor": "origin", "trigger": "always", "count": 2, "size": 55, "angle": 0, "color": "D2FFC049"},
+    {"begin": 720, "end": 1390, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 2, "size": 35, "angle": 0, "color": "D4FFCC68"},
+    {"begin": 720, "end": 1440, "shape": "crest", "anchor": "allies", "trigger": "always", "count": 1, "size": 21, "angle": 0, "color": "F7FFCE67"}
+  ],
+  "sounds": [
+    {"at": 105, "id": 260, "anchor": "actor", "trigger": "always"},
+    {"at": 370, "id": 210, "anchor": "origin", "trigger": "always"},
+    {"at": 720, "id": 261, "anchor": "allies", "trigger": "always"}
+  ]
+}

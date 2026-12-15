@@ -25,8 +25,8 @@ std::array<std::uint32_t, BinLoaderMaxGroups> gFileCloseFlags9A29D0 {}; // 原�
 std::array<MainSlot, 256> gAnimationSlots_9A29F8 {}; // 原全局：0x009A29F8。
 MainSlot gAnimationSlotListTail_9A3A00 {}; // 原全局：0x009A3A00。
 MainSlot gAnimationSlotListHead_9A3A10 {}; // 原全局：0x009A3A10。
-std::array<std::FILE*, BinLoaderMaxGroups> gAnimateFiles9A3A20 {}; // 原全局：0x009A3A20。
-std::array<std::FILE*, BinLoaderMaxGroups> gCoordinateFiles9A2988 {}; // 原全局：0x009A2988。
+std::array<BinInput*, BinLoaderMaxGroups> gAnimateFiles9A3A20 {}; // 原全局：0x009A3A20。
+std::array<BinInput*, BinLoaderMaxGroups> gCoordinateFiles9A2988 {}; // 原全局：0x009A2988。
 std::array<CacheSlot, 256> gCacheSlots9A3A48 {}; // 原全局：0x009A3A48。
 std::uint32_t gLoadedAnimationCount_9A4A68 = 0; // 原全局：0x009A4A68。
 std::uint32_t gLoadedAnimationAccountedBytes_9A4A6C = 0; // 原全局：0x009A4A6C。
@@ -70,19 +70,30 @@ static_assert(offsetof(AnimeInfoPair, fileIndex) == 0x0C);
 std::int32_t AnimeInit_45BB20(
     wchar_t* const* const dataPaths, wchar_t* const* const infoPaths)
 {
+    if (RuntimePackMounted()) {
+        // 同一进程重新初始化运行包时，先按旧链释放帧和查询索引，再重建槽链。
+        if (gAnimateRecords9A4A58 != nullptr) {
+            AnimeUnload_45BEF0();
+        }
+        detail::gLoadedAnimationCount_9A4A68 = 0;
+        detail::gLoadedAnimationAccountedBytes_9A4A6C = 0;
+    }
     InitializeAnimationSlotList_45B5D0();
-    for (std::FILE*& file : detail::gAnimateFiles9A3A20) {
+    for (BinInput*& file : detail::gAnimateFiles9A3A20) {
         if (file != nullptr) {
-            std::fclose(file);
+            CloseBin(file);
             file = nullptr;
         }
     }
     detail::gFileCloseFlags9A29D0.fill(0);
     gAnimateCount9A4A60 = 0;
+    if (RuntimePackMounted()) {
+        return InitializeRuntimeAnimations() ? 0 : 3;
+    }
     const auto cleanupFailure = [](const std::int32_t error) {
-        for (std::FILE*& file : detail::gAnimateFiles9A3A20) {
+        for (BinInput*& file : detail::gAnimateFiles9A3A20) {
             if (file != nullptr) {
-                std::fclose(file);
+                CloseBin(file);
                 file = nullptr;
             }
         }
@@ -97,37 +108,46 @@ std::int32_t AnimeInit_45BB20(
             if (dataPaths[slot][0] == '\0' || infoPaths[slot][0] == '\0') {
                 continue;
             }
-            std::unique_ptr<std::FILE, decltype(&std::fclose)> infoFile(
-                _wfopen(infoPaths[slot], L"rb"), &std::fclose);
+            std::unique_ptr<BinInput, decltype(&CloseBin)> infoFile(
+                OpenBin(infoPaths[slot]), &CloseBin);
             if (!infoFile) {
+                if (!BinPackStamp().empty()) {
+                    return cleanupFailure(3);
+                }
                 platform::ShowWideMessage(
                     L"动画索引文件开启失败：" + std::wstring(infoPaths[slot]),
                     L"资源加载", 0);
                 continue;
             }
-            detail::gAnimateFiles9A3A20[slot] = _wfopen(dataPaths[slot], L"rb");
+            detail::gAnimateFiles9A3A20[slot] = OpenBin(dataPaths[slot]);
             if (detail::gAnimateFiles9A3A20[slot] == nullptr) {
+                if (!BinPackStamp().empty()) {
+                    return cleanupFailure(3);
+                }
                 platform::ShowWideMessage(
                     L"动画文件开启失败：" + std::wstring(dataPaths[slot]),
                     L"资源加载", 0);
                 continue;
             }
-            if (::_fseeki64(infoFile.get(), 0, SEEK_END) != 0) {
+            if (SeekBin(infoFile.get(), 0, SEEK_END) != 0) {
                 return cleanupFailure(3);
             }
-            const std::int64_t length = ::_ftelli64(infoFile.get());
-            if (length < 0 || ::_fseeki64(infoFile.get(), 0, SEEK_SET) != 0) {
+            const std::int64_t length = TellBin(infoFile.get());
+            if (length < 0 || SeekBin(infoFile.get(), 0, SEEK_SET) != 0) {
                 return cleanupFailure(3);
             }
             diskRecords.resize(static_cast<std::size_t>(length) / sizeof(AnimeInfoDiskRecord));
-            const std::size_t count = std::fread(
+            const std::size_t count = ReadBin(
                 diskRecords.data(), sizeof(AnimeInfoDiskRecord), diskRecords.size(), infoFile.get());
-            if (std::ferror(infoFile.get()) != 0) {
+            if (count != diskRecords.size()) {
                 return cleanupFailure(3);
             }
             for (std::size_t item = 0; item < count; ++item) {
                 const AnimeInfoDiskRecord& info = diskRecords[item];
                 const std::uint32_t key = info.animeNo - 100000u;
+                if (key >= indices.size()) {
+                    return cleanupFailure(3);
+                }
                 std::int32_t index = indices[key];
                 if (index == -1) {
                     index = static_cast<std::int32_t>(pairs.size());
@@ -179,19 +199,24 @@ std::int32_t AnimeInit_45BB20(
 
 bool RetainAnimationGraphicReferences()
 {
+    if (RuntimePackMounted()) {
+        // 编译器已汇总全部帧与跨动画挂点，包内图片表就是最终保留集合。
+        return true;
+    }
     try {
         std::vector<std::uint8_t> frames;
         for (std::int32_t index = 0; index < gAnimateCount9A4A60; ++index) {
             const AnimateRecord& record = gAnimateRecords9A4A58[index];
-            std::FILE* const file = detail::gAnimateFiles9A3A20[record.fileIndex];
+            BinInput* const file = detail::gAnimateFiles9A3A20[record.fileIndex];
             const auto base = static_cast<std::uint32_t>(gGraphicStartIndices[record.fileIndex]);
-            if (::_fseeki64(file, static_cast<std::int64_t>(record.offset), SEEK_SET) != 0) {
+            // 空动作不消费数据，原偏移可以是占位值；仍需检查本动画的挂点。
+            if (record.count != 0 && SeekBin(file, record.offset, SEEK_SET) != 0) {
                 return false;
             }
             for (std::uint16_t action = 0; action < record.count; ++action) {
                 std::uint8_t header[20];
                 const std::size_t headerLength = (record.flag & 1u) != 0 ? 20 : 12;
-                if (std::fread(header, headerLength, 1, file) != 1) {
+                if (ReadBin(header, headerLength, 1, file) != 1) {
                     return false;
                 }
                 std::uint32_t frameCount;
@@ -200,7 +225,7 @@ bool RetainAnimationGraphicReferences()
                     return false; // 沿AnimeLoadAction已有门禁，不将未扫描载荷当成零引用。
                 }
                 frames.resize(static_cast<std::size_t>(frameCount) * 10);
-                if (std::fread(frames.data(), 1, frames.size(), file) != frames.size()) {
+                if (ReadBin(frames.data(), 1, frames.size(), file) != frames.size()) {
                     return false;
                 }
                 for (std::uint32_t frame = 0; frame < frameCount; ++frame) {
@@ -209,17 +234,17 @@ bool RetainAnimationGraphicReferences()
                     gGraphicInfo.Retain(base + graphic);
                 }
             }
-            std::FILE* const coordinateFile = detail::gCoordinateFiles9A2988[record.fileIndex];
+            BinInput* const coordinateFile = detail::gCoordinateFiles9A2988[record.fileIndex];
             if (coordinateFile == nullptr || record.coordinateCount == 0) {
                 continue;
             }
             if (record.coordinateCount > 1000
-                || ::_fseeki64(coordinateFile,
+                || SeekBin(coordinateFile,
                     static_cast<std::int64_t>(record.coordinateOffset), SEEK_SET) != 0) {
                 return false;
             }
             frames.resize(static_cast<std::size_t>(record.coordinateCount) * 8);
-            if (std::fread(frames.data(), 1, frames.size(), coordinateFile) != frames.size()) {
+            if (ReadBin(frames.data(), 1, frames.size(), coordinateFile) != frames.size()) {
                 return false;
             }
             for (std::uint16_t coordinate = 0; coordinate < record.coordinateCount; ++coordinate) {
@@ -285,29 +310,79 @@ std::int32_t __cdecl GetIndex_45B400(const std::uint32_t animeNo)
     return result < 0 ? -1 : result;
 }
 
+bool ResolveAnimationAction(const std::int32_t index, const std::int32_t direction,
+    const std::int32_t action, const detail::ActionEntry*& selected)
+{
+    selected = nullptr;
+    if (RuntimePackMounted()) {
+        return LoadRuntimeAnimation(index, direction, action, selected, false);
+    }
+    if (AnimeLoadAction_45B760(index) == 0) {
+        return false;
+    }
+    const auto& record = gAnimateRecords9A4A58[index];
+    for (std::uint16_t i = 0; i < record.count; ++i) {
+        const auto& candidate = record.actionList[i];
+        if (direction == static_cast<std::uint16_t>(candidate.direction)
+            && action == static_cast<std::uint16_t>(candidate.action)) {
+            selected = &candidate;
+            break;
+        }
+    }
+    return true;
+}
+
+const detail::CoordinateEntry* FindAnimationCoordinate(
+    const std::int32_t index, const std::uint32_t graphicIndex)
+{
+    if (index < 0 || index >= gAnimateCount9A4A60) {
+        return nullptr;
+    }
+    const auto& record = gAnimateRecords9A4A58[index];
+    if (!record.coordinates) {
+        return nullptr;
+    }
+    if (RuntimePackMounted()) {
+        const auto row = RuntimeCoordinateIndex(record.listNode, record.coordinates, graphicIndex);
+        return row < record.coordinateCount ? &record.coordinates[row] : nullptr;
+    }
+    for (std::uint16_t row = 0; row < record.coordinateCount; ++row) {
+        if (record.coordinates[row].graphicIndex == graphicIndex) {
+            return &record.coordinates[row];
+        }
+    }
+    return nullptr;
+}
+
 // 原函数：0x0045B760。
 std::int32_t AnimeLoadAction_45B760(const std::int32_t index)
 {
+    if (index < 0 || index >= gAnimateCount9A4A60) {
+        return 0;
+    }
+    if (RuntimePackMounted()) {
+        const detail::ActionEntry* selected = nullptr;
+        return LoadRuntimeAnimation(index, 0, 0, selected, true) ? 1 : 0;
+    }
     const auto fileIndex = static_cast<std::uint16_t>(gAnimateRecords9A4A58[index].fileIndex);
     if (gAnimateRecords9A4A58[index].actionList != nullptr) {
         MoveAnimationSlotToTail_45B5B0(static_cast<detail::MainSlot*>(gAnimateRecords9A4A58[index].listNode));
         return 1;
     }
+    BinInput* const file = detail::gAnimateFiles9A3A20[fileIndex];
+    if (file == nullptr || gAnimateRecords9A4A58[index].count == 0
+        || SeekBin(file, gAnimateRecords9A4A58[index].offset, SEEK_SET) != 0) {
+        return 0;
+    }
     detail::MainSlot* const slot = AcquireOldestAnimationSlot_45B530();
     if (slot == nullptr) {
         return 0;
     }
-    std::FILE*& file = detail::gAnimateFiles9A3A20[fileIndex];
-    ::_fseeki64(file,
-        static_cast<std::int64_t>(gAnimateRecords9A4A58[index].offset), SEEK_SET);
     const std::int32_t graphicBase = gGraphicStartIndices[fileIndex];
-    if (gAnimateRecords9A4A58[index].count == 0) {
-        return 0;
-    }
     gAnimateRecords9A4A58[index].actionList = static_cast<detail::ActionEntry*>(
         std::malloc(sizeof(detail::ActionEntry) * gAnimateRecords9A4A58[index].count));
     if (gAnimateRecords9A4A58[index].actionList == nullptr) {
-        ReleaseAnimationSlotResources_45B440(&slot->index);
+        AppendAnimationSlotToTail_45B590(slot);
         return 0;
     }
     slot->index = index;
@@ -321,11 +396,16 @@ std::int32_t AnimeLoadAction_45B760(const std::int32_t index)
         return 0;
     }
 
-    // 原函数共用的 2000B 栈区，头/帧读取相互覆盖；不清零、不扩容或补短读。
-    std::uint16_t buffer[1000];
+    // 共用原 2000 字节栈区，每个磁盘帧 10 字节，长动作按批读取。
+    constexpr std::uint32_t framesPerRead = 200;
+    std::uint16_t buffer[framesPerRead * 5];
+    const std::size_t headerLength = (gAnimateRecords9A4A58[index].flag & 1u) != 0 ? 20 : 12;
     for (std::int32_t actionIndex = 0;
          actionIndex < gAnimateRecords9A4A58[index].count; ++actionIndex) {
-        static_cast<std::uint32_t>(std::fread(buffer, static_cast<std::uint32_t>((gAnimateRecords9A4A58[index].flag & 1u) != 0 ? 20 : 12), 1, file));
+        if (ReadBin(buffer, headerLength, 1, file) != 1) {
+            ReleaseAnimationSlotResources_45B440(&slot->index);
+            return 0;
+        }
         auto* const action = static_cast<detail::ActionEntry*>(
             gAnimateRecords9A4A58[index].actionList) + actionIndex;
         action->frames = nullptr;
@@ -336,6 +416,10 @@ std::int32_t AnimeLoadAction_45B760(const std::int32_t index)
         action->duration |= static_cast<std::uint32_t>(buffer[3]) << 16;
         action->frameCount = buffer[4];
         action->frameCount |= static_cast<std::uint32_t>(buffer[5]) << 16;
+        if (action->frameCount >= 10000) {
+            ReleaseAnimationSlotResources_45B440(&slot->index);
+            return 0;
+        }
         if (action->frameCount != 0) {
             action->duration /= 16u * action->frameCount;
             if (action->duration == 0) {
@@ -352,9 +436,8 @@ std::int32_t AnimeLoadAction_45B760(const std::int32_t index)
             action->revert = 0;
             action->value14 = 0xFFFFFFFFu;
         }
-        if (action->frameCount >= 10000) {
-            ReleaseAnimationSlotResources_45B440(&slot->index);
-            return 0;
+        if (action->frameCount == 0) {
+            continue;
         }
         action->frames = static_cast<detail::FrameEntry*>(
             std::malloc(sizeof(detail::FrameEntry) * action->frameCount));
@@ -363,19 +446,22 @@ std::int32_t AnimeLoadAction_45B760(const std::int32_t index)
             return 0;
         }
         slot->accountedBytes_04 += 12u * action->frameCount;
-        static_cast<std::uint32_t>(std::fread(buffer, static_cast<std::uint32_t>(10u * action->frameCount), 1, file));
-        for (std::uint32_t frameIndex = 0; frameIndex < action->frameCount; ++frameIndex) {
-            const std::uint16_t* const source = buffer + frameIndex * 5;
-            static_cast<detail::FrameEntry*>(action->frames)[frameIndex].graphicIndex = source[0];
-            static_cast<detail::FrameEntry*>(action->frames)[frameIndex].graphicIndex |=
-                static_cast<std::uint32_t>(source[1]) << 16;
-            static_cast<detail::FrameEntry*>(action->frames)[frameIndex].graphicIndex +=
-                static_cast<std::uint32_t>(graphicBase);
-            static_cast<detail::FrameEntry*>(action->frames)[frameIndex].x =
-                static_cast<std::int16_t>(source[2]);
-            static_cast<detail::FrameEntry*>(action->frames)[frameIndex].y =
-                static_cast<std::int16_t>(source[3]);
-            static_cast<detail::FrameEntry*>(action->frames)[frameIndex].flag = source[4];
+        for (std::uint32_t first = 0; first < action->frameCount; first += framesPerRead) {
+            const auto count = std::min(framesPerRead, action->frameCount - first);
+            if (ReadBin(buffer, 10, count, file) != count) {
+                ReleaseAnimationSlotResources_45B440(&slot->index);
+                return 0;
+            }
+            for (std::uint32_t frame = 0; frame < count; ++frame) {
+                const std::uint16_t* const source = buffer + frame * 5;
+                auto& target = action->frames[first + frame];
+                target.graphicIndex = source[0] | (static_cast<std::uint32_t>(source[1]) << 16);
+                target.graphicIndex += static_cast<std::uint32_t>(graphicBase);
+                target.x = static_cast<std::int16_t>(source[2]);
+                target.y = static_cast<std::int16_t>(source[3]);
+                target.flag = source[4];
+                target.coordinateIndex = detail::FrameEntry::CoordinateUnknown;
+            }
         }
     }
     if (CoordInit_45C150(index) == 0) {
@@ -392,7 +478,7 @@ std::int32_t AnimeLoadAction_45B760(const std::int32_t index)
 std::int32_t CoordInit_45C150(const std::int32_t index)
 {
     const auto fileIndex = static_cast<std::uint16_t>(gAnimateRecords9A4A58[index].fileIndex);
-    std::FILE*& file = detail::gCoordinateFiles9A2988[fileIndex];
+    BinInput*& file = detail::gCoordinateFiles9A2988[fileIndex];
     if (file == nullptr || gAnimateRecords9A4A58[index].actionList == nullptr
         || gAnimateRecords9A4A58[index].coordinates != nullptr
         || gAnimateRecords9A4A58[index].coordinateCount == 0) {
@@ -405,15 +491,19 @@ std::int32_t CoordInit_45C150(const std::int32_t index)
         return 0;
     }
     const std::int32_t graphicBase = gGraphicStartIndices[fileIndex];
-    ::_fseeki64(file,
-        static_cast<std::int64_t>(gAnimateRecords9A4A58[index].coordinateOffset), SEEK_SET);
+    if (SeekBin(file, gAnimateRecords9A4A58[index].coordinateOffset, SEEK_SET) != 0) {
+        return 0;
+    }
     gAnimateRecords9A4A58[index].coordinates = static_cast<detail::CoordinateEntry*>(
         std::malloc(sizeof(detail::CoordinateEntry) * gAnimateRecords9A4A58[index].coordinateCount));
     if (gAnimateRecords9A4A58[index].coordinates == nullptr) {
         return 0;
     }
     detail::CoordinateEntry buffer[1000];
-    static_cast<std::uint32_t>(std::fread(buffer, 8, static_cast<std::uint32_t>(gAnimateRecords9A4A58[index].coordinateCount), file));
+    const auto count = gAnimateRecords9A4A58[index].coordinateCount;
+    if (ReadBin(buffer, sizeof(detail::CoordinateEntry), count, file) != count) {
+        return 0;
+    }
     for (std::int32_t coordinate = 0;
          coordinate < gAnimateRecords9A4A58[index].coordinateCount; ++coordinate) {
         auto* const destination = static_cast<detail::CoordinateEntry*>(
@@ -431,9 +521,12 @@ std::int32_t CoordInit_45C150(const std::int32_t index)
 
 // 原函数：0x0045C040。
 // BLM01：成功的后组坐标文件覆盖所有组的共享来源，空路径继承前组。
-void CoordLoadInit_45C040(wchar_t* const* const dataPaths, wchar_t* const* const infoPaths)
+bool CoordLoadInit_45C040(wchar_t* const* const dataPaths, wchar_t* const* const infoPaths)
 {
     CloseCoordinateFiles();
+    if (RuntimePackMounted()) {
+        return true; // 挂点段已随生效动画一同登记。
+    }
     for (std::size_t slot = 0; slot < gBinLoaderGroupCount; ++slot) {
         if (dataPaths[slot][0] == '\0' || infoPaths[slot][0] == '\0') {
             if (slot > 0) {
@@ -441,8 +534,12 @@ void CoordLoadInit_45C040(wchar_t* const* const dataPaths, wchar_t* const* const
             }
             continue;
         }
-        std::FILE* loadedFile = nullptr;
+        BinInput* loadedFile = nullptr;
         if (CoordLoad_45BF60(&loadedFile, dataPaths[slot], infoPaths[slot]) == 0) {
+            if (!BinPackStamp().empty()) {
+                CloseCoordinateFiles();
+                return false;
+            }
             continue;
         }
         CloseCoordinateFiles();
@@ -450,48 +547,49 @@ void CoordLoadInit_45C040(wchar_t* const* const dataPaths, wchar_t* const* const
             detail::gCoordinateFiles9A2988[group] = loadedFile;
         }
     }
+    return true;
 }
 
 // 原函数：0x0045BF60。
-// BLM01：临时Info文件始终关闭，仅成功后向调用方交付数据FILE。
+// BLM01：临时Info文件始终关闭，仅成功后向调用方交付数据句柄。
 std::int32_t CoordLoad_45BF60(
-    std::FILE** const outputFile, const wchar_t* const dataPath, const wchar_t* const infoPath)
+    BinInput** const outputFile, const wchar_t* const dataPath, const wchar_t* const infoPath)
 {
-    std::FILE* const infoFile = _wfopen(infoPath, L"rb");
+    BinInput* const infoFile = OpenBin(infoPath);
     if (infoFile == nullptr) {
         platform::ShowWideMessage(
             L"坐标索引文件开启失败：" + std::wstring(infoPath), L"资源加载", 0);
         return 0;
     }
     std::uint8_t version;
-    if (std::fread(&version, 1, 1, infoFile) != 1 || version != 1) {
-        std::fclose(infoFile);
+    if (ReadBin(&version, 1, 1, infoFile) != 1 || version != 1) {
+        CloseBin(infoFile);
         return 0;
     }
-    std::FILE* const dataFile = _wfopen(dataPath, L"rb");
+    BinInput* const dataFile = OpenBin(dataPath);
     if (dataFile == nullptr) {
         platform::ShowWideMessage(
             L"坐标文件开启失败：" + std::wstring(dataPath), L"资源加载", 0);
-        std::fclose(infoFile);
+        CloseBin(infoFile);
         return 0;
     }
     try {
-        if (::_fseeki64(infoFile, 0, SEEK_END) != 0) {
-            std::fclose(infoFile);
-            std::fclose(dataFile);
+        if (SeekBin(infoFile, 0, SEEK_END) != 0) {
+            CloseBin(infoFile);
+            CloseBin(dataFile);
             return 0;
         }
-        const std::int64_t length = ::_ftelli64(infoFile);
-        if (length < 1 || ::_fseeki64(infoFile, 1, SEEK_SET) != 0) {
-            std::fclose(infoFile);
-            std::fclose(dataFile);
+        const std::int64_t length = TellBin(infoFile);
+        if (length < 1 || SeekBin(infoFile, 1, SEEK_SET) != 0) {
+            CloseBin(infoFile);
+            CloseBin(dataFile);
             return 0;
         }
         std::vector<std::uint8_t> records(static_cast<std::size_t>(length - 1));
-        const std::size_t read = std::fread(records.data(), 1, records.size(), infoFile);
-        if (std::ferror(infoFile) != 0) {
-            std::fclose(infoFile);
-            std::fclose(dataFile);
+        const std::size_t read = ReadBin(records.data(), 1, records.size(), infoFile);
+        if (read != records.size()) {
+            CloseBin(infoFile);
+            CloseBin(dataFile);
             return 0;
         }
         for (std::size_t offset = 0; offset + 10 <= read; offset += 10) {
@@ -505,12 +603,12 @@ std::int32_t CoordLoad_45BF60(
                 gAnimateRecords9A4A58[index].coordinateCount = count;
             }
         }
-        std::fclose(infoFile);
+        CloseBin(infoFile);
         *outputFile = dataFile;
         return 1;
     } catch (const std::bad_alloc&) {
-        std::fclose(infoFile);
-        std::fclose(dataFile);
+        CloseBin(infoFile);
+        CloseBin(dataFile);
         return 0;
     }
 }

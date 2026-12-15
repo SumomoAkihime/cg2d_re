@@ -3,7 +3,19 @@
 #include <array>
 #include <cstdint>
 
+namespace cg::world { struct PlayerItemRecord; }
+
 namespace cg::render {
+struct GraphicDescriptor16;
+// 回路图标使用左上坐标，盘面、背包和拖动图标共用原作七属性图集。
+std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, std::int32_t y,
+    std::int32_t size, std::uint8_t layer, std::uint32_t color = 0xFFFFFFFFu);
+
+std::int32_t DrawArcaneFragmentIcon(std::int32_t school, std::int32_t x, std::int32_t y,
+    std::int32_t size, std::uint8_t layer, std::uint32_t color = 0xFFFFFFFFu);
+// 物品中心坐标，回路与七属性碎片使用独立图标。
+std::int32_t DrawItemIcon(const world::PlayerItemRecord&, std::int32_t x, std::int32_t y,
+    std::uint8_t layer, const GraphicDescriptor16* descriptor = nullptr);
 
 // L07：MapEx拥有的可更新像素图；绘制队列独立持有当帧纹理引用。
 struct PixelImage;
@@ -29,11 +41,21 @@ std::int32_t DrawPixelImage(PixelImage* image,
     std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height,
     std::uint32_t color, std::uint8_t layer, const PngRectangle* clipRectangle = nullptr);
 
+// ARCANEFX01：原贴图的普通 Alpha／ONE+ONE 加色；旋转和翻转属于这一帧的批次。
+enum class PngImageBlend : std::uint8_t { Alpha, Additive, Multiply };
+struct PngImageStyle {
+    PngImageBlend blend = PngImageBlend::Alpha;
+    double angle = 0.0;
+    bool flipX = false;
+    bool flipY = false;
+};
+
 // 以宽字符文件路径加载 PNG，进入现有层序队列；空源区域表示完整图片。
 // 失败 -1，队列失败透传原返回，成功返回队列索引；color 为 0xAARRGGBB。
 std::int32_t DrawPngImage(
     const wchar_t* path, const PngRectangle* sourceRectangle,
     std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height,
-    std::uint32_t color, std::uint8_t layer, const PngRectangle* clipRectangle = nullptr);
+    std::uint32_t color, std::uint8_t layer, const PngRectangle* clipRectangle = nullptr,
+    const PngImageStyle* style = nullptr);
 
 } // namespace cg::render

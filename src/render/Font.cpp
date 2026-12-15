@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstring>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -102,7 +103,8 @@ private:
 struct FontResource final {
     FontMetrics metrics {};
     HFONT handle = nullptr;
-    std::unique_ptr<Gdiplus::PrivateFontCollection> collection;
+    // 派生字号共享私有集合；任意字体释放顺序都不会提前撤销其字体来源。
+    std::shared_ptr<Gdiplus::PrivateFontCollection> collection;
     std::unique_ptr<Gdiplus::Font> font;
 
     ~FontResource()
@@ -129,6 +131,91 @@ static void CreateSystemFont(FontResource& resource, const std::wstring& family,
 
 static std::unique_ptr<FontSession> gFontSession;
 static std::map<std::int32_t, std::unique_ptr<FontResource>> gFonts;
+
+struct PresentationFontEntry {
+    std::int32_t id = -1;
+    bool attempted = false;
+};
+static constexpr std::array<std::int32_t, 5> kPresentationFontHeights {16, 24, 28, 34, 42};
+static std::array<PresentationFontEntry, kPresentationFontHeights.size()> gPresentationFonts {};
+
+static std::int32_t FontCellHeight(const FontMetrics& metrics) noexcept
+{
+    return metrics.fontHeight != 0 ? metrics.fontHeight
+        : metrics.doubleHeight > 0 ? metrics.doubleHeight : metrics.sHeight;
+}
+
+static std::int32_t ClosestRegisteredFont(const std::int32_t height) noexcept
+{
+    std::int32_t best = 0;
+    int distance = (std::numeric_limits<int>::max)();
+    for (const auto& [id, resource] : gFonts) {
+        const int candidate = std::abs(FontCellHeight(resource->metrics) - height);
+        if (candidate < distance) {
+            distance = candidate;
+            best = id;
+        }
+    }
+    return best;
+}
+
+std::int32_t ResolvePresentationFont(const std::int32_t pixelHeight) noexcept
+{
+    if (pixelHeight <= 0) return ResolveFontId(0);
+    const int bounded = std::clamp(pixelHeight, kPresentationFontHeights.front(), kPresentationFontHeights.back());
+    std::size_t profile = 0;
+    for (std::size_t index = 1; index < kPresentationFontHeights.size(); ++index) {
+        if (std::abs(kPresentationFontHeights[index] - bounded)
+            < std::abs(kPresentationFontHeights[profile] - bounded)) profile = index;
+    }
+    const int height = kPresentationFontHeights[profile];
+    auto& cached = gPresentationFonts[profile];
+    if (cached.id >= 0) return cached.id;
+    const int fallback = ClosestRegisteredFont(height);
+    if (!gFontSession || gFonts.empty()) return fallback;
+    if (FontCellHeight(GetFontMetrics(fallback)) == height) return fallback;
+    if (cached.attempted) return fallback;
+    cached.attempted = true;
+
+    // 原界面0～13号不动；配置已有的14～32号也不得被表现字体覆盖。
+    int id = 14;
+    while (id <= kMaxFontId && gFonts.contains(id)) ++id;
+    if (id > kMaxFontId) return fallback;
+    const auto base = gFonts.find(0);
+    if (base == gFonts.end() || !base->second->font) return fallback;
+    try {
+        const auto& original = *base->second;
+        Gdiplus::FontFamily family;
+        if (original.font->GetFamily(&family) != Gdiplus::Ok) return fallback;
+        const int style = original.font->GetStyle();
+        const auto emHeight = family.GetEmHeight(style);
+        const auto lineSpacing = family.GetLineSpacing(style);
+        if (emHeight == 0 || lineSpacing == 0 || !family.IsStyleAvailable(style)) return fallback;
+
+        auto resource = std::make_unique<FontResource>();
+        resource->collection = original.collection;
+        // GDI+的size是em高度：按字体族行距换算，使栅格画布与请求的像素字高一致。
+        const Gdiplus::REAL size = static_cast<Gdiplus::REAL>(height) * emHeight / lineSpacing;
+        resource->font = std::make_unique<Gdiplus::Font>(&family, size, style, Gdiplus::UnitPixel);
+        if (resource->font->GetLastStatus() != Gdiplus::Ok) return fallback;
+        const int originalHeight = std::max(1, FontCellHeight(original.metrics));
+        const int originalHalfWidth = std::max(1, (original.metrics.doubleWidth + 1) / 2);
+        const int halfWidth = std::clamp((originalHalfWidth * height + originalHeight / 2) / originalHeight,
+            1, height * 2);
+        resource->metrics = {halfWidth, height, halfWidth * 2, height, 0,
+            static_cast<std::uint8_t>(height), 0, 0};
+        const auto inserted = gFonts.emplace(id, std::move(resource));
+        if (!inserted.second) return fallback;
+        cached.id = id;
+        return id;
+    } catch (const std::exception& error) {
+        static_cast<void>(error);
+        m_log_iw(L"表现字体%d像素创建失败，使用已有字体：%hs\n", height, error.what());
+    } catch (...) {
+        m_log_iw(L"表现字体%d像素创建失败，使用已有字体。\n", height);
+    }
+    return fallback;
+}
 
 std::int32_t ResolveFontId(const std::int32_t id) noexcept
 {
@@ -188,7 +275,7 @@ static std::unique_ptr<FontResource> LoadConfiguredFont(
     if (entry["file"]) {
         if (rasterWidth != 0) { throw std::runtime_error("私有字体文件不支持非零raster_width"); }
         const auto file = directory / std::filesystem::path(DecodeFontUtf8(entry["file"].as<std::string>()));
-        resource->collection = std::make_unique<Gdiplus::PrivateFontCollection>();
+        resource->collection = std::make_shared<Gdiplus::PrivateFontCollection>();
         if (resource->collection->AddFontFile(file.c_str()) != Gdiplus::Ok) {
             throw std::runtime_error("字体文件无法加载或格式不受GDI+支持");
         }
@@ -401,6 +488,7 @@ std::int32_t InitializeFont_456190(const std::int32_t)
 std::int32_t ReleaseFont_456530()
 {
     ResetFontGlyphCache();
+    gPresentationFonts = {};
     gFonts.clear();
     gFontSession.reset();
     return 0;

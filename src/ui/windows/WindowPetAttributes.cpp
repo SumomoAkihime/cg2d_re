@@ -1,6 +1,8 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
+#include "cg/resource/GraphicInfo.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../TacticalStatusResistance.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
@@ -77,7 +79,36 @@ static WindowGraphicData gWindowGraphic565680 {0x3BAF0, 0, 0, 0, 0, 0xFFFFFFFFu}
 
 static WindowGraphicData gWindowGraphic5658D8 {0x3B53B, 0, 0, 0, 0, 0xFFFFFFFFu}; // 原全局：0x005658D8。
 
-static WindowElementPrototype gWindowElements566200[47] { // 原全局：0x00566200。
+static std::array<CombatAttributeValue,6> PetCombatAttributes(session::ClientSession& session) {
+    std::array<CombatAttributeValue,6> values{{{L"攻击",{}},{L"魔攻",{}},{L"防御",{}},{L"魔防",{}},
+        {L"敏捷",{}},{L"魅力",{}}}};
+    const int displayed=session.UiFrame().native.business.selectedPetCC3E5C;
+    if(displayed<0 || displayed>=5 || !session.WorldScene().petRecords)return values;
+    const int slot=std::bit_cast<std::int16_t>(session.WorldScene().petPairs[displayed].index);
+    if(slot<0 || slot>=5)return values;
+    const auto& pet=(*session.WorldScene().petRecords)[slot];
+    if(pet.used==0)return values;
+    values[0].value=pet.values70[5];values[2].value=pet.values70[6];
+    values[4].value=pet.values70[7];values[5].value=pet.values70[10];
+    const auto& magic=session.TacticalProtocol().statusResistances.attributes[static_cast<std::size_t>(slot+1)];
+    if(magic){values[1].value=magic->magicAttack;values[3].value=magic->magicDefense;}
+    return values;
+}
+static std::int32_t PetCombatHover(WindowInstance& window,ElementId,std::int32_t state) {
+    if((state&MouseFlag_Hover)!=0)
+        window.ownerSession->UiFrame().hoverText=L"魔防主要由强度提供基础成长。\n"+CombatAttributesText(PetCombatAttributes(*window.ownerSession));
+    return 0;
+}
+static std::int32_t PetResistanceHover(WindowInstance& window,ElementId,std::int32_t state) {
+    if((state&MouseFlag_Hover)==0)return 0;
+    const int displayed=window.ownerSession->UiFrame().native.business.selectedPetCC3E5C;
+    if(displayed>=0 && displayed<5) {
+        const int slot=std::bit_cast<std::int16_t>(window.ownerSession->WorldScene().petPairs[displayed].index);
+        if(slot>=0 && slot<5)window.ownerSession->UiFrame().hoverText=StatusResistancesText(*window.ownerSession,slot+1);
+    }
+    return 0;
+}
+static WindowElementPrototype gWindowElements566200[50] { // 原全局：0x00566200。
     {WindowElementType_Graphic, 186, 275, 35, 25, 1, {.graphic = &gPetEquipmentPageGraphic}, &WindowPetDetail_SwitchPage, -1, static_cast<ElementId>(WindowPetAttributesElementId::SwitchEquipment)},
     {WindowElementType_Input, 66, 31, 96, 12, 1, {.unusedValue = 0}, &WindowPetDetail_EditName, -1, static_cast<ElementId>(WindowPetAttributesElementId::EditName)},
     {WindowElementType_Graphic, 225, 9, 12, 12, 1, {.graphic = &gWindowGraphic565638}, &WindowRuntime_ButtonClose, -1, static_cast<ElementId>(WindowPetAttributesElementId::ButtonClose)},
@@ -125,10 +156,66 @@ static WindowElementPrototype gWindowElements566200[47] { // 原全局：0x00566
     {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gWindowGraphic565608}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPetAttributesElementId::Element44)},
     {WindowElementType_Graphic, 14, 25, 0, 0, 1, {.graphic = &gWindowGraphic565620}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPetAttributesElementId::Element45)},
     {WindowElementType_EventArea, 250, 0, 20, 130, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowPetAttributesElementId::HandleSideArea)},
+    {WindowElementType_EventArea, 18, 189, 130, 60, 1, {.unusedValue = 0}, &PetCombatHover, -1, 700},
+    {WindowElementType_EventArea, 121, 81, 104, 90, 1, {.unusedValue = 0}, &PetResistanceHover, -1, 701},
+    {WindowElementType_EventArea, 81, 253, 92, 16, 1, {.unusedValue = 0}, &CombatDistanceHover, -1, 702},
 };
 
 // 原型：窗口17；原全局：0x0054E5A0。
-WindowPrototype gWindowPrototypePetAttributes {0, 4, 365, 83, 245, 306, 0x80010101u, 47, gWindowElements566200, &WindowPetAttributes_Update, &WindowRuntime_DrawDefault, &WindowPetAttributes_Release}; // 17: 54E5A0
+static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value) {
+    if ((window.state & 0x8000u) || window.scriptHidden) return WindowRuntime_DrawDefault(window, value);
+    // 旧图包可能未带宠物装备页签。按原控件当前图号回退，不替换命中区域及切页回调。
+    if (const auto* tab = window.FindElementById(WindowPetAttributesElementId::SwitchEquipment);
+        tab && tab->visible && tab->data.graphic) {
+        const int image = tab->data.graphic->imageNo;
+        std::int32_t sequence = 0;
+        resource::GetGraphicMapNoIndex(image, &sequence);
+        if (sequence == 0 && image >= 244474 && image <= 244476) {
+            const int x = (image - 244474) * 40;
+            const render::PngRectangle source{x, 0, x + 40, 25};
+            render::DrawPngImage(L"effects/arcane-ui/status-equipment-tab.png", &source,
+                window.x + tab->x, window.y + tab->y, 40, 25, 0xFFFFFFFFu, 0xDF);
+        }
+    }
+    // 同层按入队逆序绘制。先登记透明标签和数值，原生底色、外框及按钮仍交给窗口绘制。
+    const bool labels = render::DrawPngImage(L"effects/arcane-ui/status-pet-labels.png", nullptr,
+        window.x + 18, window.y + 32, 208, 217, 0xFFFFFFFFu, 0xDF) >= 0;
+    if (auto* original = window.FindElementById(WindowPetAttributesElementId::Element43))
+        original->visible = labels ? 0 : 1;
+    const bool noLegacyResistance = !labels && tactical::UnifiedAilmentsActive(*window.ownerSession);
+    for (int index = 25; index <= 41; ++index) {
+        if (auto* element = window.FindElementById(NativeElementKey(index)))
+            element->visible = labels || (noLegacyResistance && index >= 31 && index <= 36) ? 0 : 1;
+    }
+    if (!labels) return WindowRuntime_DrawDefault(window, value);
+    auto& session = *window.ownerSession;
+    render::ClearTextQueueTail_456D50(3);
+    std::array<CombatAttributeValue,3> modifiers{{{L"必杀",{}},{L"命中",{}},{L"闪躲",{}}}};
+    std::array<CombatAttributeValue,1> loyalty{{{L"忠诚",{}}}};
+    int subject=-1;
+    const int displayed=session.UiFrame().native.business.selectedPetCC3E5C;
+    if(displayed>=0 && displayed<5 && session.WorldScene().petRecords) {
+        const int slot=std::bit_cast<std::int16_t>(session.WorldScene().petPairs[displayed].index);
+        if(slot>=0 && slot<5) {
+            const auto& pet=(*session.WorldScene().petRecords)[slot];
+            if(pet.used!=0) {
+                subject=slot+1;
+                modifiers[0].value=pet.values70[17];modifiers[1].value=pet.values70[18];modifiers[2].value=pet.values70[20];
+                loyalty[0].value=pet.value6A4;
+            }
+        }
+    }
+    DrawResistanceNumbers(session, subject, window.x + 170, window.y + 97, 53, 15, 21);
+    DrawCombatDistances(session, subject, window.x + 82, window.y + 255, 46, 42);
+    DrawAttributeNumber(window.x + 223, window.y + 173, 34, loyalty[0].value);
+    DrawCombatNumbers(PetCombatAttributes(session), window.x + 82, window.y + 205, 70, 15);
+    for (int row = 0; row < 3; ++row)
+        DrawAttributeNumber(window.x + 222, window.y + 205 + row * 15, 34, modifiers[row].value);
+    render::ClearTextQueueTail_456D50(3);
+    return WindowRuntime_DrawDefault(window, value);
+}
+
+WindowPrototype gWindowPrototypePetAttributes {0, 4, 365, 83, 245, 306, 0x80010101u, 50, gWindowElements566200, &WindowPetAttributes_Update, &DrawPetAttributes, &WindowPetAttributes_Release}; // 17: 54E5A0
 
 // 窗口函数实现。
 
@@ -231,8 +318,13 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         writeNumber(25, selectedPet().values70[10]);
         writeNumber(26, selectedPet().value6A4);
         constexpr std::int32_t valueIndexes[] {17, 19, 18, 20, 11, 14, 12, 15, 13, 16, 5, 8, 6, 9, 7};
+        const bool newResistances=tactical::UnifiedAilmentsActive(*callbackWindow->ownerSession);
         for (std::int32_t index = 0; index < 15; ++index) {
-            writeNumber(27 + index, selectedPet().values70[valueIndexes[index]]);
+            const bool resistance=index>=4 && index<=9;
+            if(resistance) {
+                if(auto* element=currentWindow->FindElementById(NativeElementKey(27+index)))element->visible=newResistances?0:1;
+            }
+            if(!resistance || !newResistances)writeNumber(27 + index, selectedPet().values70[valueIndexes[index]]);
         }
 
         for (std::int32_t element = 9; element <= 13; ++element) {

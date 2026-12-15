@@ -1150,10 +1150,9 @@ platform::ConnectionId CgConnection::Impl::BeginConnect(std::wstring host, std::
         this->frameModuloD9F3C8 = 0;
         this->flagsD9F2C0 = 0;
         this->errorD9F2CC = 0;
-        const bool tactical = host == L"127.0.0.1" && port == 25709;
         const auto id = transport.BeginConnect(std::move(host), port, noDelay);
         connectionId = id;
-        tacticalEndpoint = id != 0 && tactical;
+        tacticalEndpoint = id != 0;
         return connectionId;
     } catch (const std::exception&) {
         return 0;

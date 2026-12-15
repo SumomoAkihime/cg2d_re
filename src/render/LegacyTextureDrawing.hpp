@@ -15,6 +15,10 @@ struct LegacyTextureDevice;
 // 原 RECT 的四项 S32，顺序为 left/top/right/bottom；缓存使用同一数值顺序。
 using TextureRectangle = std::array<std::int32_t, 4>;
 
+// 普通整图与索引图集共用同一套低 S16 坐标、翻转和屏幕裁剪规则。
+bool ClipIntegerTexture(std::int32_t x, std::int32_t y, TextureRectangle& source,
+    std::uint8_t mixFlags, TextureRectangle& destination) noexcept;
+
 // OPA01：原生贴图按设备门禁处理；模式1/2忽略整体Alpha、跳过加法效果，保留色键抠空。
 std::int32_t RenderLegacyImageTexture(
     TextureSurface* surface, const TextureRectangle& source,
@@ -65,7 +69,8 @@ enum class LegacyTextureBlend : std::uint32_t {
     Zero = 1,
     One = 2,
     SourceAlpha = 5,
-    InverseSourceAlpha = 6
+    InverseSourceAlpha = 6,
+    DestinationColor = 9
 };
 
 // GRT01：后端唯一 GPU Back；保持队列提交顺序，CPU 消费者显式同步。
@@ -73,7 +78,7 @@ bool DrawGpuTexture(
     TextureSurface* surface, const std::array<float, 4>& source,
     const std::array<float, 4>& destination, std::uint32_t color,
     LegacyTextureBlend sourceBlend, LegacyTextureBlend destinationBlend,
-    bool linearSampling = false, double angle = 0.0) noexcept;
+    bool linearSampling = false, double angle = 0.0, const TextureRectangle* clip = nullptr) noexcept;
 bool DrawGpuTriangles(std::span<const ColorVertex> vertices, const TextureRectangle& clip) noexcept;
 bool ClearGpuBack(std::uint32_t color) noexcept;
 bool SynchronizeBackToCpu() noexcept;

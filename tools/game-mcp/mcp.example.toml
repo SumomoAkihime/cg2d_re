@@ -1,0 +1,3 @@
+[mcp_servers.cg2d_game]
+command = 'node'
+args = ['D:/CGMSV/crossgate_rework/cg2d_re/tools/game-mcp/server.mjs', '--pipe', 'cg2d-tactical']

@@ -3,6 +3,7 @@
 
 #include "cg/resource/GraphicDecode.hpp"
 #include "cg/resource/GraphicInfo.hpp"
+#include "cg/resource/RuntimeGraphic.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/core/m_log.hpp"
@@ -24,7 +25,7 @@
 
 namespace cg::resource {
 
-std::FILE* gGraphicFiles[BinLoaderMaxGroups] {}; // 原全局：0x00927EF4。
+BinInput* gGraphicFiles[BinLoaderMaxGroups] {}; // 原全局：0x00927EF4。
 std::uint8_t gGraphicReadBuffer[GraphicScratchCapacity] {}; // 原全局：0x00833CB0。
 std::uint8_t gGraphicDecodeBuffer[GraphicScratchCapacity] {}; // 原全局：0x0073F138。
 std::uint8_t* gGraphicDataPtr = nullptr; // 原全局：0x01020EC0。
@@ -112,6 +113,11 @@ static std::array<std::int32_t, 1752> gHiddenPaletteBaseQueue = [] {
     return result;
 }();
 
+std::span<const std::int32_t> BuiltInPaletteQueue() noexcept
+{
+    return gHiddenPaletteBaseQueue;
+}
+
 // 原 103CF0C 的 0xB04 无指针记录；两个版本、两张 W32 色表和原 BGR 区。
 struct IndependentPaletteRecord {
     std::int16_t paletteChoice;
@@ -186,12 +192,25 @@ static IndependentPaletteIndex* gIndependentPaletteIndex = nullptr;
 static IndependentPaletteRecord* gIndependentPaletteRecords = nullptr;
 static std::uint32_t gIndependentPaletteLoadCount = 0; // 原 103CF08，仅 loaded 为零的读取分支递增。
 
-// 动画回退只拥有CPU色表；索引从S16上界向下分配，不改变原静态／DBF索引。
+// 私有色表从公共队列末端向上分配，动画回退仍从 S16 上界向下分配。
 // 宿主对象在首次使用时构造，色表独立分配，容器增长不使借用地址失效。
 struct AnimationPaletteCache {
     std::map<std::int16_t, bool> originalAvailability;
     std::map<std::uint32_t, std::int16_t> animeIndices; // 0缓存同号图档无可用色表的结果。
+    std::vector<IndependentPaletteRecord> boundRecords;
     std::vector<std::unique_ptr<IndependentPaletteRecord>> records;
+
+    void InvalidateColors() noexcept
+    {
+        for (auto& record : boundRecords) {
+            record.paletteChoice = -1;
+            record.paletteVersion = -1;
+        }
+        for (auto& record : records) {
+            record->paletteChoice = -1;
+            record->paletteVersion = -1;
+        }
+    }
 };
 
 static AnimationPaletteCache& GetAnimationPaletteCache()
@@ -205,10 +224,14 @@ static IndependentPaletteRecord* FindAnimationPalette(const std::int16_t index)
     if (index <= 0 || index < gIndependentPaletteCount) {
         return nullptr;
     }
+    auto& cache = GetAnimationPaletteCache();
+    const auto boundOffset = static_cast<std::size_t>(index - gIndependentPaletteCount);
+    if (boundOffset < cache.boundRecords.size()) {
+        return &cache.boundRecords[boundOffset];
+    }
     const auto offset = static_cast<std::size_t>(
         std::numeric_limits<std::int16_t>::max() - index);
-    auto& records = GetAnimationPaletteCache().records;
-    return offset < records.size() ? records[offset].get() : nullptr;
+    return offset < cache.records.size() ? cache.records[offset].get() : nullptr;
 }
 
 // 成功才复制图档像素尾部的BGR；不带色表的RD／PNG不能作为候选。
@@ -224,6 +247,11 @@ static bool ReadAnimationPaletteSource(
     if (imageNo < 0 || imageNo >= gMaxGraphicCount
         || (imageNo == 0 && gGraphicInfo[0].mapNo != static_cast<std::int32_t>(mapNo))) {
         return false;
+    }
+    if (RuntimePackMounted()) {
+        palette.paletteChoice = -1;
+        palette.paletteVersion = -1;
+        return ReadRuntimeGraphicPalette(imageNo, palette.sourceBgr);
     }
     std::uint8_t* data;
     std::uint32_t width;
@@ -268,6 +296,12 @@ std::int16_t ResolveAnimationPalette(
     const std::int16_t paletteIndex, const std::uint32_t animeNo)
 {
     auto& cache = GetAnimationPaletteCache();
+    if (!cache.boundRecords.empty()) {
+        const auto bound = RuntimeBoundPaletteIndex(animeNo, paletteIndex);
+        if (bound != 0) {
+            return bound;
+        }
+    }
     // 原非法索引最终也由523140归零；提前归零，避免误认成另一动画的运行时索引。
     const std::int16_t unresolvedIndex =
         paletteIndex > 0 && paletteIndex < gIndependentPaletteCount ? paletteIndex : 0;
@@ -295,7 +329,8 @@ std::int16_t ResolveAnimationPalette(
     }
     const std::int32_t runtimeIndex = std::numeric_limits<std::int16_t>::max()
         - static_cast<std::int32_t>(cache.records.size());
-    if (runtimeIndex <= 0 || runtimeIndex < gIndependentPaletteCount) {
+    if (runtimeIndex <= 0
+        || runtimeIndex < gIndependentPaletteCount + static_cast<std::int32_t>(cache.boundRecords.size())) {
         m_logw(L"[palette] animation palette index capacity exhausted, animeNo=%u\n", animeNo);
         cache.animeIndices.emplace(animeNo, 0);
         return unresolvedIndex;
@@ -382,7 +417,9 @@ static void LoadIndependentPalette32_522CB0(const std::int32_t index)
         std::int32_t imageNo;
         GetGraphicMapNoIndex((*gIndependentPaletteQueue)[index], &imageNo);
         std::uint32_t paletteLength;
-        if (ReadGraphicDataByIndex(
+        if (RuntimePackMounted()) {
+            ReadRuntimeGraphicPalette(imageNo, gIndependentPaletteIndex[index].record->sourceBgr);
+        } else if (ReadGraphicDataByIndex(
                 imageNo, &gGraphicDataPtr, &gCurrentGraphicWidth,
                 &gCurrentGraphicHeight, &paletteLength) == 0) {
             IndependentPaletteIndex* const recordIndex = gIndependentPaletteIndex;
@@ -565,11 +602,22 @@ std::int32_t DecompressDbf_53AF90(
 // 原函数：0x00522B30。
 std::int32_t InitializeIndependentPalettes_522B30()
 {
-    gIndependentPaletteQueue->clear();
-    for (const std::int32_t mapNo : gHiddenPaletteBaseQueue) {
-        gIndependentPaletteQueue->push_back(mapNo);
+    if (RuntimePackMounted()) {
+        const auto queue = RuntimePaletteQueue();
+        gIndependentPaletteQueue->assign(queue.begin(), queue.end());
+        auto& bound = GetAnimationPaletteCache().boundRecords;
+        if (bound.empty()) {
+            const auto sources = RuntimeBoundPalettes();
+            bound.resize(sources.size());
+            for (std::size_t i = 0; i < sources.size(); ++i) {
+                std::memcpy(bound[i].sourceBgr, sources[i].data(), sources[i].size());
+                RefreshAnimationPaletteColors(bound[i]);
+            }
+        }
+    } else {
+        gIndependentPaletteQueue->assign(gHiddenPaletteBaseQueue.begin(), gHiddenPaletteBaseQueue.end());
+        LoadIndependentPaletteIndex_522900();
     }
-    LoadIndependentPaletteIndex_522900();
     const std::int32_t queueCount =
         static_cast<std::int32_t>(gIndependentPaletteQueue->size());
     gIndependentPaletteCount = queueCount;
@@ -612,10 +660,7 @@ void ReleaseIndependentPalettes_522C50()
     // 活动动画及已排队绘制仍可能持有运行时索引，重建时保留映射和CPU源色表。
     auto& animationCache = GetAnimationPaletteCache();
     animationCache.originalAvailability.clear();
-    for (auto& record : animationCache.records) {
-        record->paletteChoice = -1;
-        record->paletteVersion = -1;
-    }
+    animationCache.InvalidateColors();
     ::GlobalUnlock(::GlobalHandle(gIndependentPaletteRecords));
     ::GlobalFree(::GlobalHandle(gIndependentPaletteRecords));
     IndependentPaletteIndex* const index = gIndependentPaletteIndex;
@@ -635,10 +680,7 @@ void InvalidateIndependentPaletteColors() noexcept
             }
         }
     }
-    for (auto& record : GetAnimationPaletteCache().records) {
-        record->paletteChoice = -1;
-        record->paletteVersion = -1;
-    }
+    GetAnimationPaletteCache().InvalidateColors();
 }
 
 // 原函数：0x00523140。
@@ -684,6 +726,19 @@ void GetIndependentPaletteColors32(
     tonedColors = record->tonedColors;
 }
 
+const std::uint32_t* FindReadyPaletteColors(const std::int16_t index) noexcept
+{
+    if (index <= 0) return nullptr;
+    const auto* record = FindAnimationPalette(index);
+    if (!record && gIndependentPaletteIndex && index < gIndependentPaletteCount) {
+        record = gIndependentPaletteIndex[index].record;
+    }
+    // loaded 是旧读盘开关。第 1 号色完成展开后至少为 1，可区分零初始化的 0/0 版本。
+    if (!record || !record->tonedColors[1] || record->paletteChoice != render::gActivePalette
+        || record->paletteVersion != render::gPaletteFrameVersion) return nullptr;
+    return record->tonedColors;
+}
+
 // 原函数：0x0045A900。
 int ReadGraphicDataByIndex(
     const std::int32_t index,
@@ -692,6 +747,9 @@ int ReadGraphicDataByIndex(
     std::uint32_t* height,
     std::uint32_t* paletteLength)
 {
+    if (RuntimePackMounted()) {
+        return ReadRuntimeGraphic(index, destination, width, height, paletteLength) ? 1 : 0;
+    }
     const GraphicInfo* const record = gGraphicInfo.Find(static_cast<std::uint32_t>(index));
     if (record == nullptr) {
         return 0;
@@ -699,21 +757,18 @@ int ReadGraphicDataByIndex(
 
     GraphicInfo info = *record;
     const std::int16_t fileIndex = record->fileIndex;
-    std::FILE* const file = gGraphicFiles[fileIndex];
-    if (file == nullptr) {
+    BinInput* const file = gGraphicFiles[fileIndex];
+    // 原图档偏移按无符号 32 位解释，包内定位再叠加 64 位页偏移。
+    if (file == nullptr || SeekBin(file, static_cast<std::uint32_t>(info.offset), SEEK_SET) != 0) {
         return 0;
     }
-
-    // 原45A94D保留S32偏移，忽略定位结果；读取重新取同一共享文件槽。
-    ::_fseeki64(file, static_cast<std::uint32_t>(info.offset), SEEK_SET);
-    std::FILE* const readFile = gGraphicFiles[fileIndex];
     const std::uint32_t sourceLength = info.length;
     if (sourceLength > sizeof(gGraphicReadBuffer)) {
         auto sw = std::format(L"Graphic decode buffer oversize 0 {} {} {}", fileIndex, info.seqNo, info.mapNo);
         MessageBoxW(nullptr, sw.c_str(), L"确认", MB_OK | MB_ICONERROR);
         std::_Exit(-2);
     }
-    if (static_cast<std::uint32_t>(std::fread(gGraphicReadBuffer, sourceLength, 1, readFile)) != 1) {
+    if (ReadBin(gGraphicReadBuffer, sourceLength, 1, file) != 1) {
         return 0;
     }
 
@@ -791,6 +846,7 @@ std::int32_t GetGraphicAutoMapColor_451D80(
 // 原函数：0x0045A6C0。
 void CloseGraphicFiles()
 {
+    CloseRuntimeGraphics();
     // 资源换代才撤销运行时索引；单纯重建渲染器不能重用这些编号。
     GetAnimationPaletteCache() = {};
     if (gGraphicMapNoIndex != nullptr) {
@@ -798,9 +854,9 @@ void CloseGraphicFiles()
         gGraphicMapNoIndex = nullptr;
     }
     gGraphicMapNoCapacity = 0;
-    for (std::FILE*& file : gGraphicFiles) {
+    for (BinInput*& file : gGraphicFiles) {
         if (file != nullptr) {
-            std::fclose(file);
+            CloseBin(file);
             file = nullptr;
         }
     }

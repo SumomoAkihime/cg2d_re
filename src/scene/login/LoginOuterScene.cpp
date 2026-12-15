@@ -113,16 +113,7 @@ void ProcessOuterScene_45C2D0(network::CgConnection& connection)
 
     const std::int32_t result = ProcessLoginInput_45CA20(connection, 0);
     if (result == 1) {
-        cg::core::NullSub_509080();
-        if (!SaveInputValues(connection.Owner(), input::ContextText(sceneUi.context9A5960), input::ContextText(sceneUi.context9A5678))) {
-            return;
-        }
-        static_cast<void>(detail::SaveCurrentLoginRecord_520200(connection.Owner()));
-        static_cast<void>(detail::PlaySe(connection.Owner(), 53, 320, 240));
-        if (render::gPaletteCapability < 1) {
-            static_cast<void>(render::SelectSessionPalette(connection.Owner(), 17, 30));
-        }
-        connection.Owner().WorldScene().sceneState = 10;
+        if (!detail::CompleteInitialLoginForm(connection, detail::InitialLoginPage::Outer, true)) return;
     } else if (result == 2) {
         static_cast<void>(detail::PlaySe(connection.Owner(), 54, 320, 240));
         static_cast<void>(::PostMessageW(

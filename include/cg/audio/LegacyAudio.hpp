@@ -6,6 +6,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstddef>
+#include <string_view>
 
 namespace cg::session { class ClientSession; }
 
@@ -136,6 +137,13 @@ std::int32_t __cdecl AccumulateSpatialSoundRequest_52C9E0(
 // 原 World::PlaySe@52C450，第二参数是声像位置；额外压栈值未被本体读取。
 std::int32_t __cdecl PlaySe_52C450(
     session::ClientSession& session, std::int32_t seNo, std::int32_t screenX);
+// ARCANEFX01：有界文件音效只使用未登记槽；沿当前页、用户音量和原音效通道。
+// 不把原版游戏的音效编号放进魔力音效编号空间；失败返回负值，后台消费返回 0。
+std::int32_t PlayFileSound(session::ClientSession& session, std::wstring_view path,
+    std::int32_t screenX, std::int32_t volume = 100);
+void StopFileSounds(session::ClientSession& session) noexcept;
+std::uint64_t FileSoundEpoch(const session::ClientSession& session) noexcept;
+
 // 原 52CB50 消费请求；52C680 更新同一通道并返回 0/-1。
 std::int32_t __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& session);
 // 原函数：0x0052C680。

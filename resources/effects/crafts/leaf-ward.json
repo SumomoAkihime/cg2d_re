@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": 97022,
+  "label": "一叶结界",
+  "duration": 1750,
+  "impact": 930,
+  "title": [20, 510],
+  "motion": [
+    {"at": 0, "pose": "cast", "forward": 0, "side": 0, "lift": 0},
+    {"at": 280, "pose": "cast", "forward": 0, "side": -0.12, "lift": 2},
+    {"at": 417, "pose": "cast", "forward": 0, "side": 0.05, "lift": 1},
+    {"at": 770, "pose": "ready", "forward": 0, "side": 0, "lift": 0},
+    {"at": 1750, "pose": "idle", "forward": 0, "side": 0, "lift": 0}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.04, "shake": 0},
+    {"at": 295, "anchor": "actor", "zoom": 1.12, "shake": 0},
+    {"at": 720, "anchor": "target", "zoom": 1.01, "shake": 0},
+    {"at": 899, "anchor": "group", "zoom": 0.94, "shake": 0},
+    {"at": 1080, "anchor": "group", "zoom": 0.97, "shake": 0},
+    {"at": 1750, "anchor": "group", "zoom": 0.96, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 44, "end": 440, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 29, "angle": 30, "color": "DDDAF2D9"},
+    {"begin": 380, "end": 1720, "shape": "leaf", "anchor": "allies", "trigger": "always", "count": 1, "size": 33, "angle": 0, "color": "E0D6F7EE"},
+    {"begin": 930, "end": 1520, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 1, "size": 32, "angle": 0, "color": "D09CE5CF"}
+  ],
+  "sounds": [
+    {"at": 111, "id": 133, "anchor": "actor", "trigger": "always"},
+    {"at": 380, "id": 254, "anchor": "origin", "trigger": "always"},
+    {"at": 930, "id": 133, "anchor": "allies", "trigger": "always"}
+  ]
+}

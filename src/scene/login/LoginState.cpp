@@ -9,6 +9,7 @@
 #include "cg/scene/login/LoginState.hpp"
 
 #include "LoginStateDependencies.hpp"
+#include "LoginMessageDependencies.hpp"
 #include "LoginSceneState.hpp"
 #include "../../world/MailState.hpp"
 
@@ -293,6 +294,32 @@ std::int32_t UpdateServerConnection(network::CgConnection& connection)
     return result;
 }
 
+static std::int32_t ReturnToServerSelectionAfterCharacterLoginFailure(network::CgConnection& connection)
+{
+    return world::SetCurrentSceneType(connection.Owner(), 2);
+}
+
+bool CharacterLoginFailureNoticeReady(network::CgConnection& connection)
+{
+    const auto& scene = connection.Owner().WorldScene();
+    const auto& request = connection.LoginRequests();
+    const auto& notice = connection.LoginMessages();
+    return scene.sceneType == 6 && scene.sceneState == 101 && scene.pendingSceneType < 0
+        && request.characterLoginAttempt != 0 && request.characterLoginFailure != CharacterLoginFailure::None
+        && notice.phase == 1 && notice.confirmationPresented && notice.action != nullptr
+        && cg::yobi::IsYobiActionReady(notice.action, 1);
+}
+
+bool ConfirmCharacterLoginFailureNotice(network::CgConnection& connection, std::uint64_t attempt)
+{
+    if (connection.LoginRequests().characterLoginAttempt != attempt || !CharacterLoginFailureNoticeReady(connection)) {
+        return false;
+    }
+    detail::CompleteLoginMessageConfirmation(connection);
+    ReturnToServerSelectionAfterCharacterLoginFailure(connection);
+    return true;
+}
+
 // 原函数：0x0045E960。
 std::int32_t ProcessState_45E960(network::CgConnection& connection)
 {
@@ -331,7 +358,7 @@ std::int32_t ProcessState_45E960(network::CgConnection& connection)
     if (result == 0) {
         return 0;
     }
-    return world::SetCurrentSceneType(connection.Owner(), 2);
+    return ReturnToServerSelectionAfterCharacterLoginFailure(connection);
 }
 
 // 原函数：0x0045EA50。

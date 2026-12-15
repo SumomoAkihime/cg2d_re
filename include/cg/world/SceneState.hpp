@@ -64,6 +64,10 @@ std::int32_t NextRotationValue_455C70(session::ClientSession& session);
 // 原 518C20：清唯一相册区后复制 CCA 含 NUL 四字节，返回 4；不执行文件读写。
 std::uint32_t InitializeAlbum_518C20(session::ClientSession& session);
 
+// 已完成断线转场并显示原确认按钮时，允许确认并返回服务器选择。
+bool DisconnectNoticeReady(session::ClientSession& session);
+bool ConfirmDisconnectNotice(session::ClientSession& session);
+
 // 原 World::Update@0x51C430；场景状态消费与分发，实现在WorldUpdate.cpp，依赖按所属模块接入。
 void Update(session::ClientSession& session);
 

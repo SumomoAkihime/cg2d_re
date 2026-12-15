@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "id": 97028,
+  "label": "抢先示警",
+  "duration": 1100,
+  "impact": 520,
+  "title": [20, 465],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 91, "forward": 0, "side": 0, "lift": 2, "pose": "shoot"},
+    {"at": 235, "forward": 0, "side": 0, "lift": 1, "pose": "shoot"},
+    {"at": 381, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 1100, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "group", "zoom": 0.92, "shake": 0},
+    {"at": 305, "anchor": "group", "zoom": 0.91, "shake": 0},
+    {"at": 493, "anchor": "allies", "zoom": 0.98, "shake": 0},
+    {"at": 640, "anchor": "allies", "zoom": 1.05, "shake": 0},
+    {"at": 1100, "anchor": "allies", "zoom": 1, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 0, "end": 833, "shape": "warningEdge", "anchor": "origin", "trigger": "always", "count": 1, "size": 3, "angle": 0, "color": "FAFFFFFF"},
+    {"begin": 520, "end": 1060, "shape": "twinShield", "anchor": "allies", "trigger": "always", "count": 2, "size": 18, "angle": 0, "color": "F9C8F4FF"},
+    {"begin": 537, "end": 995, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 1, "size": 24, "angle": 0, "color": "C9E5F9FF"}
+  ],
+  "sounds": [
+    {"at": 79, "id": 254, "anchor": "origin", "trigger": "always"},
+    {"at": 520, "id": 133, "anchor": "allies", "trigger": "always"}
+  ]
+}

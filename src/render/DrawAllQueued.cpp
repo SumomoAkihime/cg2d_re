@@ -1,7 +1,9 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 
 #include "CanvasInternal.hpp"
+#include "SpatialEffectsInternal.hpp"
 #include "GraphicDxCacheState.hpp"
+#include "IndexedSpriteAtlas.hpp"
 #include "LegacyTextureDrawing.hpp"
 #include "PngImageInternal.hpp"
 
@@ -251,13 +253,9 @@ static void DrawScaledNodes(
 }
 
 // 原 520E54 的全图/裁剪入口；早退不清调色板 dirtyCount。
-static void DrawSprite(GraphicCacheItem32* const graphic)
+static void DrawCompatibleSprite(GraphicCacheItem32* const graphic)
 {
     const std::int32_t imageNo = graphic->imageNo;
-    if (imageNo < 0 || imageNo >= resource::gMaxGraphicCount) {
-        return;
-    }
-    static_cast<void>(LoadGraphicIndependentPalette_523140(graphic));
     if (LoadGraphic_522570(imageNo) == 0) {
         return;
     }
@@ -449,16 +447,22 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
     if (submitPixels && HasLegacy3DDevice_44B610() != 0) {
         static_cast<void>(BeginLegacyTextureScene(GetRendererTextureDevice()));
     }
+    IndexedSpriteBatch sprites(DrawCompatibleSprite);
     std::int32_t index = 0;
     if (std::bit_cast<std::int16_t>(cg::render::gGraphicQueue.count) > 0) {
         for (;;) {
             GraphicCacheItem32* const graphic =
                 cg::render::gGraphicQueue.pending.records.data() + order->cacheIndex;
             const std::uint8_t batchType = graphic->batchType;
+            // 文字、画布、临时面和特殊效果都可能读写 Back，必须先提交前面的图。
+            if (batchType > 1) sprites.Flush();
             switch (batchType) {
             case 0:
             case 1:
-                if (submitPixels) { DrawSprite(graphic); }
+                if (submitPixels && graphic->imageNo >= 0 && graphic->imageNo < resource::gMaxGraphicCount) {
+                    static_cast<void>(LoadGraphicIndependentPalette_523140(graphic));
+                    sprites.Draw(*graphic);
+                }
                 break;
             case 2:
                 if (submitPixels) {
@@ -541,14 +545,17 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
             case GraphicBatch_BattleBackground:
                 if (submitPixels) { DrawFullscreenBackground(graphic); }
                 break;
+            case GraphicBatch_SpatialEffect:
+                if (submitPixels) { DrawSpatialEffectBatch(*graphic->reference.spatial); }
+                break;
             case GraphicBatch_Canvas:
                 if (submitPixels) { DrawCanvasBatch(*graphic->reference.canvas); }
                 break;
             case GraphicBatch_ZoomedGraphic:
-                if (submitPixels) { DrawFixedScaleSprite(graphic, std::bit_cast<float>(graphic->value4)); }
+                if (submitPixels) { DrawFixedScaleSprite(graphic, graphic->reference.zoom); }
                 break;
             case GraphicBatch_TurnedTile:
-                if (submitPixels) { DrawTurnedTile(graphic, std::bit_cast<float>(graphic->value4)); }
+                if (submitPixels) { DrawTurnedTile(graphic, graphic->reference.zoom); }
                 break;
             default:
                 break;
@@ -561,6 +568,7 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
             }
         }
     }
+    sprites.Flush();
     if (submitPixels && HasLegacy3DDevice_44B610() != 0) {
         static_cast<void>(EndLegacyTextureScene(GetRendererTextureDevice()));
     }

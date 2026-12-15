@@ -11,6 +11,7 @@ struct SDL_Texture;
 struct SDL_Renderer;
 
 namespace cg::session { class ClientSession; }
+namespace cg::resource { struct CachedRuntimeGraphic; }
 namespace cg::render {
 
 struct TextureSurface;
@@ -41,7 +42,22 @@ void MarkTextureSurfaceModified(TextureSurface* surface, const std::array<std::i
 // 预乘仅用于线性Alpha过滤；模式切换重传GPU像素，不改CPU原图。
 SDL_Texture* GetTextureGpuTexture(
     TextureSurface* surface, SDL_Renderer* renderer, bool premultiplyAlpha = false) noexcept;
+SDL_Texture* GetHdSurfaceTexture(TextureSurface* surface, std::array<float, 4>& source) noexcept;
+void RefreshHdSurfaceBindings() noexcept;
 void ReleaseRendererGpuTextures(SDL_Renderer* renderer) noexcept;
+void AccountAtlasPage(std::uint64_t bytes, bool created) noexcept;
+void RecordGraphicTransfer(std::uint64_t bytes) noexcept;
+
+// 预上传面独占创建引用，计入图档字节预算，正式绘制前不挂入图号表。
+TextureSurface* CreateSceneTexture(const resource::CachedRuntimeGraphic& graphic,
+    const std::uint32_t* colors) noexcept;
+bool TransferSceneTexture(TextureSurface& destination, TextureSurface& prepared,
+    SDL_Renderer* renderer, bool premultiplyAlpha) noexcept;
+void PrepareSceneTextureUploads(SDL_Renderer* renderer, double remainingMs) noexcept;
+void DiscardPreparedTextures() noexcept;
+void ClaimPreparedIndices(std::uint32_t pixel) noexcept;
+void TryUseSceneTexture(std::int32_t imageNo, TextureSurface& destination,
+    SDL_Renderer* renderer, bool premultiplyAlpha) noexcept;
 
 // 设备绑定的一份独立持有；缓存中的原生 T* 仍不拥有资源。
 class TextureSurfaceBinding final {
@@ -118,10 +134,15 @@ static_assert(offsetof(DxGraphicEntry, animeActionFlags) == 0x1C);
 static_assert(offsetof(DxGraphicEntry, coordinateX) == 0x1E);
 static_assert(offsetof(DxGraphicEntry, coordinateY) == 0x20);
 
+// 普通图沿用原图号的色表引用规则。CPU 可传入随像素读出的 BGR，图集只在缺表时从包读取。
+const std::uint32_t* ResolveGraphicColors(DxGraphicEntry& entry, std::int32_t imageNo,
+    bool original, const std::uint8_t* embeddedBgr, bool loadEmbedded = false);
+
 // RMO01：每页256项，页内地址在资源表寿命内稳定；只读空页不分配。
 class GraphicDxCache final {
 public:
     explicit GraphicDxCache(std::int32_t capacity) noexcept;
+    ~GraphicDxCache();
     bool IsAllocated() const noexcept { return pages_ != nullptr; }
     const DxGraphicEntry& Read(std::uint32_t imageNo) const noexcept;
     DxGraphicEntry* Find(std::uint32_t imageNo) noexcept;
@@ -153,10 +174,15 @@ void ResetTextureNodes_523310() noexcept;
 // 原 523350：按动态容量失效 DX 表的 head/palette；返回原 16B 步长偏移。
 std::int32_t InvalidateGraphicRefs_523350() noexcept;
 
-// 原 5231A0：构建共享 AutoMap/Temp 与 4096 个节点面，失败保留已发布前缀。
+// 同一套图档的设备重建期间，保留节点和 CPU 像素，仅丢弃旧设备的纹理。
+void BeginGraphicTextureRebuild() noexcept;
+void EndGraphicTextureRebuild() noexcept;
+void InvalidateIndependentGraphicTextures() noexcept;
+
+// 原 5231A0：构建共享 AutoMap/Temp 与 4096 个节点槽，按需分配表面。
 std::int32_t BuildSurfaceCache_5231A0();
 
-// 原 5222D0：恒空参数路径，按共享宽高领取/解绑/链接节点，不更新 reuseState。
+// 原 5222D0：恒空参数路径，按共享宽高领取节点，新节点从当前帧开始保护。
 void TakeGraphicDxCache_5222D0(std::int32_t imageNo, void* /*unusedSource*/);
 
 // 原 520B10：版本/限流检查后上传真实索引像素；读图失败返回 0，其余路径返回 1。

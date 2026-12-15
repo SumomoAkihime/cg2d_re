@@ -1,6 +1,8 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
+#include "../TacticalBattleWindows.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/PlayerState.hpp"
@@ -17,6 +19,7 @@ enum class WindowBattlePetsElementId : ElementId {
     Element6 = 6,
     Element7 = 7,
     HandleSideArea = 8,
+    TacticalPage = 9,
 };
 
 namespace detail {
@@ -37,7 +40,7 @@ static void WindowBattlePets_Refresh(
     session::ClientSession& session,
     std::int16_t x, std::int16_t y, std::int32_t petIndex,
     std::uint8_t textLayer, std::int32_t graphicLayer,
-    const render::GraphicDescriptor16* descriptor); // 快照数值与宠物属性行，唯一caller弃返回。
+    const render::GraphicDescriptor16* descriptor, bool tactical = false); // 快照数值与宠物属性行。
 
 // 控件载荷、窗口状态、组件表与原型。
 
@@ -63,11 +66,78 @@ static WindowElementPrototype gWindowElements56C800[8] { // 原全局：0x0056C8
 // 原型：窗口28；原全局：0x0054E810。
 WindowPrototype gWindowPrototypeBattlePets {0, 4, 100, 100, 356, 223, 0x80010101u, 8, gWindowElements56C800, &WindowBattlePets_Update, &WindowRuntime_DrawDefault, &WindowRuntime_ReleaseDefault}; // 28: 54E810
 
+static std::int32_t TacticalPetPage(WindowInstance& window, ElementId id, std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    auto* controls = session.Tactical().controls.get();
+    if (!controls || controls->optionMenu != tactical::Kind::Pet || !tactical::CommandFrameReady(session)) return 0;
+    if ((events & MouseFlag_Hover) != 0) {
+        if (auto* element = window.FindElementById(id)) {
+            WindowElement_DrawHoverFrame(element, events, session.UiFrame().hoverFramePaletteIndex);
+        }
+    }
+    if ((events & MouseFlag_LDownEvent) == 0) return 0;
+    controls->petPage = 1 - controls->petPage;
+    static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
+    return 1;
+}
+
+static std::int32_t TacticalPetsDraw(WindowInstance& window, std::int32_t value)
+{
+    const auto& battle = window.ownerSession->Tactical();
+    auto* source = tactical::CommandSession(*window.ownerSession);
+    if (!battle.controls || !source) return 1;
+    const auto result = WindowRuntime_DrawDefault(window, value);
+    const wchar_t* label = battle.controls->petPage == 0 ? L"1 / 2  查看宠物 4～5" : L"2 / 2  查看宠物 1～3";
+    static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(window.x + 20),
+        static_cast<std::int16_t>(window.y + 173), 3, 8, 0, label, 0, 0));
+    const auto& roster = source->Tactical().latest->pets;
+    if (roster && roster->empty()) {
+        static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(window.x + 20),
+            static_cast<std::int16_t>(window.y + 195), 3, 8, 0, L"当前没有可用的宠物指令", 0, 0));
+    }
+    return result;
+}
+
+void OpenTacticalPets(session::ClientSession& session)
+{
+    auto* window = WindowRuntime_Open(session, WindowId_BattlePets);
+    if (!window) return;
+    window->state &= ~0x8000u;
+    window->draw = TacticalPetsDraw;
+    window->release = ReleaseTacticalWindow;
+    constexpr auto pageId = static_cast<ElementId>(WindowBattlePetsElementId::TacticalPage);
+    if (!window->FindElementById(pageId)) {
+        auto& page = WindowRuntime_AddElement(*window, pageId);
+        page.type = WindowElementType_EventArea;
+        page.x = 15;
+        page.y = 171;
+        page.width = 206;
+        page.height = 20;
+        page.visible = 1;
+        page.mouseCallback = TacticalPetPage;
+    }
+}
+
+static bool IsTacticalPets(const WindowInstance& window)
+{
+    return window.release == ReleaseTacticalWindow || WindowRuntime_UsesTacticalHud(*window.ownerSession);
+}
+
 // 窗口函数实现。
 
 // 原函数：0x0049B630。
 static std::int32_t WindowBattlePets_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
+    auto& session = *callbackWindow.ownerSession;
+    if (IsTacticalPets(callbackWindow)) {
+        if (auto* button = callbackWindow.FindElementById(WindowBattlePetsElementId::ButtonReturn)) {
+            auto* source = tactical::CommandSession(session);
+            button->visible = tactical::PetForSlot(session, 255)
+                || (source && source->WorldScene().petRecords && world::FindBattlePetIndex_43C4B0(*source) != -1);
+        }
+        return 1;
+    }
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     if (auto* const buttonReturnElement = currentWindow->FindElementById(WindowBattlePetsElementId::ButtonReturn); buttonReturnElement) buttonReturnElement->visible = 0;
@@ -80,6 +150,23 @@ static std::int32_t WindowBattlePets_Update(WindowInstance& callbackWindow, cons
 // 原函数：0x0049BA10。
 static std::int32_t WindowBattlePets_ButtonReturn(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    auto& session = *callbackWindow.ownerSession;
+    if (IsTacticalPets(callbackWindow)) {
+        auto* element = callbackWindow.FindElementById(elementId);
+        if (!element || !element->data.graphic) return 0;
+        const auto* option = tactical::PetForSlot(session, 255);
+        const bool hover = (state & MouseFlag_Hover) != 0;
+        element->data.graphic->imageNo = !option || (state & MouseFlag_LHoldPhysical) != 0 ? 0x3BA77
+            : hover ? 0x3BA78 : 0x3BA76;
+        if (hover) {
+            session.UiFrame().hoverText = option ? L"收回战棋中的宠物。" : L"当前无法收回宠物。";
+            if (option) tactical::HoverOption(session, {tactical::Kind::Pet, 255, option->key});
+        }
+        if ((state & MouseFlag_LDownEvent) == 0) return 0;
+        if (option) tactical::ChooseAction(session, {tactical::Kind::Pet, 255, option->key});
+        else static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
+        return 1;
+    }
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
@@ -118,13 +205,13 @@ static void WindowBattlePets_Refresh(
     session::ClientSession& session,
     const std::int16_t x, const std::int16_t y, const std::int32_t petIndex,
     const std::uint8_t textLayer, const std::int32_t graphicLayer,
-    const render::GraphicDescriptor16* const descriptor)
+    const render::GraphicDescriptor16* const descriptor, const bool tacticalWindow)
 {
     auto& inventory = session.UiFrame().native.inventory;
     std::int32_t battleImage = 0x3B58D;
     std::int32_t readyImage = 0x3B58A;
     const auto& pet = (*session.WorldScene().petRecords)[petIndex];
-    if (pet.used == 1 && (pet.flags6AA == 1 || pet.flags6AA == 2)) {
+    if (pet.used == 1 && (tacticalWindow || pet.flags6AA == 1 || pet.flags6AA == 2)) {
         static_cast<void>(render::ClearTextQueueTail_456D50(textLayer));
         static_cast<void>(render::DrawText_456780(
             0, 0, textLayer, 8, 0, L"", 0, 0));
@@ -142,12 +229,26 @@ static void WindowBattlePets_Refresh(
         if (tribe >= 0 && tribe < 20) {
             drawText(gTribeNames57CB54[tribe], 130, 19);
         }
-        const std::int32_t maxHp = inventory.battlePetVitals[petIndex].maxHp;
-        const std::int32_t hp = inventory.battlePetVitals[petIndex].hp;
+        const tactical::Unit* active = nullptr;
+        if (tacticalWindow && pet.flags6AA == 2 && session.Tactical().latest) {
+            const auto& snapshot = *session.Tactical().latest;
+            for (const auto& unit : snapshot.units) {
+                if (unit.owner == snapshot.owner && unit.id != snapshot.owner && !unit.escaped) {
+                    active = &unit;
+                    break;
+                }
+            }
+        }
+        const auto display = [&](int index, int battleValue) {
+            return tacticalWindow ? pet.values0C[index].Peek() : battleValue;
+        };
+        const auto& vitals = inventory.battlePetVitals[petIndex];
+        const auto maxHp = active ? active->maxHp : display(1, vitals.maxHp);
+        const auto hp = active ? active->hp : display(0, vitals.hp);
         cg::text::FormatTo(buffer, L"{:6}/{:6}", hp, maxHp);
         drawText(buffer, 35, 19);
-        const std::int32_t maxFp = inventory.battlePetVitals[petIndex].maxFp;
-        const std::int32_t fp = inventory.battlePetVitals[petIndex].fp;
+        const auto maxFp = active ? active->maxMp : display(3, vitals.maxFp);
+        const auto fp = active ? active->mp : display(2, vitals.fp);
         cg::text::FormatTo(buffer, L"{:6}/{:6}", fp, maxFp);
         drawText(buffer, 35, 32);
         for (std::int32_t row = 0; row < 4; ++row) {
@@ -186,9 +287,41 @@ static void WindowBattlePets_Refresh(
         x, y, static_cast<std::uint8_t>(graphicLayer), 0x3B5C4, 0, 1, 0, descriptor));
 }
 
+static std::int32_t TacticalPetRow(WindowInstance& window, ElementId id, std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    const auto* controls = session.Tactical().controls.get();
+    auto* element = window.FindElementById(id);
+    auto* source = tactical::CommandSession(session);
+    if (!controls || controls->optionMenu != tactical::Kind::Pet || !element
+        || !source || !source->WorldScene().petRecords) return 0;
+    const int slot = static_cast<int>(id) - static_cast<int>(WindowBattlePetsElementId::SelectRow) + 3 * controls->petPage;
+    if (slot < 0 || slot >= 5) return 0;
+    const auto& pet = (*source->WorldScene().petRecords)[slot];
+    const auto* option = pet.used == 1 ? tactical::PetForSlot(session, slot) : nullptr;
+    render::GraphicDescriptor16 descriptor {};
+    descriptor.color = option ? 0xFFFFFFFFu : 0x80FFFFFFu;
+    descriptor.mixFlags = render::GraphicMixFlag_OriginalPalette;
+    if (pet.used == 1) {
+        WindowBattlePets_Refresh(*source, static_cast<std::int16_t>(window.x + element->x),
+            static_cast<std::int16_t>(window.y + element->y), slot, 3, 223, &descriptor, true);
+    }
+    if ((events & MouseFlag_Hover) != 0 && pet.used == 1) {
+        WindowElement_DrawHoverFrame(element, events, session.UiFrame().hoverFramePaletteIndex);
+        session.UiFrame().hoverText = option ? L"召唤这只宠物；已有出战宠物时会换宠。"
+            : pet.flags6AA == 2 ? L"这只宠物当前出战。" : L"当前无法召唤这只宠物。";
+        if (option) tactical::HoverOption(session, {tactical::Kind::Pet, slot, option->key});
+    }
+    if ((events & MouseFlag_LDownEvent) == 0) return 0;
+    if (option) tactical::ChooseAction(session, {tactical::Kind::Pet, slot, option->key});
+    else static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
+    return 1;
+}
+
 // 原函数：0x0049BB00。
 static std::int32_t WindowBattlePets_SelectRow(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (IsTacticalPets(callbackWindow)) return TacticalPetRow(callbackWindow, elementId, state);
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     const std::int32_t index = static_cast<std::int32_t>(elementId) - 1; // 原生业务索引，独立于元素排序。
     WindowInstance* const currentWindow = &callbackWindow;

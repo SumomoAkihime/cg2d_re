@@ -1,13 +1,17 @@
 #include "animation.hpp"
 #include "cg/session/ClientSession.hpp"
+#include "cg/session/ClientHost.hpp"
 #include "map_actor.hpp"
 #include "base.hpp"
 #include "../resource/AnimationRuntimeState.hpp"
 #include "cg/resource/AnimationRuntime.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/resource/GraphicRead.hpp"
+#include "cg/resource/RuntimeGraphic.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/render/GraphicDxCache.hpp"
+#include "cg/render/SceneTextureUploads.hpp"
+#include "cg/world/PlayerRuntimeSlots.hpp"
 #include "cg/world/SceneState.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 
@@ -104,6 +108,9 @@ static bool ApplyYobiAnimeFrame(
         }
     }
     const auto* const graphicFrame = &frames[action->frameIndex];
+    if (action->frameIndex == 0) {
+        resource::PrefetchRuntimeGraphic(graphicFrame->graphicIndex);
+    }
     action->drawMode.mixFlags &= ~cg::render::GraphicMixFlag_FlipMask;
     action->graphicIndex = static_cast<std::int32_t>(graphicFrame->graphicIndex);
     // AF406：4.06@470759按图号共享完整动作属性，不能从mixFlags低字节反推。
@@ -135,25 +142,18 @@ static bool ApplyYobiAnimeFrame(
         ApplyYobiGraphicFlip(action, action->graphicIndex);
     }
 
-    const auto* const coordinates = static_cast<resource::animation::detail::CoordinateEntry*>(
-        resource::animation::gAnimateRecords9A4A58[animeIndex].coordinates);
-    std::int32_t coordinateIndex = 0;
-    if (coordinates != nullptr) {
-        const auto count = resource::animation::gAnimateRecords9A4A58[animeIndex].coordinateCount;
-        if (count > 0) {
-            const std::uint32_t graphicIndex = static_cast<std::uint32_t>(action->graphicIndex);
-            for (; coordinateIndex < count; ++coordinateIndex) {
-                if (coordinates[coordinateIndex].graphicIndex == graphicIndex) {
-                    break;
-                }
-            }
-        }
+    // 绑定的是本动画中的图档帧。同一图号在别的动画中可以匹配不同挂点。
+    const auto& animation = resource::animation::gAnimateRecords9A4A58[animeIndex];
+    const auto* const coordinates = animation.coordinates;
+    auto& coordinateIndex = graphicFrame->coordinateIndex;
+    if (coordinates != nullptr && coordinateIndex == resource::animation::detail::FrameEntry::CoordinateUnknown) {
+        const auto* const match = resource::animation::FindAnimationCoordinate(animeIndex, graphicFrame->graphicIndex);
+        coordinateIndex = match ? static_cast<std::uint16_t>(match - coordinates) : animation.coordinateCount;
     }
     const std::uint32_t frameIndex = action->frameIndex;
     action->frameX = frames[frameIndex].x;
     action->frameY = frames[frameIndex].y;
-    if (coordinates != nullptr
-        && coordinateIndex < resource::animation::gAnimateRecords9A4A58[animeIndex].coordinateCount) {
+    if (coordinates != nullptr && coordinateIndex < animation.coordinateCount) {
         const std::int32_t coordinateX = coordinates[coordinateIndex].x;
         const std::int32_t frameX = action->frameX;
         const std::int32_t x = frameX + coordinateX;
@@ -181,6 +181,20 @@ static bool ApplyYobiAnimeFrame(
     } else {
         action->frameIndex = frameIndex + 1u;
         --action->frameRemain;
+    }
+    // 翅膀同步可能跳帧，按实际推进后的下标提示下一张图。
+    if (action->frameIndex < selected->frameCount) {
+        const auto nextImage = frames[action->frameIndex].graphicIndex;
+        resource::PrefetchRuntimeGraphic(nextImage);
+        // 预览动作可能没有所属会话。只给当前地图主角的普通调色帧预留上传位置。
+        if (action->ownerSession && (revert & render::GraphicMixFlag_OriginalPalette) == 0) {
+            const auto& scene = action->ownerSession->WorldScene();
+            if (scene.sceneType == 9 && scene.player && scene.player->action == action
+                && session::GetClientHost().CurrentSession() == action->ownerSession
+                && resource::RuntimePackMounted()) {
+                render::QueuePlayerTextureUpload(nextImage, action->drawMode.paletteIndex);
+            }
+        }
     }
     return true;
 }
@@ -278,27 +292,14 @@ std::int32_t PlayFrame_517DA0(
     if (animeIndex < 0) {
         return AnimationFrameResult_StoppedOrUnavailable;
     }
-    if (resource::animation::AnimeLoadAction_45B760(animeIndex) == 0) {
+    const resource::animation::detail::ActionEntry* selected = nullptr;
+    if (!resource::animation::ResolveAnimationAction(
+            animeIndex, action->direction, action->characterAction, selected)) {
         return AnimationFrameResult_ResourceFailure;
     }
-    const auto* const list = static_cast<resource::animation::detail::ActionEntry*>(
-        resource::animation::gAnimateRecords9A4A58[animeIndex].actionList);
-    const std::uint16_t count = resource::animation::gAnimateRecords9A4A58[animeIndex].count;
-    if (count == 0) {
+    if (selected == nullptr || selected->frameCount == 0) {
         return AnimationFrameResult_StoppedOrUnavailable;
     }
-    std::int32_t selectedIndex = 0;
-    const std::int32_t direction = action->direction;
-    for (; selectedIndex < count; ++selectedIndex) {
-        if (direction == static_cast<std::uint16_t>(list[selectedIndex].direction)
-            && static_cast<std::uint16_t>(list[selectedIndex].action) == action->characterAction) {
-            break;
-        }
-    }
-    if (selectedIndex >= count) {
-        return AnimationFrameResult_StoppedOrUnavailable;
-    }
-    const auto* const selected = &list[selectedIndex];
     const std::uint32_t product =
         selected->duration * static_cast<std::uint32_t>(action->framePlayingRate);
     const auto* const frames =
@@ -416,27 +417,24 @@ std::int32_t AdvanceYobiAnimationFrame_517880(
     if (animeIndex < 0) {
         return AnimationFrameResult_StoppedOrUnavailable;
     }
-    if (resource::animation::AnimeLoadAction_45B760(animeIndex) == 0) {
+    const resource::animation::detail::ActionEntry* selected = nullptr;
+    if (!resource::animation::ResolveAnimationAction(
+            animeIndex, action->direction, action->characterAction, selected)) {
         return AnimationFrameResult_ResourceFailure;
     }
-    const auto* const list = static_cast<resource::animation::detail::ActionEntry*>(
-        resource::animation::gAnimateRecords9A4A58[animeIndex].actionList);
-    const std::uint16_t count = resource::animation::gAnimateRecords9A4A58[animeIndex].count;
-    if (count == 0) {
-        return AnimationFrameResult_StoppedOrUnavailable;
-    }
-    std::int32_t selectedIndex = 0;
-    const std::int32_t direction = action->direction;
-    for (; selectedIndex < count; ++selectedIndex) {
-        if (direction == static_cast<std::uint16_t>(list[selectedIndex].direction)
-            && static_cast<std::uint16_t>(list[selectedIndex].action) == action->characterAction) {
-            break;
+    if (!selected && action->payloadKind == YobiPayloadKind::MapActor
+        && characterAction == CharacterAnimation_Stand) {
+        // 传送水晶等物件只有一个待机朝向。按资源朝向加载帧，交互仍用服务端朝向。
+        const auto& record = resource::animation::gAnimateRecords9A4A58[animeIndex];
+        if (record.count == 1 && record.actionList && record.actionList[0].action == CharacterAnimation_Stand
+            && !resource::animation::ResolveAnimationAction(animeIndex,
+                static_cast<std::uint16_t>(record.actionList[0].direction), CharacterAnimation_Stand, selected)) {
+            return AnimationFrameResult_ResourceFailure;
         }
     }
-    if (selectedIndex >= count) {
+    if (selected == nullptr || selected->frameCount == 0) {
         return AnimationFrameResult_StoppedOrUnavailable;
     }
-    const auto* const selected = &list[selectedIndex];
     const std::uint32_t product = selected->duration * static_cast<std::uint32_t>(rate);
     const auto* const frames =
         static_cast<resource::animation::detail::FrameEntry*>(selected->frames);

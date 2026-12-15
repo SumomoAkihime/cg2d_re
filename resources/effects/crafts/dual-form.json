@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "id": 97025,
+  "label": "两仪化身",
+  "duration": 1100,
+  "impact": 540,
+  "title": [20, 485],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 148, "forward": 0, "side": 0, "lift": 3, "pose": "cast"},
+    {"at": 345, "forward": 0, "side": 0, "lift": 6, "pose": "cast"},
+    {"at": 540, "forward": 0, "side": 0, "lift": 0, "pose": "guard"},
+    {"at": 826, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 1100, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "actor", "zoom": 1.05, "shake": 0},
+    {"at": 245, "anchor": "actor", "zoom": 1.14, "shake": 0},
+    {"at": 536, "anchor": "actor", "zoom": 1.18, "shake": 0},
+    {"at": 726, "anchor": "actor", "zoom": 1.12, "shake": 0},
+    {"at": 1100, "anchor": "actor", "zoom": 1.05, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 40, "end": 496, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 6, "size": 32, "angle": 20, "color": "B8FFFFFF"},
+    {"begin": 195, "end": 1020, "shape": "mantle", "anchor": "actor", "trigger": "always", "count": 1, "size": 37, "angle": 0, "color": "E3FFFFFF"},
+    {"begin": 540, "end": 984, "shape": "ripple", "anchor": "allies", "trigger": "always", "count": 1, "size": 31, "angle": 0, "color": "C2FFFFFF"}
+  ],
+  "sounds": [
+    {"at": 162, "id": 254, "anchor": "actor", "trigger": "always"},
+    {"at": 540, "id": 133, "anchor": "allies", "trigger": "always"}
+  ]
+}

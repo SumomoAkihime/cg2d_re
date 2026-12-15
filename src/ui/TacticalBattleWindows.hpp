@@ -8,6 +8,9 @@ namespace cg::ui::detail {
 
 void OpenTacticalCommands(session::ClientSession& session, const tactical::Unit& unit);
 void OpenTacticalSkills(session::ClientSession& session);
+void OpenTacticalItems(session::ClientSession& session);
+void OpenTacticalPets(session::ClientSession& session);
+bool TacticalBombAvailable(session::ClientSession& session, int slot, int fp);
 bool IsTacticalSkillWindow(const WindowInstance& window);
 void ReleaseTacticalWindow(WindowInstance& window);
 

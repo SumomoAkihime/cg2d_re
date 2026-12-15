@@ -1,5 +1,6 @@
 #pragma once
 
+#include "cg/resource/BinInput.hpp"
 #include "cg/resource/ResourcePaths.hpp"
 
 
@@ -45,17 +46,19 @@ static_assert(std::is_trivially_copyable_v<CacheActionEntry>);
 static_assert(sizeof(CacheActionEntry) == 0x20);
 static_assert(offsetof(CacheActionEntry, frames) == 0x18);
 
-// 原 45B760 生产的 12B 帧；磁盘帧只有前 10B，末两字节不由装载写入。
+// 原 45B760 生产的 12B 帧；磁盘帧只有前 10B。末两字节缓存本动画段内的首个挂点。
+// 首次命中后存段内行号，查无挂点时存段长（最多 1000）；与动画槽一起释放。
 struct FrameEntry {
     std::uint32_t graphicIndex; // 原成员偏移：+0x00。
     std::int16_t x; // 原成员偏移：+0x04。
     std::int16_t y; // 原成员偏移：+0x06。
     std::uint16_t flag; // 原成员偏移：+0x08。
-    std::array<std::uint8_t, 2> unwrittenTail; // 原成员偏移：+0x0A。
+    static constexpr std::uint16_t CoordinateUnknown = 0xFFFFu;
+    mutable std::uint16_t coordinateIndex; // 原成员偏移：+0x0A。
 };
 static_assert(sizeof(FrameEntry) == 0x0C);
 static_assert(offsetof(FrameEntry, flag) == 0x08);
-static_assert(offsetof(FrameEntry, unwrittenTail) == 0x0A);
+static_assert(offsetof(FrameEntry, coordinateIndex) == 0x0A);
 
 // 原 CoordInit 的无指针 8B 记录；只给 graphicIndex 加当前来源文件的基址。
 struct CoordinateEntry {
@@ -89,8 +92,8 @@ extern std::array<std::uint32_t, BinLoaderMaxGroups> gFileCloseFlags9A29D0; // �
 extern std::array<MainSlot, 256> gAnimationSlots_9A29F8; // 原全局：0x009A29F8。
 extern MainSlot gAnimationSlotListTail_9A3A00; // 原全局：0x009A3A00。
 extern MainSlot gAnimationSlotListHead_9A3A10; // 原全局：0x009A3A10。
-extern std::array<std::FILE*, BinLoaderMaxGroups> gAnimateFiles9A3A20; // 原全局：0x009A3A20。
-extern std::array<std::FILE*, BinLoaderMaxGroups> gCoordinateFiles9A2988; // 原全局：0x009A2988。
+extern std::array<BinInput*, BinLoaderMaxGroups> gAnimateFiles9A3A20; // 原全局：0x009A3A20。
+extern std::array<BinInput*, BinLoaderMaxGroups> gCoordinateFiles9A2988; // 原全局：0x009A2988。
 extern std::array<CacheSlot, 256> gCacheSlots9A3A48; // 原全局：0x009A3A48。
 extern std::uint32_t gLoadedAnimationCount_9A4A68; // 原全局：0x009A4A68。
 extern std::uint32_t gLoadedAnimationAccountedBytes_9A4A6C; // 原全局：0x009A4A6C。
@@ -100,6 +103,14 @@ extern void* gCleanupAllocation9A4A54;
 } // namespace cg::resource::animation::detail
 
 namespace cg::resource::animation {
+
+// 运行包按行号查新表。直接播放时只读取选定动作的帧，旧的整条装入入口仍可用。
+bool InitializeRuntimeAnimations();
+bool LoadRuntimeAnimation(std::int32_t index, std::int32_t direction, std::int32_t action,
+    const detail::ActionEntry*& selected, bool loadAll);
+std::uint16_t RuntimeCoordinateIndex(const detail::MainSlot* slot, const detail::CoordinateEntry* coordinates,
+    std::uint32_t graphicIndex);
+void ReleaseRuntimeLookup(const detail::MainSlot* slot);
 
 // 原函数：0x0045B440。
 std::int32_t ReleaseAnimationSlotResources_45B440(std::int32_t* slotIndex); // ACL01：真实slotIndex/0或1，held table按原条件重取。
@@ -115,9 +126,9 @@ detail::MainSlot* AcquireOldestAnimationSlot_45B530(); // ACL01：清理非零�
 // 原 45C150：仅在有文件/action、无已加载坐标且 count 非零时加载；保留计数门禁。
 std::int32_t CoordInit_45C150(std::int32_t index);
 
-// 原45BF60；BLM01读取版本／完整Info后交付FILE，失败不留下临时文件。
-// CoordLoadInit取得成功FILE后替换所有组的共享来源，路径顺序为数据、Info。
+// 原45BF60；BLM01读取版本／完整Info后交付数据句柄，失败不留下临时文件。
+// CoordLoadInit取得成功句柄后替换所有组的共享来源，路径顺序为数据、Info。
 std::int32_t CoordLoad_45BF60(
-    std::FILE** outputFile, const wchar_t* dataPath, const wchar_t* infoPath);
+    BinInput** outputFile, const wchar_t* dataPath, const wchar_t* infoPath);
 
 } // namespace cg::resource::animation

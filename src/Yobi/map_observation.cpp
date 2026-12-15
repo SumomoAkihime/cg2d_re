@@ -366,6 +366,8 @@ static void UpdateBoardingObservationMember_43F910(YobiAction* const action)
         const std::int32_t imageNo = action->imageNo;
         relativeY = frameY + slotY;
         SetObservationChildAction(action, imageNo);
+    } else {
+        return;
     }
     const std::int32_t overrideAction = parent->counter1DC;
     if (overrideAction >= 0) {
@@ -480,6 +482,8 @@ static void UpdateLandingObservationMember_440440(YobiAction* const action)
         const std::int32_t imageNo = action->imageNo;
         relativeX = frameX + slotX;
         SetObservationChildAction(action, imageNo);
+    } else {
+        return;
     }
     const std::int32_t currentPhase = action->phase;
     if (currentPhase >= ObservationMemberPhase_RestoredToMap) {

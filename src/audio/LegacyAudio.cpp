@@ -170,6 +170,13 @@ static std::wstring AudioPathToWide(const char* const path)
 
 static std::array<std::int32_t, 512> gBgmMapping103DFAC {}; // 原全局：0x0103DFAC。
 static std::array<BgmConfigRecord, 128> gBgmConfigRecords104A3B8 {}; // 原全局：0x0104A3B8。
+struct FileSoundBinding final {
+    std::wstring path;
+    std::int32_t sound = -1;
+};
+static std::array<FileSoundBinding, 128> gFileSoundBindings {};
+static std::uint64_t gFileSoundEpoch = 1;
+
 static std::array<SoundEffectDefinition, 500> gSoundEffects103E7B0 {}; // 原全局：0x0103E7B0。
 static std::array<SoundChannelState, 64> gSoundChannels104D0C8 {}; // 原全局：0x0104D0C8。
 static std::array<std::uint8_t, 0x80> gAudioBytes103DDFC {}; // 原全局：0x0103DDFC。
@@ -336,6 +343,13 @@ std::int32_t InitializeAudioDeviceAndSamples_524230()
         return 0;
     }
 
+    for (auto& binding : gFileSoundBindings) {
+        if (binding.sound >= 0) {
+            auto& effect = gSoundEffects103E7B0[static_cast<std::size_t>(binding.sound)];
+            if (effect.path == binding.path) effect = {};
+        }
+        binding = {};
+    }
     gSampleCount104DFCC = 0;
     for (SoundEffectDefinition& effect : gSoundEffects103E7B0) {
         effect.sampleIndex = -1;
@@ -763,8 +777,73 @@ std::int32_t __cdecl PlaySe_52C450(
     return 0;
 }
 
+std::int32_t PlayFileSound(session::ClientSession& session, const std::wstring_view path,
+    const std::int32_t screenX, const std::int32_t volume)
+{
+    if (cg::session::GetClientHost().CurrentSession() != &session) return 0;
+    if (gAudioDisabled_10507D4 != 0 || platform::gEnableSound == 0 || !gSdlAudioBackend.IsOpen()
+        || path.empty() || path.size() > 512 || path.find(L'\0') != std::wstring_view::npos
+        || volume < 0 || volume > 127) return -1;
+    FileSoundBinding* available = nullptr;
+    for (auto& binding : gFileSoundBindings) {
+        if (binding.sound < 0) {
+            if (!available) available = &binding;
+        } else if (binding.path == path) {
+            auto& effect = gSoundEffects103E7B0[static_cast<std::size_t>(binding.sound)];
+            if (effect.sampleIndex < 0 || effect.path != path) return -1;
+            effect.volume = volume;
+            return PlaySe_52C450(session, binding.sound, screenX);
+        }
+    }
+    if (!available || gSampleCount104DFCC < 0
+        || gSampleCount104DFCC >= static_cast<std::int32_t>(platform::SdlAudioBackend::kSampleSlots)) return -1;
+    std::int32_t sound = -1;
+    for (std::size_t index = gSoundEffects103E7B0.size(); index-- > 0;) {
+        const auto& effect = gSoundEffects103E7B0[index];
+        if (effect.sampleIndex < 0 && effect.path.empty()) {
+            sound = static_cast<std::int32_t>(index);
+            break;
+        }
+    }
+    if (sound < 0) return -1;
+    const std::wstring ownedPath(path);
+    if (!gSdlAudioBackend.LoadWav(static_cast<std::size_t>(gSampleCount104DFCC), ownedPath.c_str())) return -1;
+    auto& effect = gSoundEffects103E7B0[static_cast<std::size_t>(sound)];
+    effect = {};
+    effect.sampleIndex = gSampleCount104DFCC++;
+    effect.path = ownedPath;
+    effect.volume = volume;
+    available->path = ownedPath;
+    available->sound = sound;
+    return PlaySe_52C450(session, sound, screenX);
+}
+
+void StopFileSounds(session::ClientSession& session) noexcept
+{
+    if (cg::session::GetClientHost().CurrentSession() != &session) return;
+    for (std::size_t index = 0; index < gSoundChannels104D0C8.size(); ++index) {
+        auto& channel = gSoundChannels104D0C8[index];
+        const bool owned = std::any_of(gFileSoundBindings.begin(), gFileSoundBindings.end(),
+            [&channel](const FileSoundBinding& binding) {
+                return binding.sound >= 0 && binding.sound == channel.currentSeNo;
+            });
+        if (owned) {
+            gSdlAudioBackend.ReleaseChannel(index);
+            channel.currentSeNo = -2;
+            channel.value30 = 0;
+            channel.value00 = 0;
+        }
+    }
+}
+
+std::uint64_t FileSoundEpoch(const session::ClientSession& session) noexcept
+{
+    return cg::session::GetClientHost().CurrentSession() == &session ? gFileSoundEpoch : 0;
+}
+
 void SelectSoundEffectOutput() noexcept
 {
+    if (++gFileSoundEpoch == 0) ++gFileSoundEpoch;
     for (std::size_t index = 0; index < gSoundChannels104D0C8.size(); ++index) {
         gSdlAudioBackend.ReleaseChannel(index);
         auto& channel = gSoundChannels104D0C8[index];

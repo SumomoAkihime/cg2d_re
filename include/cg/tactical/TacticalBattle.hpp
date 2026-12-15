@@ -8,6 +8,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -18,10 +19,161 @@ namespace cg::tactical {
 inline constexpr int kBoardWidth = 17;
 inline constexpr int kBoardCells = kBoardWidth * kBoardWidth;
 inline constexpr int kBattleSlots = 20;
+inline constexpr int kDetectEnemyCommand = 29;
+inline constexpr int kDetectEnemyTech = 10701;
+inline constexpr int kDeathCommand = 73;
+inline constexpr int kSummonCommand = 81;
+inline constexpr int kEarthquakeCommand = 82;
+inline constexpr int kWattackCommand = 2501;
+inline constexpr int kMadmaxCommand = 2506;
+inline constexpr int kMagicMissileCommand = 2509;
+inline constexpr int kUltimateAttackCommand = 34;
+inline constexpr int kDanceCommand = 66;
+inline constexpr bool IsPausedDanceTech(int tech) { return tech >= 9810 && tech <= 9814; }
+inline constexpr bool IsAttributeDance(int command) { return command >= 67 && command <= 72; }
+inline constexpr bool AttributeDanceAlly(int command) { return (command & 1) != 0; }
+inline constexpr int AttributeDanceCommand(int tech)
+{
+    return tech >= 9900 && tech <= 10414 && tech % 100 <= 14 ? tech / 100 - 32 : -1;
+}
+inline constexpr bool IsDanceTech(int tech) { return (tech >= 9800 && tech <= 9814) || tech == 9830; }
+inline constexpr int kSelfDestructCommand = 78;
+inline constexpr int kSelfDestructTech = 8200;
+inline constexpr int kSacrificeCommand = 79;
+inline constexpr int kSacrificeTech = 8300;
+inline constexpr int kMonWindCommand = 2601;
+inline constexpr int kAcidCommand = 2600;
+inline constexpr int kEquipBreakCommand = 75;
+inline constexpr int kGoldAttackCommand = 76;
+inline constexpr int kEnergyDrainCommand = 77;
+inline constexpr int kCopyCommand = 2505;
+inline constexpr bool IsResourceAttack(int command)
+{
+    return command == kGoldAttackCommand || command == kEnergyDrainCommand;
+}
+inline constexpr bool IsCopyTech(int tech) { return tech >= 26300 && tech <= 26309; }
+inline constexpr bool IsResourceAttackTech(int tech)
+{
+    return (tech >= 8400 && tech <= 8409) || (tech >= 8700 && tech <= 8709);
+}
+inline constexpr int kBarrierCommand = 2602;
+inline constexpr int kKarmaCycleCommand = 4002;
+inline constexpr int kTauntCommand = 4001;
+inline constexpr int kStealCommand = 64;
+
+// 职业战技使用独立的战棋技号，不借用角色的原生主技能、子技术槽或演练编号。
+inline constexpr int kGaleSlashTech = 97001;
+inline constexpr int kBladeStormTech = 97002;
+inline constexpr int kArrowRainTech = 97003;
+inline constexpr int kRallyOrderTech = 97004;
+inline constexpr int kPinArrowTech = 97005;
+inline constexpr int kMarchOrderTech = 97006;
+inline constexpr int kOathGuardTech = 97007;
+inline constexpr int kArmorBreakTech = 97008;
+inline constexpr int kMountainCleaverTech = 97009;
+inline constexpr int kMountainPalmTech = 97010;
+inline constexpr int kSmokeVeilTech = 97011;
+inline constexpr int kFatalKnifeTech = 97012;
+inline constexpr int kQuickPrayerTech = 97013;
+inline constexpr int kShadowBindTech = 97014;
+inline constexpr int kLanceWallTech = 97015;
+inline constexpr int kPiercingFistTech = 97016;
+inline constexpr int kPincerStrikeTech = 97017;
+inline constexpr int kReliefBladeTech = 97018;
+inline constexpr int kBloodOathTech = 97019;
+inline constexpr int kSoulReturnTech = 97020;
+inline constexpr int kHomeHymnTech = 97021;
+inline constexpr int kLeafWardTech = 97022;
+inline constexpr int kNeutralOrbTech = 97023;
+inline constexpr int kResonanceTech = 97024;
+inline constexpr int kDualFormTech = 97025;
+inline constexpr int kReturnOriginTech = 97026;
+inline constexpr int kInsightTech = 97027;
+inline constexpr int kEarlyWarningTech = 97028;
+inline constexpr bool IsJobCraftTech(int tech) { return tech >= kGaleSlashTech && tech <= kEarlyWarningTech; }
+inline constexpr bool IsSecondJobCraftTech(int tech) { return tech >= kPinArrowTech && tech <= kShadowBindTech; }
+inline constexpr bool IsThirdJobCraftTech(int tech) { return tech >= kLanceWallTech && tech <= kNeutralOrbTech; }
+inline constexpr bool IsFourthJobCraftTech(int tech) { return tech >= kResonanceTech && tech <= kEarlyWarningTech; }
+inline constexpr int JobCraftCommand(int tech) { return 9701 + (tech - kGaleSlashTech); }
+inline constexpr bool IsSelfCenteredCraft(int tech)
+{
+    return tech == kMarchOrderTech || tech == kSmokeVeilTech || tech == kLanceWallTech
+        || tech == kDualFormTech || tech == kReturnOriginTech;
+}
+inline constexpr std::wstring_view JobCraftName(int tech)
+{
+    switch (tech) {
+    case kGaleSlashTech: return L"疾风斩";
+    case kBladeStormTech: return L"剑刃风暴";
+    case kArrowRainTech: return L"箭雨";
+    case kRallyOrderTech: return L"集结号令";
+    case kPinArrowTech: return L"钉足箭";
+    case kMarchOrderTech: return L"急行令";
+    case kOathGuardTech: return L"誓约守护";
+    case kArmorBreakTech: return L"凿甲";
+    case kMountainCleaverTech: return L"断岳";
+    case kMountainPalmTech: return L"推山掌";
+    case kSmokeVeilTech: return L"烟遁";
+    case kFatalKnifeTech: return L"追命飞刀";
+    case kQuickPrayerTech: return L"急祷";
+    case kShadowBindTech: return L"缚影咒";
+    case kLanceWallTech: return L"不落枪阵";
+    case kPiercingFistTech: return L"隔山劲";
+    case kPincerStrikeTech: return L"夹影袭";
+    case kReliefBladeTech: return L"解围刃";
+    case kBloodOathTech: return L"血誓斩";
+    case kSoulReturnTech: return L"归魂刃";
+    case kHomeHymnTech: return L"归途圣歌";
+    case kLeafWardTech: return L"一叶结界";
+    case kNeutralOrbTech: return L"无相弹";
+    case kResonanceTech: return L"四象共鸣";
+    case kDualFormTech: return L"两仪化身";
+    case kReturnOriginTech: return L"返璞归真";
+    case kInsightTech: return L"洞察破绽";
+    case kEarlyWarningTech: return L"抢先示警";
+    default: return {};
+    }
+}
 
 // wire 中的动作编号与服务端 TacticalAction::Kind 对应。
-enum class Kind { Wait, Move, Attack, Skill, Interrupt };
+inline constexpr int kNativeMenuCapability = 31;
+inline constexpr int kEnemyAiCapability = 32;
+inline constexpr int kCpResourcesCapability = 33;
+inline constexpr int kAtBonusCapability = 34;
+inline constexpr int kWaveCapability = 35;
+inline constexpr int kUnitFootprintCapability = 36;
+inline constexpr int kCentralControlCapability = 37;
+inline constexpr int kArcaneCapability = 38;
+inline constexpr int kFullArcaneCapability = 39;
+inline constexpr int kMultiStatusCapability = 40;
+inline constexpr int kUnifiedAilmentCapability = 41;
+inline constexpr int kPresentationClockCapability = 42;
+inline constexpr int kExtendedAttributesCapability = 43;
+inline constexpr int kArcaneEquipmentCapability = 44;
+inline constexpr int kBossWarningCapability = 45;
+inline constexpr int kArcaneWearCapability = 46; // 仅声明支持耐久小包，战斗规则版本独立。
+inline constexpr int kDistancePanelCapability = 47; // 人物及五只随宠的移动、普攻射程。
+inline constexpr int kProfessionCraftCapability = 48;
+inline constexpr int kProfessionCraftCapability2 = 49;
+inline constexpr int kProfessionCraftCapability3 = 50;
+inline constexpr int kProfessionCraftCapability4 = 51;
+inline constexpr std::size_t kAilmentResistanceCount = 8;
+inline constexpr std::size_t kInstantDeathResistance = kAilmentResistanceCount;
+inline constexpr std::size_t kAttributeDownResistance = kAilmentResistanceCount + 1;
+inline constexpr std::size_t kStatusResistanceCount = kAilmentResistanceCount + 2;
+using AilmentResistances = std::array<int, kStatusResistanceCount>;
+inline constexpr std::array<std::wstring_view,kStatusResistanceCount> kAilmentNames{
+    L"中毒",L"睡眠",L"石化",L"混乱",L"冻结",L"气绝",L"封技",L"封魔",L"即死",L"弱化"
+};
+struct CombatAttributes { int magicAttack=0, magicDefense=0; };
+struct CombatDistances { int movement=0, range=1; };
+inline constexpr std::size_t kMaxUnitStatuses = 30;
+inline constexpr int kCpResourceLimit = 200;
+inline constexpr int kCpItemMode = 2;
+enum class Kind { Wait, Move, Attack, Skill, Interrupt, Defend, Escape, Item = 7, Pet = 8, Transform = 9 };
 enum class Phase { Instant, Cast, Release, Fizzle };
+enum class EscapeResult { Failed, Escaped, Feigned };
+enum class ItemKind { Recovery, Bomb, Seal };
 enum class Aim { Enemy, Ally, Ground, Automatic };
 enum class Recipients { Enemy, Ally, Self, All, Battlefield };
 enum class Preparation { None, Physical, Magic };
@@ -35,15 +187,26 @@ struct Area {
     int radius = 0;
     bool unitTarget = false;
     bool fromTemplate = false;
+    bool gridLength = false;
+    bool centeredRow = false;
     std::optional<std::array<std::vector<std::pair<int, int>>, 8>> offsetsByDirection;
 };
+
+inline bool CircleContainsOffset(int diameter, int dx, int dy)
+{
+    return diameter > 0 && 4 * (dx * dx + dy * dy) <= (diameter - 1) * (diameter - 1);
+}
 
 struct Timing {
     std::uint64_t at = 0;
     std::uint64_t order = 0;
     std::optional<std::uint64_t> releaseAt;
     std::uint64_t releaseOrder = 0;
+    bool atEstimated = false;
 };
+
+enum class SkillMenu { Crafts, Magic };
+enum class MagicSchool { Unknown = -1, Earth, Water, Fire, Wind, Time, Space, Mirage };
 
 struct Skill {
     int tech = 0;
@@ -63,28 +226,117 @@ struct Skill {
     bool cpKnown = false;
     bool free = false;
     bool move = false;
+    int moveBonus = 0;
     bool unlimitedRange = false;
     Aim aim = Aim::Enemy;
     Recipients recipients = Recipients::Enemy;
     Preparation prepare = Preparation::None;
     Area area;
+    int skillSlot = -1;
+    int subSlot = -1;
+    // 可选增量字段：旧服务端保留原列表，不根据费用猜武器/职业资格。
+    bool menuMetadata = false;
+    bool magic = false;
+    bool usesCp = false;
+    bool eligible = true;
+    MagicSchool school = MagicSchool::Unknown;
+};
+
+struct Stance {
+    int command = -1;
+    int target = -1;
+};
+
+struct StatusEffect {
+    int kind = 0;
+    int value = 0;
+    int turns = 0;
+    int sourceTech = 0;
+    int sourceUnit = -1;
+};
+
+struct EnemyIntel {
+    int level=0, attack=0, defense=0, agility=0, movement=0;
 };
 
 struct Unit {
     int id = -1; // 原战斗显示位。移动和击退只改变 cell。
     int owner = -1;
     int cell = -1;
+    int size = 1;
+    int actions = 1;
+    int facing = -1;
     std::wstring name;
     int graphic = 0;
     int hp = 0, maxHp = 0;
     int mp = 0, maxMp = 0;
     int cp = 0, maxCp = 0;
+    bool hasInterrupt = false;
     int range = 0;
     bool enemy = false;
     bool pushImmune = false;
+    bool defending = false;
+    bool escaped = false;
+    bool copied = false;
+    std::optional<Stance> stance;
+    unsigned protection = 0;
+    unsigned ailments = 0;
+    std::vector<StatusEffect> arcaneEffects;
+    std::vector<StatusEffect> effects;
+    bool unifiedStatus = false;
+    int attributeDance = 0;
+    int reversal = 0;
+    int taunt = 0;
+    bool revivable = false;
     Timing timing;
     std::vector<Skill> skills;
+    bool transformed = false;
+    int transformMode = -1;
+    std::optional<AilmentResistances> statusResistances;
+    bool instantDeathResistanceKnown=false;
+    bool attributeDownResistanceKnown=false;
+    std::optional<CombatAttributes> combatAttributes;
+    std::optional<EnemyIntel> intel;
+    int darkness=0;
+    int oathGuard = -1; // 被保护者持有骑士的战斗槽，不占原生护卫姿态。
+    bool marchReady = false; // 本轮能被急行令提前；实际范围由预览模板决定。
+    int lanceCharges = 0; // 非零表示枪阵，所有受护者共享骑士的剩余次数。
+    int dualForm = 0, formTurns = 0; // 两仪化身：1 攻、2 守，按自身行动计时。
+    int insightTurns = 0, affinityMask = 0; // 洞察公开的优势系，低位起依次为地水火风，全平为 15。
 };
+
+std::bitset<kBoardCells> Footprint(int cell, int size);
+int FootprintDistance(int first, int firstSize, int second, int secondSize);
+bool CanPlaceFootprint(int x, int y, int size, const std::bitset<kBoardCells>& occupied);
+
+inline std::bitset<kBoardCells> Footprint(const Unit& unit) { return Footprint(unit.cell, unit.size); }
+
+inline bool EligibleRecipient(const Unit& unit, bool revive)
+{
+    return !unit.escaped && (revive ? unit.hp == 0 && unit.revivable : unit.hp > 0);
+}
+
+inline bool CopyCharacter(const Unit& unit) { return !unit.enemy && unit.owner == unit.id; }
+
+inline bool TargetsFallenAlly(const Skill& skill) { return skill.command == 50 || skill.tech == kHomeHymnTech; }
+
+inline int BloodOathCost(const Unit& actor)
+{
+    const auto cost = static_cast<int>(static_cast<std::int64_t>(actor.maxHp) * 8 / 100);
+    return cost > 0 ? cost : 1;
+}
+
+inline constexpr int kGuardCommand = 40;
+
+inline bool SelectableSkillRecipient(int command, const Unit& actor, const Unit& recipient)
+{
+    if (command == JobCraftCommand(kMarchOrderTech) || command == JobCraftCommand(kSmokeVeilTech)
+        || command == JobCraftCommand(kLanceWallTech) || command == JobCraftCommand(kDualFormTech)
+        || command == JobCraftCommand(kReturnOriginTech))
+        return actor.id == recipient.id;
+    return ((command != kGuardCommand && command != JobCraftCommand(kOathGuardTech)) || actor.id != recipient.id)
+        && (command != kCopyCommand || CopyCharacter(recipient));
+}
 
 struct Effect {
     int unit = -1;
@@ -101,11 +353,20 @@ struct Effect {
     Recipients recipients = Recipients::Enemy;
     Preparation prepare = Preparation::None;
     Area area;
+    std::optional<int> barrierSide;
+    std::bitset<kBoardCells> warningCells; // 只使用服务器明示的落区；示警回执保留出手时的范围。
+};
+
+struct BossWarning {
+    enum class Kind { Duel, Barrage };
+    Kind kind;
+    int inner, outer;
 };
 
 struct Cast : Effect {
     std::uint64_t releaseAt = 0, releaseOrder = 0;
     std::uint64_t nextAt = 0, nextOrder = 0;
+    std::optional<BossWarning> bossWarning;
 };
 
 struct Push {
@@ -114,9 +375,81 @@ struct Push {
     int to = -1;
 };
 
+enum class Reaction { None, Reflect, Absorb, Nullify };
+
 struct Contact {
     int unit = -1;
     bool hit = false;
+    int source = -1;
+    int intended = -1;
+    int guard = -1;
+    bool counter = false;
+    Reaction reaction = Reaction::None;
+    int ailment = -1;
+    bool linked = false;
+    bool returning = false;
+    bool physicalProtection = false;
+    bool rebirthGuard = false;
+    bool acidGuard = false;
+    int acidWear = 0;
+    int equipBreak = 0;
+    int reviveCell = -1;
+    int craftStep = 0; // 职业战技的直接段从 1 起算，反击与普通接触保持 0。
+    int hpAfter = -1; // 职业战技含反击均有实际受体的段后 HP；其余接触保留 -1。
+    bool barrierBlocked = false; // 只标记这一段的屏障阻挡，不能据此推断同一受体的其他段。
+    bool oathGuard = false; // 普通攻击等也可能触发誓约代挡，受体以本次接触为准。
+};
+
+struct BounceOut {
+    int unit = -1;
+    int source = -1;
+};
+
+struct ItemAction {
+    ItemKind type = ItemKind::Recovery;
+    int mode = 0;
+    bool captured = false;
+    int diameter = 1;
+};
+
+struct PetAction {
+    int unit = -1;
+    bool removed = false;
+    bool added = false;
+};
+
+struct AssassinAction {
+    int tech = 0;
+    int targetCell = -1;
+    int facing = -1;
+    int rear = -1;
+    int landing = -1;
+};
+
+using DanceMove = Push;
+
+struct DanceResult {
+    int effect = 0;
+    int focus = -1;
+    std::vector<DanceMove> moves;
+    std::vector<int> departed;
+};
+
+struct StatusRecovery {
+    int before = 0;
+    int after = 0;
+    int grade = 0;
+};
+
+struct CpRecovery {
+    int unit;
+    int before;
+    int after;
+};
+
+struct StealResult {
+    int result = 0;
+    bool physical = false;
 };
 
 struct Action : Effect {
@@ -124,9 +457,46 @@ struct Action : Effect {
     Phase phase = Phase::Instant;
     std::vector<int> path;
     std::vector<Contact> contacts;
+    std::vector<BounceOut> bounceOut;
+    std::vector<int> recalledPets;
+    std::vector<int> summoned;
+    std::optional<EscapeResult> escape;
+    std::optional<ItemAction> item;
+    std::optional<PetAction> pet;
     std::optional<Push> push;
+    std::vector<Push> pushes;
+    std::optional<AssassinAction> assassin;
+    std::optional<StatusRecovery> statusRecovery;
+    std::vector<CpRecovery> cpRecoveries;
+    std::optional<DanceResult> dance;
+    std::optional<StealResult> steal;
     int interrupted = -1;
+    std::vector<int> interruptedUnits;
+    bool sealedMagic = false;
+    std::bitset<kBattleSlots> barrierBlocks;
+    int transformMode = -1;
+    std::vector<int> craftAllies; // 服务端确认获得职业增益的实际槽位。
+    std::vector<int> craftTriggers; // 实际触发附效的槽位，可能是敌方，也可能是友方。
+    int craftHpCost = 0;
+    int craftDrain = 0;
+    std::vector<int> leafBreaks; // 本次行动真正消耗一叶结界的单位，包括普通攻击等非战技行动。
+    int craftForm = 0, craftElement = 0;
 };
+
+inline bool IsEnemyEscape(const Action& action)
+{
+    return action.kind == Kind::Escape && action.unit >= kBattleSlots / 2 && action.unit < kBattleSlots;
+}
+
+inline bool IsEquipBreakPrimary(const Action& action, const Contact& contact)
+{
+    return action.kind == Kind::Skill && action.command == kEquipBreakCommand
+        && action.tech >= 8500 && action.tech <= 8509
+        && (action.phase == Phase::Instant || action.phase == Phase::Release)
+        && !contact.counter && contact.source == action.unit && contact.unit == action.target
+        && contact.guard < 0 && contact.reaction == Reaction::None
+        && (contact.intended < 0 || contact.intended == action.target);
+}
 
 struct Prediction {
     Timing timing;
@@ -148,6 +518,8 @@ struct Prediction {
 
 struct Preview {
     Prediction wait, move, attack, interrupt;
+    std::optional<Prediction> defend;
+    std::optional<Prediction> escape;
     std::vector<Prediction> skills;
 };
 
@@ -158,18 +530,139 @@ struct Ground {
     int originY = 0;
 };
 
+struct ItemOption {
+    int slot = -1;
+    std::uint64_t key = 0;
+    ItemKind type = ItemKind::Recovery;
+    int range = 0;
+    int diameter = 1;
+    Timing timing;
+};
+
+struct PetOption {
+    int slot = -1;
+    std::uint64_t key = 0;
+    int cell = -1;
+    Timing timing;
+};
+
+struct ElementField {
+    int mode = 0;
+    int strength = 0;
+    std::uint64_t until = 0;
+
+    bool operator==(const ElementField&) const = default;
+};
+
+struct Barrier {
+    int tech = 0;
+    std::uint64_t until = 0;
+};
+
+enum class AtBonusKind { None, Hp, Mp, Cp, Critical };
+
+inline std::wstring_view AtBonusLabel(AtBonusKind kind)
+{
+    switch (kind) {
+    case AtBonusKind::Hp: return L"HP";
+    case AtBonusKind::Mp: return L"MP";
+    case AtBonusKind::Cp: return L"CP";
+    case AtBonusKind::Critical: return L"必杀";
+    case AtBonusKind::None: return {};
+    }
+    return {};
+}
+
+struct AtBonusAward {
+    std::uint64_t serial;
+    int unit;
+    AtBonusKind kind;
+    int before, after;
+
+    bool operator==(const AtBonusAward&) const = default;
+};
+
+struct AtBonusTrack {
+    std::uint64_t cursor = 0;
+    bool boss = false;
+    int current = -1;
+    std::array<AtBonusKind, 12> slots {};
+    std::optional<AtBonusAward> award;
+};
+
 struct Snapshot {
     std::uint64_t lease = 0, sequence = 0, revision = 0, now = 0;
+    std::uint64_t wave = 1;
+    std::array<char, 32> serverInstance {}; // 旧服务端不提供此字段。
+    int leader = -1;
     int owner = -1, active = -1;
     int movement = 0, timeout = 0, remaining = 0;
+    bool inputPending = false;
     bool opening = false;
+    bool leftBattle = false;
     std::optional<Ground> ground;
+    std::optional<ElementField> elementField;
+    std::array<std::optional<Barrier>, 2> barriers;
     std::bitset<kBoardCells> blocked;
     std::vector<Unit> units;
     std::vector<Cast> casts;
     std::optional<Preview> preview;
+    std::optional<int> bagPage;
+    std::optional<int> bagPages;
+    std::optional<std::vector<ItemOption>> items;
+    std::optional<std::vector<PetOption>> pets;
     std::optional<Action> action;
+    std::optional<AtBonusTrack> atBonus;
+    bool playAtAward = false; // 只在连续收到的新领奖演出帧标记。
+    std::uint64_t presentationSoundEpoch = 0; // 本地接收时的前台代次，不序列化；切页／初始同步不补播旧音效。
+    bool unifiedAilments = false;
+    bool craftShowcase = false; // 旧服及普通遭遇未声明时不开放演练。
+    bool professionCrafts = false; // 同场全员支持且服务端明示后开放实战。
+    bool professionCrafts2 = false;
+    bool professionCrafts3 = false;
+    bool professionCrafts4 = false;
+    std::array<int, kBattleSlots> resonancePreview{}; // 本轮可选主目标的预测系别，0 表示不可选。
 };
+
+inline bool JobCraftEnabled(const Snapshot& state, int tech)
+{
+    return IsJobCraftTech(tech) && state.professionCrafts
+        && (tech < kPinArrowTech || state.professionCrafts2)
+        && (tech < kLanceWallTech || state.professionCrafts3)
+        && (tech < kResonanceTech || state.professionCrafts4);
+}
+
+inline std::uint64_t AtBonusCursor(const Snapshot& snapshot)
+{
+    return snapshot.atBonus ? snapshot.atBonus->cursor : 0;
+}
+
+inline const AtBonusAward* LatestAtBonusAward(const Snapshot& snapshot)
+{
+    if (!snapshot.atBonus || !snapshot.atBonus->award || snapshot.atBonus->cursor == 0) return nullptr;
+    const auto& award = *snapshot.atBonus->award;
+    return award.serial == snapshot.atBonus->cursor - 1 ? &award : nullptr;
+}
+
+inline const Unit* FindUnit(const Snapshot& snapshot, int id)
+{
+    for (const auto& unit : snapshot.units) {
+        if (unit.id == id) return &unit;
+    }
+    return nullptr;
+}
+
+// 点名者走出红区仍保持锁定；只有到释放时才由服务端判定是否化解。
+inline const Unit* BossWarningTarget(const Snapshot& shown, const Cast& cast)
+{
+    if (!cast.bossWarning || cast.target < 0) return nullptr;
+    const auto* caster = FindUnit(shown, cast.unit);
+    const auto* target = FindUnit(shown, cast.target);
+    if (!caster || !caster->enemy || !EligibleRecipient(*caster, false) || caster->cell != cast.origin
+        || !target || target->enemy || !EligibleRecipient(*target, false)
+        || target->cell < 0 || target->cell >= kBoardCells) return nullptr;
+    return target;
+}
 
 struct ControlsState;
 struct ViewState;
@@ -179,13 +672,33 @@ struct BattleSession {
     BattleSession();
     ~BattleSession();
 
+    struct SubmittedAction {
+        std::uint64_t lease;
+        std::uint64_t sequence;
+        int actor;
+        Kind kind;
+    };
+
+    struct ReadyInput {
+        std::uint64_t lease, sequence, wave, revision;
+        int actor;
+        bool operator==(const ReadyInput&) const = default;
+    };
+
     std::optional<Snapshot> latest;
     std::deque<Snapshot> frames;
+    std::optional<ReadyInput> inputReady;
     std::uint64_t receivedAtMs = 0;
     std::uint64_t closedLease = 0;
+    std::optional<int> pendingBagPage;
+    int playerSkillScroll = 0;
+    int petSkillScroll = 0;
+    std::array<int, 2> magicSchool{-1, -1};
+    std::array<std::array<int, 7>, 2> magicSkillScroll{};
     std::wstring feedback;
     bool announced = false;
     bool submitted = false;
+    std::optional<SubmittedAction> pendingSubmission; // 只在实际发送会话跟踪请求与拒绝回复。
     bool ending = false;
     std::unique_ptr<ControlsState> controls;
     std::unique_ptr<ViewState> view;
@@ -196,8 +709,13 @@ struct BattleSession {
 // 协议结束和场景切换后释放当前会话的战棋界面状态。
 void ResetBattlePresentation(BattleSession& battle) noexcept;
 
-// 由战斗界面提交。目标按动作类型传战斗显示位或棋盘格。
-bool SubmitAction(session::ClientSession& session, Kind kind, int target = -1, int tech = 0);
+// 由战斗显示页提交，集中操作时经当前行动者会话发送。
+// 目标按动作类型传战斗显示位或棋盘格。
+// 前序演出和真实操作界面就绪后，由行动者连接启动服务端输入时钟。
+bool AcknowledgeInputReady(session::ClientSession& presentation);
+bool SubmitAction(session::ClientSession& presentation, Kind kind, int target = -1, int tech = 0,
+    std::uint64_t key = 0);
+bool SelectTacticalBagPage(session::ClientSession& presentation, int page);
 void RequestSync(session::ClientSession& session);
 
 } // namespace cg::tactical

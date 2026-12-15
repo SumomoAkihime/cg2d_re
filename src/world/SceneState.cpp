@@ -2,6 +2,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "cg/core/LegacyNoOp.hpp"
+#include "cg/core/m_log.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "cg/script/LuaRuntime.hpp"
 #include "../scene/login/LoginSavedState.hpp"
@@ -9,6 +10,8 @@
 #include "cg/ui/HitTest.hpp"
 #include "../platform/StartupNative.hpp"
 #include "cg/world/SceneState.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
+#include "cg/tactical/Arcane.hpp"
 #include "cg/text/Encoding.hpp"
 
 #include "../scene/character_select/CharacterSelectState.hpp"
@@ -51,6 +54,7 @@
 #include "BattleState.hpp"
 #include "ChatHistory.hpp"
 #include "MailState.hpp"
+#include "MapPrefetch.hpp"
 #include "PetTechniqueRecord.hpp"
 #include <format>
 #include "PlayerState.hpp"
@@ -2693,6 +2697,12 @@ std::int32_t __cdecl LoadCutMapData_46DB00(session::ClientSession& session, std:
     const std::int32_t count08 = static_cast<std::int32_t>(session.WorldScene().map.data.cut.count08);
     const std::int32_t count06 = static_cast<std::int32_t>(session.WorldScene().map.data.cut.count06);
     const std::int32_t count = count0A + count08 + count06;
+    if (count > static_cast<std::int32_t>(std::size(session.WorldScene().map.data.cut.records))) {
+        m_logw(L"[map] CUT record count exceeds capacity: %ls (%d)\n", path.c_str(), count);
+        std::fclose(file);
+        ResetCutMapData_46DC60(session);
+        return -1;
+    }
     for (std::int32_t index = 0; index < count; ++index) {
         CutRecord9FB954& record = session.WorldScene().map.data.cut.records[index];
         static_cast<std::uint32_t>(std::fread(&record.value00, 4, 1, file));
@@ -4126,6 +4136,10 @@ std::int32_t __cdecl LoadAndDrawMapTiles_469030(session::ClientSession& session)
         loadMapId, loadFloor, loadXStart, loadYStart, loadXEnd, loadYEnd,
         session.WorldScene().map.data.tiles.data(), session.WorldScene().map.data.objects.data(), session.WorldScene().map.data.hits.data());
     if (loadResult >= 0) {
+        // 过场绘制始终走普通地砖表，包括从 CUT 地图切换的情形。
+        if (session::GetClientHost().CurrentSession() == &session) {
+            PrefetchMapWindow(session.WorldScene().map, false, true);
+        }
         const std::int32_t walkYEnd = session.WorldScene().map.yEnd;
         const std::int32_t walkXEnd = session.WorldScene().map.xEnd;
         const std::int32_t walkYStart = session.WorldScene().map.yStart;
@@ -4364,6 +4378,9 @@ void __cdecl InitializeMapSceneResources_46DA80(
     std::uint32_t a4)
 {
     audio::ResetSpatialSoundSources_52CD40(session);
+    if (session::GetClientHost().CurrentSession() == &session) {
+        InvalidateMapPrefetch();
+    }
     session.WorldScene().map.resourceMapId = a1;
     session.WorldScene().map.resourceMode = a4;
     session.WorldScene().map.resourceFloor = a2;
@@ -5307,9 +5324,24 @@ std::uintptr_t RequestEmoteWithResult_4FA8E0(session::ClientSession& session, co
     return static_cast<std::uintptr_t>(completedAt);
 }
 
+struct FieldTarget {
+    int x;
+    int y;
+};
+
+static int FieldTargetX(session::ClientSession& session, const FieldTarget* target)
+{
+    return target ? target->x : session.WorldScene().movement.cursorTargetX;
+}
+
+static int FieldTargetY(session::ClientSession& session, const FieldTarget* target)
+{
+    return target ? target->y : session.WorldScene().movement.cursorTargetY;
+}
+
 // NFI01：邻格fIM生产，保两轴双读/F32桥/两tick和先Y后X；现发送普通空格，父主体保持。
-// 原函数：0x0051B3E0。
-std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& session)
+static std::uint32_t RequestAdjacentWorldInteractionAt(session::ClientSession& session,
+    const FieldTarget* target, network::SendResult* sendResult)
 {
     auto& npcDialog = session.WorldScene().npcDialog;
     std::int32_t result = npcDialog.type;
@@ -5317,8 +5349,8 @@ std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& ses
         return std::bit_cast<std::uint32_t>(result);
     }
     const std::int32_t signX =
-        (session.WorldScene().map.crypt->playerX - static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetX));
-    result = (session.WorldScene().map.crypt->playerX - static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetX));
+        (session.WorldScene().map.crypt->playerX - static_cast<std::int32_t>(FieldTargetX(session, target)));
+    result = (session.WorldScene().map.crypt->playerX - static_cast<std::int32_t>(FieldTargetX(session, target)));
     if (signX < 0) {
         result = -result;
     }
@@ -5326,23 +5358,23 @@ std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& ses
         return std::bit_cast<std::uint32_t>(result);
     }
     const std::int32_t signY =
-        (session.WorldScene().map.crypt->playerY - static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetY));
-    result = (session.WorldScene().map.crypt->playerY - static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetY));
+        (session.WorldScene().map.crypt->playerY - static_cast<std::int32_t>(FieldTargetY(session, target)));
+    result = (session.WorldScene().map.crypt->playerY - static_cast<std::int32_t>(FieldTargetY(session, target)));
     if (signY < 0) {
         result = -result;
     }
     if (result > 1) {
         return std::bit_cast<std::uint32_t>(result);
     }
-    const std::int32_t targetY = session.WorldScene().movement.cursorTargetY;
-    const std::int32_t targetX = session.WorldScene().movement.cursorTargetX;
+    const std::int32_t targetY = FieldTargetY(session, target);
+    const std::int32_t targetX = FieldTargetX(session, target);
     result = HasWorldObjectAt_4450D0(session, targetX, targetY, 7);
     if (result == 0) {
         return 0;
     }
     const std::int32_t deltaX =
-        (static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetX) - session.WorldScene().map.crypt->playerX);
-    const std::int32_t secondTargetY = session.WorldScene().movement.cursorTargetY;
+        (static_cast<std::int32_t>(FieldTargetX(session, target)) - session.WorldScene().map.crypt->playerX);
+    const std::int32_t secondTargetY = FieldTargetY(session, target);
     const float differenceX = static_cast<float>(deltaX);
     const std::int32_t deltaY =
         (static_cast<std::int32_t>(secondTargetY) - session.WorldScene().map.crypt->playerY);
@@ -5355,14 +5387,22 @@ std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& ses
     }
     const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
-    static_cast<void>(session.Connection().SendPositionDirectionInteraction(x, y, direction));
+    const auto queued = session.Connection().SendPositionDirectionInteraction(x, y, direction);
+    if (sendResult != nullptr) *sendResult = queued;
     const std::uint64_t sentAt = platform::ReadTickCount64();
     session.WorldScene().lastAdjacentInteractionTick = sentAt;
     return static_cast<std::uint32_t>(sentAt);
 }
 
+// 原函数：0x0051B3E0。
+std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& session)
+{
+    return RequestAdjacentWorldInteractionAt(session, nullptr, nullptr);
+}
+
 // 原函数：0x0046B370。
-void TurnPlayerTowardCursorTarget_46B370(session::ClientSession& session)
+static void TurnPlayerTowardMapTarget(session::ClientSession& session,
+    const FieldTarget* target, network::SendResult* sendResult)
 {
     if (session.WorldScene().player->action == nullptr) {
         return;
@@ -5376,13 +5416,13 @@ void TurnPlayerTowardCursorTarget_46B370(session::ClientSession& session)
         || session.WorldScene().movement.movementAndFacingBlocked != 0 || session.WorldScene().movement.inputBlocked != 0) {
         return;
     }
-    if ((session.WorldScene().map.crypt->playerX == static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetX))
-        && (session.WorldScene().map.crypt->playerY == static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetY))) {
+    if ((session.WorldScene().map.crypt->playerX == static_cast<std::int32_t>(FieldTargetX(session, target)))
+        && (session.WorldScene().map.crypt->playerY == static_cast<std::int32_t>(FieldTargetY(session, target)))) {
         return;
     }
     const std::int32_t deltaX =
-        (static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetX) - session.WorldScene().map.crypt->playerX);
-    const std::int32_t targetY = session.WorldScene().movement.cursorTargetY;
+        (static_cast<std::int32_t>(FieldTargetX(session, target)) - session.WorldScene().map.crypt->playerX);
+    const std::int32_t targetY = FieldTargetY(session, target);
     const float differenceX = static_cast<float>(deltaX);
     const std::int32_t deltaY =
         (static_cast<std::int32_t>(targetY) - session.WorldScene().map.crypt->playerY);
@@ -5400,8 +5440,101 @@ void TurnPlayerTowardCursorTarget_46B370(session::ClientSession& session)
     };
     const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
-    static_cast<void>(SendCurrentPlayerMovementPath_50C8D0(session, x, y, text));
+    const auto queued = SendCurrentPlayerMovementPath_50C8D0(session, x, y, text);
+    if (sendResult != nullptr) *sendResult = queued;
     session.WorldScene().lastCursorFacingRequestTick = platform::ReadTickCount64();
+}
+
+void TurnPlayerTowardCursorTarget_46B370(session::ClientSession& session)
+{
+    TurnPlayerTowardMapTarget(session, nullptr, nullptr);
+}
+
+static void PublishMovementTarget(session::ClientSession& session, int x, int y)
+{
+    auto& scene = session.WorldScene();
+    scene.map.crypt->moveTargetX = x;
+    scene.map.crypt->moveTargetY = y;
+    scene.movement.pathRebuildPending = 1;
+}
+
+static bool FieldCommandReady(session::ClientSession& session)
+{
+    const auto& scene = session.WorldScene();
+    const auto& move = scene.movement;
+    return scene.sceneType == 9 && scene.sceneState == 3 && scene.pendingSceneType < 0
+        && scene.worldEntryRepliesPendingMask == 0 && scene.gameplayRepliesSuppressed == 0
+        && scene.map.crypt && scene.player && scene.player->action && scene.objects
+        && session.Connection().Active() && session.Connection().IoEnabled() && !session.Disconnected()
+        && !session.Tactical().Active() && ui::WindowRuntime_ReadUiGate(session) == 0
+        && (ReadPlayerActionFlagsByte(session) & 0x80u) == 0
+        && (scene.partyActive == 0 || (ReadPlayerFlags18A(session) & 0x100u) != 0)
+        && scene.npcDialog.type == -1 && scene.logoutToTownPending == 0
+        && scene.map.waitingForRectangleData == 0 && scene.map.crypt->coordinateSyncPending.Peek() == 0
+        && move.movementAndFacingBlocked == 0 && move.inputBlocked == 0 && move.continuousMovementActive == 0
+        && move.transitionRequestPending == 0 && move.directionalTransitionPending == 0
+        && move.pathRebuildPending == 0 && move.pathCount == 0 && move.pendingDirectionCount == 0
+        && std::bit_cast<float>(scene.map.movementStepXBits) == 0.0F
+        && std::bit_cast<float>(scene.map.movementStepYBits) == 0.0F;
+}
+
+static FieldRequestResult FieldSendResult(network::SendResult result)
+{
+    switch (result) {
+    case network::SendResult::Queued: return FieldRequestResult::Queued;
+    case network::SendResult::QueueFull: return FieldRequestResult::QueueFull;
+    default: return FieldRequestResult::Unavailable;
+    }
+}
+
+FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y)
+{
+    if (!FieldCommandReady(session)) return FieldRequestResult::Unavailable;
+    auto& scene = session.WorldScene();
+    const int px = scene.map.crypt->playerX.Peek();
+    const int py = scene.map.crypt->playerY.Peek();
+    const auto dx = static_cast<std::int64_t>(x) - px;
+    const auto dy = static_cast<std::int64_t>(y) - py;
+    if (x < 0 || x > INT16_MAX || y < 0 || y > INT16_MAX
+        || dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0)) return FieldRequestResult::Blocked;
+    if (scene.map.spanX <= 0 || scene.map.spanY <= 0
+        || scene.map.spanX * scene.map.spanY > static_cast<int>(scene.map.data.walkability.size())) {
+        return FieldRequestResult::Unavailable;
+    }
+    if (IsMapCellBlocked_469810(session, x, y) != 0 ||
+        (dx != 0 && dy != 0 && (IsMapCellBlocked_469810(session, px, y) != 0
+            || IsMapCellBlocked_469810(session, x, py) != 0))) return FieldRequestResult::Blocked;
+    const std::uint64_t now = platform::ReadTickCount64();
+    if (scene.movement.lastMoveTargetTick + 250u > now) return FieldRequestResult::Throttled;
+    scene.movement.lastMoveTargetTick = now;
+    PublishMovementTarget(session, x, y);
+    return FieldRequestResult::Queued;
+}
+
+FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc)
+{
+    if (direction < 0 || direction >= static_cast<int>(gDirectionDeltas55D9DC.size())
+        || !FieldCommandReady(session)) return FieldRequestResult::Unavailable;
+    auto& scene = session.WorldScene();
+    const auto delta = gDirectionDeltas55D9DC[static_cast<std::size_t>(direction)];
+    const FieldTarget target{scene.map.crypt->playerX.Peek() + delta.x, scene.map.crypt->playerY.Peek() + delta.y};
+    const bool alreadyFacing = scene.player->action->direction == direction;
+    const std::uint64_t now = platform::ReadTickCount64();
+    if (activateNpc) {
+        if (HasWorldObjectAt_4450D0(session, target.x, target.y, 7) == 0) return FieldRequestResult::NoNpc;
+        if (scene.lastAdjacentInteractionTick + 500u >= now) return FieldRequestResult::Throttled;
+    }
+    if (!alreadyFacing || activateNpc) {
+        if (scene.lastCursorFacingRequestTick + 500u >= now) return FieldRequestResult::Throttled;
+        auto result = network::SendResult::Unavailable;
+        TurnPlayerTowardMapTarget(session, &target, &result);
+        if (!activateNpc || result != network::SendResult::Queued) return FieldSendResult(result);
+    } else if (!activateNpc) {
+        return FieldRequestResult::Applied;
+    }
+    auto result = network::SendResult::Unavailable;
+    static_cast<void>(RequestAdjacentWorldInteractionAt(session, &target, &result));
+    return FieldSendResult(result);
 }
 
 // 原函数：0x00469C90。
@@ -5472,9 +5605,9 @@ std::uint8_t UpdateWorldMapInputAndMovement_469C90(session::ClientSession& sessi
             if (session.WorldScene().movement.lastMoveTargetTick + 250u <= now) {
                 // 单次路径先发布tick，再采X；两个临时量的载荷写序也不同。
                 session.WorldScene().movement.lastMoveTargetTick = platform::ReadTickCount64();
-                session.WorldScene().map.crypt->moveTargetX = static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetX);
-                session.WorldScene().map.crypt->moveTargetY = static_cast<std::int32_t>(session.WorldScene().movement.cursorTargetY);
-                session.WorldScene().movement.pathRebuildPending = 1;
+                const int x = session.WorldScene().movement.cursorTargetX;
+                const int y = session.WorldScene().movement.cursorTargetY;
+                PublishMovementTarget(session, x, y);
             }
         }
     }
@@ -8793,6 +8926,7 @@ void HandlePlayerSecondaryStatsReply_509BA0(cg::network::CgConnection& connectio
         &connection.Owner().WorldScene().player->valuesBC[4], &connection.Owner().WorldScene().player->valuesBC[5],
         &connection.Owner().WorldScene().player->value104, &connection.Owner().WorldScene().player->valueF4,
     }};
+    if((flags&0x7e1u)!=0)tactical::InvalidateStatusResistances(connection.Owner());
     std::uint32_t bit = 2;
     for (std::int32_t* const target : firstTargets) {
         if ((flags & (bit | 1u)) != 0) {
@@ -8856,6 +8990,12 @@ void HandlePlayerProfessionReply_509E30(cg::network::CgConnection& connection, c
         (connection.Owner().WorldScene().playerSkills.valueF633E8 & 0xFFFFFF00u) | static_cast<std::uint8_t>(value);
     input::UnescapeLegacyTextAndNotify_52D2F0(text);
     connection.Owner().WorldScene().playerSkills.jobName = cg::text::FromGbkWide(std::strlen(text) < 24 ? text : kUnknownText554590);
+    // 同名的称号也可能属于另一条职业线。转职后作废旧摘要及在途请求，等新的属性回执。
+    auto& protocol = connection.Owner().TacticalProtocol();
+    if (protocol.capability >= tactical::kProfessionCraftCapability4) {
+        protocol.statusResistances.profession.reset();
+        tactical::InvalidateStatusResistances(connection.Owner());
+    }
 }
 
 std::uint16_t ReadSkillPairUsed(session::ClientSession& session, const std::int8_t pairIndex)
@@ -9113,6 +9253,8 @@ void HandleFullPlayerInventoryReply_50BFD0(cg::network::CgConnection& connection
             ui::detail::WindowTrade_CopyOwnItem(connection.Owner(), 1, index - 8);
         }
     }
+    tactical::InvalidateStatusResistances(connection.Owner());
+    arcane::MarkInventoryDirty(connection.Owner());
 }
 
 // 原函数：0x0050C260。
@@ -9133,6 +9275,7 @@ void HandlePlayerInventoryUpdatesReply_50C260(cg::network::CgConnection& connect
         input::UnescapeLegacyTextAndNotify_52D2F0(name);
         // 无效槽只跳过本条写入，仍按原字段步长读取后续条目。
         if (index >= 0 && static_cast<std::size_t>(index) < connection.Owner().WorldScene().playerItems.size()) {
+            if (index < 8) tactical::InvalidateStatusResistances(connection.Owner());
             if (std::strlen(name) == 0) {
                 connection.Owner().WorldScene().playerItems[index].used = 0;
             } else {
@@ -9148,6 +9291,7 @@ void HandlePlayerInventoryUpdatesReply_50C260(cg::network::CgConnection& connect
         static_cast<void>(ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index));
         status = network::ExtractDelimitedField_52CED0(payload, '|', field + 1, 255, name);
     }
+    arcane::MarkInventoryDirty(connection.Owner());
 }
 
 // 原函数：0x0051B5F0。
@@ -9223,6 +9367,8 @@ void SwapPlayerOrPetItemSlots_51B630(
     const PlayerItemRecord temporary = *first;
     *first = *second;
     *second = temporary;
+    if (firstGroup != 0 || secondGroup != 0 || firstIndex < 8 || secondIndex < 8)
+        tactical::InvalidateStatusResistances(session);
 }
 
 // 原函数：0x0052E180。
@@ -9276,6 +9422,7 @@ void HandlePetInventoryUpdatesReply_510150(cg::network::CgConnection& connection
         }
         input::UnescapeLegacyTextAndNotify_52D2F0(name);
         PlayerItemRecord& record = (*connection.Owner().WorldScene().petRecords)[petIndex].items6E4[index];
+        tactical::InvalidateStatusResistances(connection.Owner());
         if (std::strlen(name) == 0) {
             record.used = 0;
             record.name.clear();
@@ -9329,6 +9476,7 @@ void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, co
     const auto flags = static_cast<std::uint32_t>(
         network::ParseDelimitedBase62_52D0D0(payload, '|', 1));
     PetRuntimeRecord& record = (*connection.Owner().WorldScene().petRecords)[index];
+    if(flags==0 || (flags&1u)!=0 || record.used==0)tactical::InvalidateStatusResistances(connection.Owner());
     std::int32_t field = 2;
     if (flags == 0) {
         record.ClearRaw();
@@ -9427,6 +9575,7 @@ void HandlePetSecondaryStatsReply_50AC20(cg::network::CgConnection& connection, 
     const auto flags = static_cast<std::uint32_t>(
         network::ParseDelimitedBase62_52D0D0(payload, '|', 1));
     PetRuntimeRecord& record = (*connection.Owner().WorldScene().petRecords)[index];
+    if(flags==0 || (flags&0xfc01u)!=0 || record.used==0)tactical::InvalidateStatusResistances(connection.Owner());
     if (flags == 0) {
         record.used = 0;
         record.name6AC.clear();
@@ -9989,8 +10138,8 @@ std::int32_t __cdecl HandleMapRectangleDataReply_509100(cg::network::CgConnectio
         hitText, ',', 1, 99, field));
     hit[0] = static_cast<std::uint16_t>(network::Base62Decode_52D050(field));
 
+    std::size_t item = 1;
     if (firstStatus != 1) {
-        std::size_t item = 1;
         std::int32_t ordinal = 2;
         std::int32_t status;
         do {
@@ -10011,8 +10160,13 @@ std::int32_t __cdecl HandleMapRectangleDataReply_509100(cg::network::CgConnectio
         } while (status != 1);
     }
 
-    static_cast<void>(detail::WriteMapCacheRectangle_4688A0(connection.Owner(),
-        mapId, floor, xStart, yStart, xEnd, yEnd, tile, obj, hit));
+    const auto written = detail::WriteMapCacheRectangle_4688A0(connection.Owner(),
+        mapId, floor, xStart, yStart, xEnd, yEnd, tile, obj, hit);
+    // 局部帧中的两个 WORD 区各有 0x1000 字节，跨区的数据只交给原处理流程。
+    if (written == 0 && item <= (tileTextOffset - tileOffset) / sizeof(std::uint16_t)) {
+        detail::PrefetchMapEntryRectangle(connection.Owner(), mapId, floor, xStart, yStart, xEnd, yEnd,
+            {tile, item}, {obj, item});
+    }
     if ((connection.Owner().WorldScene().map.waitingForRectangleData != 0 || connection.Owner().WorldScene().mapRectangleRequestPending != 0)
         && connection.Owner().WorldScene().map.floor == floor) {
         detail::InvalidateMapDrawPosition_4691D0(connection.Owner());

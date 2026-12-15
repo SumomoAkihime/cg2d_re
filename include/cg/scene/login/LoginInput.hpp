@@ -89,4 +89,15 @@ std::int32_t ProcessCapability4Input_464E30(network::CgConnection& connection);
 // 原 sub_45CA20@[0x45CA20,0x45CDF6)：登录输入与两个提交控件控制器。
 std::int32_t ProcessLoginInput_45CA20(network::CgConnection& connection, std::int32_t mode);
 
+// MCP使用原账号页与转场；凭据只供当次调用校验。
+bool InitialLoginFormReady(network::CgConnection& connection);
+bool SubmitInitialLoginForm(network::CgConnection& connection, std::wstring_view account, std::wstring_view password);
+
+namespace detail {
+
+enum class InitialLoginPage { Mode, Outer, Capability3, Capability4 };
+bool CompleteInitialLoginForm(network::CgConnection& connection, InitialLoginPage page, bool saveCredentials);
+
+} // namespace detail
+
 } // namespace cg::login

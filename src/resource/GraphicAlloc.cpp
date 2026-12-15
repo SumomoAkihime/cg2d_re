@@ -3,6 +3,7 @@
 
 
 #include "cg/resource/AnimationRuntime.hpp"
+#include "cg/resource/BinInput.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/resource/ResourcePaths.hpp"
 #include "../render/GraphicDxCacheState.hpp"
@@ -20,16 +21,19 @@ std::int32_t GraphicAlloc_4574E0()
 {
     gAlbumEntryLimit_D2D5FC = 0x3C0;
     try {
-        gGraphicInfo.Retain(0);
-        for (std::int32_t mapNo = 1; mapNo < gGraphicMapNoCapacity; ++mapNo) {
-            if (gGraphicMapNoIndex[mapNo] != 0) {
-                gGraphicInfo.Retain(static_cast<std::uint32_t>(gGraphicMapNoIndex[mapNo]));
+        // 运行包已按最终命中、场景图号、动画和挂点编译为同序保留集合。
+        if (!RuntimePackMounted()) {
+            gGraphicInfo.Retain(0);
+            for (std::int32_t mapNo = 1; mapNo < gGraphicMapNoCapacity; ++mapNo) {
+                if (gGraphicMapNoIndex[mapNo] != 0) {
+                    gGraphicInfo.Retain(static_cast<std::uint32_t>(gGraphicMapNoIndex[mapNo]));
+                }
             }
+            if (!animation::RetainAnimationGraphicReferences()) {
+                return 0;
+            }
+            gGraphicInfo.Compact();
         }
-        if (!animation::RetainAnimationGraphicReferences()) {
-            return 0;
-        }
-        gGraphicInfo.Compact();
         std::unique_ptr<render::GraphicDxCache> dxCache(
             new (std::nothrow) render::GraphicDxCache(gMaxGraphicCount));
         if (!dxCache || !dxCache->IsAllocated()) {

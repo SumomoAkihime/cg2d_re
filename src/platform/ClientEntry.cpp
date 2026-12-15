@@ -503,16 +503,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previousInstance, LPWSTR comma
 {
     using namespace cg::platform;
     LaunchResult launch = LaunchResult::Failed;
+    std::wstring automationPipeName;
+    bool validAutomationOption = true;
     try {
         launch = PrepareLaunchCommandLine(commandLine, showCommand);
+        if (launch == LaunchResult::RunClient) {
+            validAutomationOption = ConsumeClientAutomationPipeName(automationPipeName);
+        }
     } catch (...) {
         // 交接资源由各自owner回收；错误提示不输出参数正文。
+        launch = LaunchResult::Failed;
     }
     if (launch != LaunchResult::RunClient) {
         if (launch == LaunchResult::Failed) {
             MessageBoxW(nullptr, L"启动参数交接失败，客户端未启动。", L"确认", MB_OK | MB_ICONERROR);
         }
         return launch == LaunchResult::SenderComplete ? 0 : 1;
+    }
+    if (!validAutomationOption) {
+        MessageBoxW(nullptr, L"MCP 管道参数无效。请仅提供一个 --mcp-pipe=NAME 独立参数。", L"确认", MB_OK | MB_ICONERROR);
+        return 1;
     }
     static_cast<void>(ReadTickCount64()); // CTM01：在入口建立统一启动计时基线。
 
@@ -569,7 +579,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previousInstance, LPWSTR comma
             goto END;
         }
         InitializeWindow(session);
-        MainLoop(session);
+        MainLoop(session, automationPipeName);
     }
     END:
     VM_LIGHT_END

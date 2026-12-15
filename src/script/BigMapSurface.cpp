@@ -3,6 +3,7 @@
 #include "../world/WorldMapState.hpp"
 #include "cg/world/SceneState.hpp"
 #include "cg/render/Palette.hpp"
+#include "cg/resource/BinInput.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/platform/MainLoop.hpp"
 
@@ -69,12 +70,17 @@ struct BigMapSurface::State {
     static std::string ResourceStamp() {
         std::string result;
         Append(result, resource::gMaxGraphicCount);
-        // 只读元数据，不计算文件摘要；顺序保留后组覆盖语义。
+        // 包摘要标识内容，另保留窗口过滤后的实际路径和槽位顺序。
+        const auto& packStamp = resource::BinPackStamp();
+        result.append(packStamp);
         for (std::size_t i = 0; i < resource::gBinLoaderGroupCount; ++i) {
             for (const wchar_t* name : {resource::gGraphicPaths[i], resource::gGraphicInfoPaths[i]}) {
                 const std::wstring_view nameText(name ? name : L"");
                 result.append(reinterpret_cast<const char*>(nameText.data()), nameText.size() * sizeof(wchar_t));
                 Append(result, wchar_t{});
+                if (!packStamp.empty()) {
+                    continue;
+                }
                 std::error_code error;
                 const std::filesystem::path path(nameText);
                 const auto size = std::filesystem::file_size(path, error);

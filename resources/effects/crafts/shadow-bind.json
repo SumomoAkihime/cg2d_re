@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "id": 97014,
+  "label": "缚影咒",
+  "duration": 1160,
+  "impact": 610,
+  "title": [20, 365],
+  "motion": [
+    {"at": 0, "forward": 0, "side": 0, "lift": 0, "pose": "ready"},
+    {"at": 168, "forward": 0, "side": 0, "lift": 0, "pose": "cast"},
+    {"at": 609, "forward": 0, "side": 0, "lift": 0, "pose": "cast"},
+    {"at": 811, "forward": 0, "side": 0, "lift": 0, "pose": "idle"},
+    {"at": 1160, "forward": 0, "side": 0, "lift": 0, "pose": "idle"}
+  ],
+  "shots": [
+    {"at": 0, "anchor": "origin", "zoom": 1, "shake": 0},
+    {"at": 162, "anchor": "actor", "zoom": 1.07, "shake": 0},
+    {"at": 427, "anchor": "target", "zoom": 0.93, "shake": 0},
+    {"at": 623, "anchor": "group", "zoom": 0.96, "shake": 0},
+    {"at": 968, "anchor": "group", "zoom": 0.99, "shake": 0},
+    {"at": 1160, "anchor": "group", "zoom": 0.99, "shake": 0}
+  ],
+  "cues": [
+    {"begin": 22, "end": 345, "shape": "charge", "anchor": "actor", "trigger": "always", "count": 8, "size": 33, "angle": 0, "color": "D29E7DFF"},
+    {"begin": 274, "end": 871, "shape": "sigil", "anchor": "target", "trigger": "always", "count": 1, "size": 61, "angle": 0, "color": "E79169EF"},
+    {"begin": 610, "end": 1138, "shape": "bind", "anchor": "triggers", "trigger": "always", "count": 3, "size": 24, "angle": 0, "color": "EC985EFA"}
+  ],
+  "sounds": [
+    {"at": 80, "id": 260, "anchor": "actor", "trigger": "always"},
+    {"at": 333, "id": 110, "anchor": "target", "trigger": "always"},
+    {"at": 610, "id": 262, "anchor": "triggers", "trigger": "always"}
+  ]
+}

@@ -311,7 +311,8 @@ std::int32_t DrawZoomedGraphic(
     if (pendingIndex >= 0) {
         auto& item = gGraphicQueue.pending.records[pendingIndex];
         item.imageNo = graphicIndex;
-        item.value4 = std::bit_cast<std::int32_t>(zoom);
+        // value4 沿用入队时的 0，战棋图块的命中检测由战棋视图处理。
+        item.reference.zoom = zoom;
         item.batchType = turnTile ? GraphicBatch_TurnedTile : GraphicBatch_ZoomedGraphic;
     }
     return pendingIndex;

@@ -10,6 +10,7 @@
 #include "../ui/WindowRuntimeState.hpp"
 
 #include "cg/resource/AnimationRuntime.hpp"
+#include "cg/resource/BinInput.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
@@ -36,6 +37,7 @@
 #include <string>
 #include <cstdio> // 原格式化／扫描接口：0x0053B304；直接沿MSVC CRT。
 #include <random>
+#include <new>
 
 namespace cg::platform {
 namespace initialization_detail {
@@ -222,17 +224,18 @@ int InitializeClient_4576B0(session::ClientSession& session)
             resource::gAnimePaths, resource::gAnimeInfoPaths) != 0) {
         resource::CloseGraphicFiles();
         resource::FreePrimaryGraphicResourceTables_457670();
-        ShowWideMessage(L"Anime.bin 读取错误", kConfirmCaption, kErrorMessageFlags);
+        ShowWideMessage(L"动画资源读取错误", kConfirmCaption, kErrorMessageFlags);
         return 0;
     }
-    resource::animation::CoordLoadInit_45C040(
+    const bool coordinatesReady = resource::animation::CoordLoadInit_45C040(
         resource::gCoordinatePaths, resource::gCoordinateInfoPaths);
     cg::yobi::RetainSceneEffectGraphicReferences();
-    if (resource::GraphicAlloc_4574E0() == 0) {
+    if (!coordinatesReady || resource::GraphicAlloc_4574E0() == 0) {
         resource::animation::AnimeUnload_45BEF0();
         resource::CloseGraphicFiles();
         resource::FreePrimaryGraphicResourceTables_457670();
-        ShowWideMessage(L"资源引用整理或配置失败", kConfirmCaption, kErrorMessageFlags);
+        ShowWideMessage(coordinatesReady ? L"资源引用整理或配置失败" : L"资源包坐标读取错误",
+            kConfirmCaption, kErrorMessageFlags);
         return 0;
     }
     static_cast<void>(render::InvalidateGraphicRefs_523350());
@@ -270,6 +273,10 @@ int InitializeClient_4576B0(session::ClientSession& session)
 
     login::detail::AppendSystemLog_44B5C0(L"initAutoMapColor Start");
     static_cast<void>(resource::LoadAutoMapColor_45A130(resource::gGraphicInfoPaths));
+    if (resource::BinPackFailed()) {
+        ShowWideMessage(L"资源包读取失败，请校验当前资源包。", kConfirmCaption, kErrorMessageFlags);
+        return 0;
+    }
     login::detail::AppendSystemLog_44B5C0(L"t_music_init Start");
     static_cast<void>(audio::InitializeAudio_5241A0(session));
     static_cast<void>(cg::audio::InitializeMusic_454C30(session, gLegacyWindow));
@@ -289,20 +296,25 @@ int InitializeClient_4576B0(session::ClientSession& session)
     return script::InitializeLua(session) ? 1 : 0;
 }
 
-static bool InitializeAdditionalClientSession(session::ClientSession& session)
+static bool InitializeAdditionalClientSession(session::ClientSession& session, const wchar_t*& failure)
 {
+    failure = L"S02 会话数据初始化失败";
     InitializeAdditionalSessionStorage(session);
+    failure = L"S03 登录存档读取失败";
     if (login::detail::InitializeSavedState_533300(session) == 0) {
         return false;
     }
+    failure = L"S04 窗口布局初始化失败";
     ui::InitializeSessionWindowLayout(session);
     world::CenterBattleLayoutToWindow(session);
     static_cast<void>(world::InitializeRotationTable_46FB20(session));
     static_cast<void>(ResetLegacyMouseState_506870(session));
     static_cast<void>(cg::yobi::InitializeYobiActionList_404A40(session));
+    failure = L"S05 输入法上下文创建失败";
     if (InitializeIme_458FD0(session) != 0) {
         return false;
     }
+    failure = L"S06 输入与音效初始化失败";
     static_cast<void>(login::detail::RestoreSessionSavedInputContexts(session));
     audio::InitializeSessionSoundRequests(session);
     static_cast<void>(audio::ResetSpatialSoundSources_52CD40(session));
@@ -311,20 +323,27 @@ static bool InitializeAdditionalClientSession(session::ClientSession& session)
     session.WorldScene().sceneState = 0;
     session.WorldScene().pendingSceneType = -1;
     static_cast<void>(ui::detail::WindowRuntime_Initialize(session));
+    failure = L"S07 脚本初始化失败";
     return script::InitializeLua(session);
 }
 
-std::uint64_t CreateClientSession()
+std::uint64_t CreateClientSession(const bool reportFailure)
 {
     auto& host = session::GetClientHost();
+    const wchar_t* failure = L"S01 会话创建失败";
     std::uint64_t createdId = 0;
     try {
         auto& entry = host.AddSession();
         createdId = entry.id;
-        if (InitializeAdditionalClientSession(entry.session) && host.SelectSession(createdId)) {
-            entry.initialized = true;
-            return createdId;
+        if (InitializeAdditionalClientSession(entry.session, failure)) {
+            failure = L"S08 输入法切换失败，请结束当前输入或切换英文输入法后重试";
+            if (host.SelectSession(createdId)) {
+                entry.initialized = true;
+                return createdId;
+            }
         }
+    } catch (const std::bad_alloc&) {
+        failure = L"S09 内存分配失败";
     } catch (...) {
         // 仅回收本次已发布的条目；AddSession自身负责构造失败的未发布前缀。
     }
@@ -332,7 +351,11 @@ std::uint64_t CreateClientSession()
         ShutdownSessionRuntime(*failed, false);
         static_cast<void>(host.RemoveSession(createdId));
     }
-    ShowWideMessage(L"新增会话失败。", kConfirmCaption, kErrorMessageFlags);
+    // 只记录固定阶段，不落盘账号、输入内容或第三方异常原文。
+    try { login::detail::AppendSystemLog_44B5C0(failure); } catch (...) {}
+    if (reportFailure) {
+        ShowWideMessage(failure, L"新增会话失败", kErrorMessageFlags);
+    }
     return 0;
 }
 

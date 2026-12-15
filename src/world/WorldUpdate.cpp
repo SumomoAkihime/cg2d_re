@@ -46,6 +46,46 @@
 
 namespace cg::world {
 
+static void AcknowledgeDisconnectDialog(DisconnectDialogState& dialog)
+{
+    cg::yobi::MarkDeath(dialog.action);
+    dialog.action = nullptr;
+}
+
+static void ReturnToServerSelectionAfterDisconnect(session::ClientSession& session)
+{
+    cg::login::detail::SaveCurrentClientPreferences_520160(session.Connection());
+    detail::DestroyPlayerMapPresence_519D50(session);
+    detail::ResetWorldObjectTable_446470(session);
+    session.Connection().Shutdown();
+    session.Connection().DisconnectState() = 0;
+    const std::int32_t capability = resource::ProbePaletteCapability_45C970();
+    const std::int32_t paletteIndex = capability == 3 ? 27 : 0;
+    render::gPaletteCapability = capability;
+    render::SelectSessionPalette(session, paletteIndex, 0);
+    SetCurrentSceneType(session, 2);
+    cg::yobi::YobiClearUp_404D30(session);
+    session.Connection().DisconnectState() = 0;
+}
+
+bool DisconnectNoticeReady(session::ClientSession& session)
+{
+    const auto& scene = session.WorldScene();
+    auto* const action = scene.disconnectDialog.action;
+    return scene.sceneType == 11 && scene.sceneState == 2 && scene.pendingSceneType < 0
+        && session.Disconnected() && !session.Connection().IoEnabled()
+        && session.Connection().DisconnectState() == 2
+        && action && cg::yobi::IsYobiActionReady(action, 1);
+}
+
+bool ConfirmDisconnectNotice(session::ClientSession& session)
+{
+    if (!DisconnectNoticeReady(session)) return false;
+    AcknowledgeDisconnectDialog(session.WorldScene().disconnectDialog);
+    ReturnToServerSelectionAfterDisconnect(session);
+    return true;
+}
+
 // 原 [0x51C430,0x51C726)，188 条指令、13 项主分发表和 5 项次分发表。
 void Update(session::ClientSession& session)
 {
@@ -172,6 +212,7 @@ void Update(session::ClientSession& session)
         if (tactical::DrawTacticalBattle(session)) { return; }
         detail::DrawNormalScene_51C7D0(session);
         tactical::DrawTacticalReturnOverlay(session);
+        tactical::DrawWorldRecoveryVisual(session);
         return;
     case 10:
         detail::DrawBattleScene_43CBB0(session);
@@ -202,18 +243,7 @@ void Update(session::ClientSession& session)
         if (detail::UpdateDisconnectDialog_455C90(session) == 0) {
             goto sceneSixTail;
         }
-        cg::login::detail::SaveCurrentClientPreferences_520160(session.Connection());
-        detail::DestroyPlayerMapPresence_519D50(session);
-        detail::ResetWorldObjectTable_446470(session);
-        session.Connection().Shutdown();
-        session.Connection().DisconnectState() = 0;
-        const std::int32_t capability = resource::ProbePaletteCapability_45C970();
-        const std::int32_t paletteIndex = capability == 3 ? 27 : 0;
-        render::gPaletteCapability = capability;
-        render::SelectSessionPalette(session, paletteIndex, 0);
-        SetCurrentSceneType(session, 2);
-        cg::yobi::YobiClearUp_404D30(session);
-        session.Connection().DisconnectState() = 0;
+        ReturnToServerSelectionAfterDisconnect(session);
         return;
     }
     case 12:
@@ -295,8 +325,7 @@ std::int32_t UpdateDisconnectDialog_455C90(session::ClientSession& session)
         left, top, right, bottom, -1) != 0;
     if (hovered
         && (static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(session)) & 1U) != 0) {
-        cg::yobi::MarkDeath(dialog.action);
-        dialog.action = nullptr;
+        AcknowledgeDisconnectDialog(dialog);
         clicked = 1;
     }
 
