@@ -1422,6 +1422,8 @@ Node Ui(session::ClientSession& session)
     resolution["width"] = Integer(platform::gWindowWidth);
     resolution["height"] = Integer(platform::gWindowHeight);
     result["resolution"] = resolution;
+    result["input_width"] = Integer(platform::gWindowWidth);
+    result["input_height"] = Integer(platform::gWindowHeight);
     if (const auto notice = character_select::CharacterEntryNotice(session.Connection()); !notice.empty()) {
         auto prompt = Object();
         prompt["ready"] = Boolean(character_select::CharacterEntryNoticeReady(session.Connection()));
@@ -1493,9 +1495,26 @@ Node Ui(session::ClientSession& session)
     return result;
 }
 
-Node CaptureFrame(const bool currentFrameReady)
+FrameCaptureOptions CaptureOptions(const Node& arguments)
 {
-    auto frame = currentFrameReady ? CaptureGameFrame() : FrameCaptureResult{};
+    Keys(arguments, {"scope", "region"});
+    FrameCaptureOptions options;
+    if (const auto scope = arguments["scope"]) {
+        if (Text(scope) == "window") options.scope = FrameCaptureScope::window;
+        else if (Text(scope) != "game") throw InvalidArgument{};
+    }
+    if (const auto region = arguments["region"]) {
+        Keys(region, {"x", "y", "width", "height"});
+        options.region = FrameCaptureRectangle{Int(region["x"], 0, 16383), Int(region["y"], 0, 16383),
+            Int(region["width"], 1, 16384), Int(region["height"], 1, 16384)};
+    }
+    return options;
+}
+
+Node CaptureFrame(const Node& arguments, const bool currentFrameReady)
+{
+    const auto options = CaptureOptions(arguments);
+    auto frame = currentFrameReady ? CaptureGameFrame(options) : FrameCaptureResult{};
     if (frame.status == FrameCaptureStatus::unavailable) {
         return Failure("FRAME_UNAVAILABLE", "当前会话本轮没有可读取的完整游戏帧。");
     }
@@ -1503,7 +1522,10 @@ Node CaptureFrame(const bool currentFrameReady)
         return Failure("FRAME_ENCODING_FAILED", "无法在内存中编码游戏画面的 PNG 图像。");
     }
     if (frame.status == FrameCaptureStatus::tooLarge) {
-        return Failure("FRAME_TOO_LARGE", "原尺寸 PNG 的 Base64 编码超出管道响应大小限制。");
+        return Failure("FRAME_TOO_LARGE", "PNG 超出管道响应大小限制。可指定 region 截取较小区域。");
+    }
+    if (frame.status == FrameCaptureStatus::invalidRegion) {
+        return Failure("FRAME_REGION_OUT_OF_BOUNDS", "截图区域超出原始画面边界。");
     }
 
     auto result = Success();
@@ -1511,8 +1533,17 @@ Node CaptureFrame(const bool currentFrameReady)
     result["image_base64"] = String(std::move(frame.imageBase64));
     result["width"] = Integer(frame.width);
     result["height"] = Integer(frame.height);
-    result["source_width"] = Integer(frame.width);
-    result["source_height"] = Integer(frame.height);
+    result["scope"] = String(options.scope == FrameCaptureScope::window ? "window" : "game");
+    result["source_width"] = Integer(frame.sourceWidth);
+    result["source_height"] = Integer(frame.sourceHeight);
+    result["origin_x"] = Integer(options.region ? options.region->x : 0);
+    result["origin_y"] = Integer(options.region ? options.region->y : 0);
+    auto viewport = Object();
+    viewport["x"] = Integer(frame.gameViewport.x);
+    viewport["y"] = Integer(frame.gameViewport.y);
+    viewport["width"] = Integer(frame.gameViewport.width);
+    viewport["height"] = Integer(frame.gameViewport.height);
+    result["game_viewport"] = viewport;
     return result;
 }
 
@@ -1541,15 +1572,7 @@ Node CloseClient(session::ClientSession& session)
     }
     for (auto& entry : host.Sessions()) {
         if (!entry.initialized) continue;
-        auto& candidate = entry.session;
-        const auto& scene = candidate.WorldScene();
-        const auto& request = candidate.Connection().LoginRequests();
-        const bool loginScene = scene.sceneType == 1 || (scene.sceneType == 2 && scene.sceneState == 1);
-        if (!loginScene || scene.pendingSceneType >= 0 || request.status != 0
-            || (request.autoLoginPending && request.autoLoginCharacterSlot >= 0)
-            || (scene.player && scene.player->action) || scene.worldEntryRepliesPendingMask != 0
-            || scene.logoutToTownPending != 0 || scene.battle.entryPending != 0
-            || candidate.Tactical().Active() || candidate.Tactical().view) {
+        if (!CanCloseSession(entry.session)) {
             return Failure("CLIENT_BUSY", "至少一个会话尚未退出角色或仍在处理请求。请先正常登出。");
         }
     }
@@ -1565,13 +1588,138 @@ Node CloseClient(session::ClientSession& session)
 
 } // namespace
 
+bool CanCloseSession(session::ClientSession& session)
+{
+    const auto& scene = session.WorldScene();
+    const auto& request = session.Connection().LoginRequests();
+    const bool loginScene = scene.sceneType == 1 || (scene.sceneType == 2 && scene.sceneState == 1);
+    return loginScene && scene.pendingSceneType < 0 && request.status == 0
+        && (!request.autoLoginPending || request.autoLoginCharacterSlot < 0)
+        && (!scene.player || !scene.player->action) && scene.worldEntryRepliesPendingMask == 0
+        && scene.logoutToTownPending == 0 && scene.battle.entryPending == 0
+        && !session.Tactical().Active() && !session.Tactical().view;
+}
+
+bool IsUiInputMethod(const std::string_view method) noexcept
+{
+    return method == "ui.mouse" || method == "ui.key" || method == "ui.text";
+}
+
+namespace {
+
+std::uint8_t VirtualKey(std::string_view key)
+{
+    static constexpr std::pair<std::string_view, std::uint8_t> names[] = {
+        {"ArrowLeft", VK_LEFT}, {"ArrowRight", VK_RIGHT}, {"ArrowUp", VK_UP}, {"ArrowDown", VK_DOWN},
+        {"Left", VK_LEFT}, {"Right", VK_RIGHT}, {"Up", VK_UP}, {"Down", VK_DOWN},
+        {"Enter", VK_RETURN}, {"Escape", VK_ESCAPE}, {"Tab", VK_TAB}, {"Backspace", VK_BACK},
+        {"Delete", VK_DELETE}, {"Insert", VK_INSERT}, {"Home", VK_HOME}, {"End", VK_END},
+        {"PageUp", VK_PRIOR}, {"PageDown", VK_NEXT}, {"Space", VK_SPACE},
+        {"NumpadAdd", VK_ADD}, {"NumpadSubtract", VK_SUBTRACT}, {"NumpadMultiply", VK_MULTIPLY},
+        {"NumpadDivide", VK_DIVIDE}, {"NumpadDecimal", VK_DECIMAL},
+        {";", VK_OEM_1}, {"=", VK_OEM_PLUS}, {",", VK_OEM_COMMA}, {"-", VK_OEM_MINUS},
+        {".", VK_OEM_PERIOD}, {"/", VK_OEM_2}, {"`", VK_OEM_3}, {"[", VK_OEM_4},
+        {"\\", VK_OEM_5}, {"]", VK_OEM_6}, {"'", VK_OEM_7}, {" ", VK_SPACE},
+    };
+    if (key.size() == 1) {
+        const char unit = key.front();
+        if ((unit >= 'A' && unit <= 'Z') || (unit >= '0' && unit <= '9')) return static_cast<std::uint8_t>(unit);
+        if (unit >= 'a' && unit <= 'z') return static_cast<std::uint8_t>(unit - 'a' + 'A');
+    }
+    if (key.starts_with("F") && key.size() >= 2 && key.size() <= 3) {
+        key.remove_prefix(1);
+        int number = 0;
+        const auto parsed = std::from_chars(key.data(), key.data() + key.size(), number);
+        if (parsed.ec == std::errc{} && parsed.ptr == key.data() + key.size() && number >= 1 && number <= 12)
+            return static_cast<std::uint8_t>(VK_F1 + number - 1);
+        throw InvalidArgument{};
+    }
+    if (key.starts_with("Numpad") && key.size() == 7 && key.back() >= '0' && key.back() <= '9')
+        return static_cast<std::uint8_t>(VK_NUMPAD0 + key.back() - '0');
+    for (const auto& [name, code] : names) if (key == name) return code;
+    throw InvalidArgument{};
+}
+
+void ReadModifiers(const Node& modifiers, UiInput& input)
+{
+    if (!modifiers) return;
+    if (!modifiers.IsSequence() || modifiers.size() > input.modifiers.size()) throw InvalidArgument{};
+    for (std::size_t i = 0; i < modifiers.size(); ++i) {
+        const auto name = Text(modifiers[i]);
+        const auto key = name == "ctrl" ? VK_CONTROL : name == "shift" ? VK_SHIFT : name == "alt" ? VK_MENU : 0;
+        if (key == 0 || std::ranges::find(input.modifiers, key) != input.modifiers.end()) throw InvalidArgument{};
+        input.modifiers[i] = static_cast<std::uint8_t>(key);
+    }
+}
+
+void ReadMouseInput(const Node& arguments, UiInput& input)
+{
+    const auto action = Text(arguments["action"]);
+    if (action == "move") {
+        Keys(arguments, {"action", "x", "y", "modifiers"});
+    } else if (action == "scroll") {
+        Keys(arguments, {"action", "x", "y", "delta", "modifiers"});
+        input.action = UiInputAction::scroll;
+        input.wheelDelta = Int(arguments["delta"], -10, 10) * WHEEL_DELTA;
+        if (input.wheelDelta == 0) throw InvalidArgument{};
+    } else if (action == "drag") {
+        Keys(arguments, {"action", "x", "y", "end_x", "end_y", "button", "modifiers"});
+        input.action = UiInputAction::drag;
+        input.endX = Int(arguments["end_x"], 0, std::min(16383, platform::gWindowWidth - 1));
+        input.endY = Int(arguments["end_y"], 0, std::min(16383, platform::gWindowHeight - 1));
+    } else if (action == "click" || action == "double_click") {
+        Keys(arguments, {"action", "x", "y", "button", "modifiers"});
+        input.action = action == "click" ? UiInputAction::click : UiInputAction::doubleClick;
+    } else {
+        throw InvalidArgument{};
+    }
+    input.x = Int(arguments["x"], 0, std::min(16383, platform::gWindowWidth - 1));
+    input.y = Int(arguments["y"], 0, std::min(16383, platform::gWindowHeight - 1));
+    if (const auto button = arguments["button"]) {
+        if (Text(button) == "right") input.button = platform::AutomationMouseButton::right;
+        else if (Text(button) != "left") throw InvalidArgument{};
+    }
+    ReadModifiers(arguments["modifiers"], input);
+}
+
+} // namespace
+
+Node PrepareUiInput(const std::string_view method, const Node& arguments, UiInput& input)
+{
+    try {
+        if (method == "ui.mouse") {
+            ReadMouseInput(arguments, input);
+        } else if (method == "ui.key") {
+            Keys(arguments, {"key", "modifiers", "hold_frames"});
+            input.action = UiInputAction::key;
+            input.key = VirtualKey(Text(arguments["key"]));
+            input.holdFrames = OptionalInt(arguments["hold_frames"], 1, 1, 60);
+            ReadModifiers(arguments["modifiers"], input);
+        } else {
+            Keys(arguments, {"text"});
+            input.action = UiInputAction::text;
+            const auto value = Text(arguments["text"]);
+            if (value.empty() || value.size() > 4096 || std::ranges::any_of(value,
+                [](const unsigned char unit) { return unit < 0x20 || unit == 0x7f; })) throw InvalidArgument{};
+            input.text = text::FromUtf8Wide(value);
+            // UTF-8 continuation bytes do not start another Unicode code point.
+            if (std::ranges::count_if(value, [](const unsigned char unit) { return (unit & 0xc0) != 0x80; }) > 1024)
+                throw InvalidArgument{};
+        }
+        return Success("queued");
+    } catch (const InvalidArgument&) {
+        return Failure("INVALID_ARGUMENT", "输入动作、按键或坐标超出当前客户端范围。");
+    } catch (const std::system_error&) {
+        return Failure("INVALID_ARGUMENT", "输入文本无法解码为 Unicode。");
+    }
+}
+
 YAML::Node ExecuteGameAutomation(session::ClientSession& session, std::string_view method,
     const YAML::Node& arguments, const bool currentFrameReady)
 {
     try {
         if (method == CaptureFrameMethod) {
-            Keys(arguments, {});
-            return CaptureFrame(currentFrameReady);
+            return CaptureFrame(arguments, currentFrameReady);
         }
 
         using Handler = Node (*)(session::ClientSession&);

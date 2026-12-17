@@ -70,6 +70,9 @@ const tools = [
     required: ['session_id'],
     session: false,
   }),
+  tool('game_close_session', 'client.session.close', '关闭已正常登出的指定会话标签页。最后一个会话使用 game_close_client。', {
+    properties: { session_id: sessionId }, required: ['session_id'], session: false,
+  }),
   tool('game_get_state', 'session.state', '读取登录阶段、服务器列表、角色、地图位置和进图状态。', { readOnly: true }),
   tool('game_login', 'session.login', '在账号页提交账号表单。服务器列表就绪后，再用列表中的编号和当次凭据发起认证。每次提交后读取游戏状态。', {
     properties: {
@@ -161,7 +164,23 @@ const tools = [
     required: [...Object.keys(battleIdentity), 'kind'],
   }),
   tool('game_get_ui', 'ui.get', '读取场景、分辨率、可见窗口、战棋控件和镜头结构。', { readOnly: true }),
-  tool('game_capture_frame', 'ui.capture_frame', '截取当前客户端标签页最近完成的一帧游戏画面并返回 PNG。', { readOnly: true }),
+  tool('game_capture_frame', 'ui.capture_frame', '截取游戏视口或完整 SDL 客户端窗口，可选裁剪并返回 PNG。', {
+    properties: {
+      scope: choices('string', ['game', 'window'], 'game 为游戏区域（默认），window 为含会话标签栏的完整 SDL 客户端。'),
+      region: object({ x: integer(0, 16383, '截图源图像中的横坐标。'), y: integer(0, 16383, '截图源图像中的纵坐标。'), width: integer(1, 16384, '裁剪宽度。'), height: integer(1, 16384, '裁剪高度。') }, ['x', 'y', 'width', 'height']),
+    }, readOnly: true }),
+  tool('game_mouse', 'ui.mouse', '在客户端游戏视口注入本地鼠标操作；坐标使用 game_get_ui 提供的逻辑游戏像素。', {
+    properties: {
+      action: choices('string', ['move', 'click', 'double_click', 'drag', 'scroll'], '鼠标动作。'),
+      x: integer(0, 16383, '逻辑游戏像素横坐标，范围 0 至 16383。'), y: integer(0, 16383, '逻辑游戏像素纵坐标，范围 0 至 16383。'),
+      button: choices('string', ['left', 'right'], 'click、double_click、drag 可选，默认 left。'),
+      end_x: integer(0, 16383, 'drag 终点逻辑横坐标。'), end_y: integer(0, 16383, 'drag 终点逻辑纵坐标。'),
+      delta: integer(-10, 10, 'scroll 的非零滚轮刻度。'),
+      modifiers: { type: 'array', minItems: 0, maxItems: 3, uniqueItems: true, items: choices('string', ['ctrl', 'shift', 'alt'], '修饰键。') },
+    }, required: ['action', 'x', 'y'] }),
+  tool('game_press_key', 'ui.key', '在客户端游戏窗口发送按键；随后通过 game_get_ui 或截图读取结果。', {
+    properties: { key: string(1, 24, '支持字母数字、F1-F12、方向键、常用编辑键、标点与数字小键盘。'), modifiers: { type: 'array', minItems: 0, maxItems: 3, uniqueItems: true, items: choices('string', ['ctrl', 'shift', 'alt'], '修饰键。') }, hold_frames: integer(1, 60, '按住帧数，默认 1。') }, required: ['key'] }),
+  tool('game_type_text', 'ui.text', '将文本输入当前游戏内焦点控件。', { properties: { text: { ...string(1, 1024, '插入活动游戏输入框的文本。'), pattern: '^[^\\u0000-\\u001F\\u007F]*$' } }, required: ['text'] }),
   tool('game_confirm_disconnect', 'session.confirm_disconnect', '确认当前会话已就绪的原断线提示并返回服务器选择。先读取 game_get_state 中的 disconnect_notice_ready。'),
   tool('game_logout', 'session.logout', '发起原客户端登出流程，随后读取场景确认已回到服务器选择。'),
   tool('game_close_client', 'client.close', '所有会话均正常登出并回到稳定登录页后，请求在当前客户端进程上走原关闭流程。'),
@@ -222,6 +241,7 @@ function validateValue(schema, value, path) {
     if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems) {
       return `${path} 的项目数无效。`;
     }
+    if (schema.uniqueItems && new Set(value).size !== value.length) return `${path} 包含重复项目。`;
     for (const item of value) {
       const error = validateValue(schema.items, item, path);
       if (error) return error;
@@ -239,6 +259,15 @@ export function validateArguments(entry, args) {
 
   if (entry.method === 'dialogue.reply' && Object.hasOwn(args, 'button') === Object.hasOwn(args, 'row')) {
     return 'button 与 row 必须且只能提供一个。';
+  }
+  if (entry.method === 'ui.mouse') {
+    const optional = { click: ['button'], double_click: ['button'], drag: ['button', 'end_x', 'end_y'], scroll: ['delta'] };
+    const allowed = new Set(['session_id', 'action', 'x', 'y', 'modifiers', ...(optional[args.action] ?? [])]);
+    if (Object.keys(args).some((key) => !allowed.has(key))) return '当前鼠标 action 不接受所提供的参数。';
+    if (args.action === 'drag' && (!Object.hasOwn(args, 'end_x') || !Object.hasOwn(args, 'end_y'))) {
+      return 'drag 必须提供 arguments.end_x 和 arguments.end_y。';
+    }
+    if (args.action === 'scroll' && (!Object.hasOwn(args, 'delta') || args.delta === 0)) return 'scroll 必须提供非零 arguments.delta。';
   }
   if (entry.method === 'request.get') {
     const sequence = args.request_id.slice(33);

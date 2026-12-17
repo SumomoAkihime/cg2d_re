@@ -71,6 +71,8 @@ public:
     // 仅回读最近完整成帧的游戏纹理；调用方保证该帧与本轮会话匹配。
     // 返回独立 SDL_Surface，调用方负责 SDL_DestroySurface。
     [[nodiscard]] SDL_Surface* ReadCompletedFrame() noexcept;
+    // Reads the SDL client-window composition into an independent surface without presenting it.
+    [[nodiscard]] SDL_Surface* ReadWindowComposition() noexcept;
     void MarkCpuFrameModified() noexcept;
 
     // front原生失效检测；未创建返回false，已发布实例的失败锁存至Destroy。
@@ -98,6 +100,7 @@ private:
     bool FailSdl(const wchar_t* operation) noexcept;
     bool PrepareGpuFrame() noexcept;
     std::uint32_t PrepareDisplay(std::uint32_t dpi, bool reconstruct) noexcept;
+    bool DrawWindowComposition(SDL_Texture* target, bool present) noexcept;
 };
 
 // 原 628FC8：所有绘制消费者共享的完整 W32 帧槽，Flip 每次翻转。
@@ -115,6 +118,7 @@ void PrepareNextSceneTextures(double remainingMs) noexcept;
 
 // 主线程读取独立游戏纹理，需由调用方在本轮 Flip 成功后立即使用。
 [[nodiscard]] SDL_Surface* ReadCompletedGameFrame() noexcept;
+[[nodiscard]] SDL_Surface* ReadClientWindowComposition() noexcept;
 
 // 原 453E80：原序写入已排好行的 BGR24 BMP；失败保留部分文件，返回 0/1。
 std::int32_t SaveScreenshotBitmap_453E80(

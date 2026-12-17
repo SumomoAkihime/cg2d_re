@@ -6,8 +6,11 @@
 #include "cg/automation/AutomationJson.hpp"
 #include "cg/automation/FrameCapture.hpp"
 #include "cg/automation/GameAutomation.hpp"
+#include "cg/platform/LegacyMouse.hpp"
+#include "cg/platform/MainLoop.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "../platform/MainLoopDependencies.hpp"
+#include "../platform/SessionWindow.hpp"
 
 #include <Windows.h>
 #include <bcrypt.h>
@@ -382,10 +385,12 @@ Reply ErrorReply(std::string_view id, const char* code, const char* message, std
 constexpr std::string_view ListSessionsMethod = "client.sessions";
 constexpr std::string_view CreateSessionMethod = "client.session.create";
 constexpr std::string_view SelectSessionMethod = "client.session.select";
+constexpr std::string_view CloseSessionMethod = "client.session.close";
 
 bool IsHostSessionMethod(std::string_view method) noexcept
 {
-    return method == ListSessionsMethod || method == CreateSessionMethod || method == SelectSessionMethod;
+    return method == ListSessionsMethod || method == CreateSessionMethod || method == SelectSessionMethod
+        || method == CloseSessionMethod;
 }
 
 bool ReadsBackgroundSession(std::string_view method) noexcept
@@ -517,6 +522,118 @@ bool ValidPipeName(std::wstring_view name) noexcept
 }
 
 struct ClientAutomation::Impl final {
+    struct ActiveInput {
+        std::shared_ptr<Request> request;
+        UiInput input;
+        int frame = 0;
+        int lastX = 0;
+        int lastY = 0;
+        bool mousePressed = false;
+        bool keyPressed = false;
+        std::array<bool, 3> modifiersPressed{};
+        bool finished = false;
+        const char* error = nullptr;
+        const char* message = nullptr;
+
+        void Fail(const char* code, const char* text) noexcept
+        {
+            error = code;
+            message = text;
+            finished = true;
+        }
+
+        bool ReleaseButtons() noexcept
+        {
+            const auto id = request->actualSession;
+            const bool released = mousePressed || keyPressed;
+            if (mousePressed) {
+                platform::ApplyAutomationMouse(id, platform::AutomationMouseAction::release, lastX, lastY, input.button);
+                mousePressed = false;
+            }
+            if (keyPressed) {
+                platform::ApplyAutomationKey(id, input.key, false);
+                keyPressed = false;
+            }
+            return released;
+        }
+
+        void Release() noexcept
+        {
+            ReleaseButtons();
+            for (std::size_t i = modifiersPressed.size(); i != 0; --i) {
+                if (modifiersPressed[i - 1]) platform::ApplyAutomationKey(request->actualSession, input.modifiers[i - 1], false);
+            }
+            modifiersPressed.fill(false);
+        }
+
+        void Begin(session::ClientSession& session)
+        {
+            const auto id = request->actualSession;
+            if (input.action == UiInputAction::text) {
+                if (!platform::AppendAutomationText(id, input.text))
+                    Fail("TEXT_INPUT_UNAVAILABLE", "当前游戏界面没有已聚焦的输入框。");
+                finished = true;
+                return;
+            }
+
+            const auto keyHeld = [&session](const std::uint8_t key) {
+                return key != 0 && (session.UiFrame().keyStates[key] & 2u) != 0;
+            };
+            const bool takesMouse = input.action != UiInputAction::key;
+            if ((takesMouse && platform::ReadSessionMouseHeldButtons(session) != 0) || keyHeld(input.key)
+                || std::ranges::any_of(input.modifiers, keyHeld)) {
+                Fail("INPUT_BUSY", "当前会话的目标按键或鼠标按钮已按下。");
+                return;
+            }
+            for (std::size_t i = 0; i < input.modifiers.size(); ++i) {
+                if (input.modifiers[i] != 0) modifiersPressed[i] = platform::ApplyAutomationKey(id, input.modifiers[i], true);
+            }
+            if (input.action == UiInputAction::key) {
+                keyPressed = platform::ApplyAutomationKey(id, input.key, true);
+                if (!keyPressed) Fail("INPUT_UNAVAILABLE", "当前会话无法处理键盘输入。");
+                return;
+            }
+
+            using MouseAction = platform::AutomationMouseAction;
+            auto action = MouseAction::move;
+            switch (input.action) {
+            case UiInputAction::click:
+            case UiInputAction::drag: action = MouseAction::press; break;
+            case UiInputAction::doubleClick: action = MouseAction::doubleClick; break;
+            case UiInputAction::scroll: action = MouseAction::wheel; break;
+            default: break;
+            }
+            lastX = input.x;
+            lastY = input.y;
+            if (!platform::ApplyAutomationMouse(id, action, lastX, lastY, input.button, input.wheelDelta)) {
+                Fail("INPUT_UNAVAILABLE", "当前会话无法处理鼠标输入。");
+                return;
+            }
+            mousePressed = action == MouseAction::press || action == MouseAction::doubleClick;
+        }
+
+        void Apply(session::ClientSession& session)
+        {
+            constexpr int dragFrames = 6;
+            if (frame == 0) {
+                Begin(session);
+            } else if (input.action == UiInputAction::drag && frame <= dragFrames) {
+                lastX = input.x + (input.endX - input.x) * frame / dragFrames;
+                lastY = input.y + (input.endY - input.y) * frame / dragFrames;
+                if (!platform::ApplyAutomationMouse(request->actualSession, platform::AutomationMouseAction::move,
+                        lastX, lastY, input.button)) {
+                    Fail("INPUT_UNAVAILABLE", "当前会话无法继续拖动。");
+                }
+            } else if (input.action != UiInputAction::key || frame >= input.holdFrames) {
+                const bool released = ReleaseButtons();
+                // Drop handlers may read the modifier on the same frame as the mouse release.
+                finished = !released || std::ranges::none_of(modifiersPressed, [](bool pressed) { return pressed; });
+            }
+            ++frame;
+            if (finished) Release();
+        }
+    };
+
     Handle pipe_;
     Handle stopEvent_;
     Handle ioEvent_;
@@ -529,6 +646,7 @@ struct ClientAutomation::Impl final {
     std::deque<std::string> completed_;
     std::size_t cachedBytes_ = 0;
     std::shared_ptr<Request> frameRequest_; // 仅主线程持有，跨同一轮的帧头和成帧回调。
+    std::optional<ActiveInput> inputRequest_; // 按下、拖动与抬起分帧送入原客户端逻辑。
 
     DWORD Start(std::wstring_view name)
     {
@@ -850,11 +968,20 @@ struct ClientAutomation::Impl final {
                 return ErrorReply(request.id, "session_create_failed", "客户端未能初始化并选中新会话。");
         } else {
             if (id == 0)
-                return ErrorReply(request.id, "invalid_params", "切换会话需要指定会话 ID。");
-            if (!FindInitializedSession(host, id))
+                return ErrorReply(request.id, "invalid_params", "必须指定会话 ID。");
+            auto* const target = FindInitializedSession(host, id);
+            if (!target)
                 return ErrorReply(request.id, "session_unavailable", "指定会话不存在或尚未初始化。");
-            if (!host.SelectSession(id))
+            if (request.method == CloseSessionMethod) {
+                if (host.SessionCount() == 1)
+                    return ErrorReply(request.id, "last_session", "最后一个会话请使用 game_close_client。", id);
+                if (!CanCloseSession(*target))
+                    return ErrorReply(request.id, "session_busy", "请先正常登出并回到稳定登录页。", id);
+                if (platform::CloseSessionWindow(id) != platform::CloseSessionResult::closed)
+                    return ErrorReply(request.id, "session_close_failed", "客户端未能关闭指定会话。", id);
+            } else if (!host.SelectSession(id)) {
                 return ErrorReply(request.id, "session_select_failed", "客户端未能切换至指定会话。", id);
+            }
         }
 
         auto result = json::Object();
@@ -869,6 +996,16 @@ struct ClientAutomation::Impl final {
 
     bool Pump(session::ClientHost& host)
     {
+        if (inputRequest_) {
+            auto& input = *inputRequest_;
+            if (Clock::now() < input.request->deadline && input.request->actualSession == host.CurrentId()) return false;
+            if (auto* const previous = FindInitializedSession(host, input.request->actualSession)) {
+                const platform::AutomationInputScope scope(*previous);
+                input.Release();
+            }
+            input.Fail("INPUT_INTERRUPTED", "输入期间会话已切换或请求已超时。");
+            FinishInputFrame(host);
+        }
         if (frameRequest_) return true;
         std::shared_ptr<Request> request;
         session::ClientSession* target = nullptr;
@@ -891,10 +1028,16 @@ struct ClientAutomation::Impl final {
             }
             request->running = true;
         }
-        if (request->method == CaptureFrameMethod && request->args.size() == 0
-            && target && target == host.CurrentSession()) {
+        if (request->method == CaptureFrameMethod && target && target == host.CurrentSession()) {
             frameRequest_ = std::move(request);
             return true;
+        }
+        if (IsUiInputMethod(request->method) && target && target == host.CurrentSession()) {
+            ActiveInput input{request, {}};
+            const auto prepared = PrepareUiInput(request->method, request->args, input.input);
+            if (prepared["ok"].as<bool>()) inputRequest_ = std::move(input);
+            else Dispatch(host, request, target, false, &prepared);
+            return false;
         }
 
         Dispatch(host, request, target, false);
@@ -913,8 +1056,26 @@ struct ClientAutomation::Impl final {
         Dispatch(host, request, FindInitializedSession(host, request->actualSession), currentFrameReady);
     }
 
+    void FinishInputFrame(session::ClientHost& host)
+    {
+        if (!inputRequest_ || !inputRequest_->finished) return;
+        auto input = std::move(*inputRequest_);
+        inputRequest_.reset();
+        auto result = json::Object();
+        result["ok"] = json::Boolean(input.error == nullptr);
+        if (input.error) {
+            auto error = json::Object();
+            error["code"] = json::String(input.error);
+            error["message"] = json::String(input.message);
+            result["error"] = error;
+        } else {
+            result["status"] = json::String("applied");
+        }
+        Dispatch(host, input.request, FindInitializedSession(host, input.request->actualSession), false, &result);
+    }
+
     void Dispatch(session::ClientHost& host, const std::shared_ptr<Request>& request,
-        session::ClientSession* target, bool currentFrameReady)
+        session::ClientSession* target, bool currentFrameReady, const YAML::Node* result = nullptr)
     {
         Reply reply;
         try {
@@ -925,7 +1086,9 @@ struct ClientAutomation::Impl final {
                 reply = ErrorReply(request->id, "session_unavailable", "指定或当前会话不可用。");
             } else {
                 auto response = Response(request->id, "completed", request->actualSession);
-                if (target != host.CurrentSession() && !ReadsBackgroundSession(request->method)) {
+                if (result) {
+                    response["result"] = *result;
+                } else if (target != host.CurrentSession() && !ReadsBackgroundSession(request->method)) {
                     response["result"] = SessionNotCurrent();
                 } else {
                     response["result"] = ExecuteGameAutomation(*target, request->method, request->args, currentFrameReady);
@@ -987,6 +1150,30 @@ void ClientAutomation::FinishFrame(session::ClientHost& host, bool currentFrameR
 {
     if (impl_) {
         try { impl_->FinishFrame(host, currentFrameReady); } catch (...) { /* 自动化失败不改变普通客户端生命周期。 */ }
+    }
+}
+
+bool ClientAutomation::HasInputFrame() const noexcept
+{
+    return impl_ && impl_->inputRequest_.has_value();
+}
+
+void ClientAutomation::ApplyInputFrame(session::ClientSession& session) noexcept
+{
+    if (!HasInputFrame()) return;
+    auto& input = *impl_->inputRequest_;
+    try {
+        input.Apply(session);
+    } catch (...) {
+        input.Release();
+        input.Fail("INPUT_UNAVAILABLE", "当前会话处理输入时发生异常。");
+    }
+}
+
+void ClientAutomation::FinishInputFrame(session::ClientHost& host) noexcept
+{
+    if (impl_) {
+        try { impl_->FinishInputFrame(host); } catch (...) { /* 自动化失败不改变普通客户端生命周期。 */ }
     }
 }
 
