@@ -51,11 +51,16 @@ struct PngImageStyle {
 };
 
 // 以宽字符文件路径加载 PNG，进入现有层序队列；空源区域表示完整图片。
+// 以宽字符文件路径加载 PNG/GIF，进入现有层序队列；空源区域表示完整图片。
+// GIF 逐帧播放；loopTimes 为 0 时无限循环，大于 0 时播满该次数后停止。
+// standFrame 决定停止后停留的帧：-1 不显示、0 首帧、1 尾帧。
+// animStartTick 为调用方自己的动画起点（0 表示沿用缓存条目起点），保证有限次数按元素独立计时。
 // 失败 -1，队列失败透传原返回，成功返回队列索引；color 为 0xAARRGGBB。
 std::int32_t DrawPngImage(
     const wchar_t* path, const PngRectangle* sourceRectangle,
     std::int32_t x, std::int32_t y, std::int32_t width, std::int32_t height,
     std::uint32_t color, std::uint8_t layer, const PngRectangle* clipRectangle = nullptr,
-    const PngImageStyle* style = nullptr);
+    const PngImageStyle* style = nullptr,
+    std::int32_t loopTimes = 0, std::int32_t standFrame = 1, std::uint64_t animStartTick = 0);
 
 } // namespace cg::render

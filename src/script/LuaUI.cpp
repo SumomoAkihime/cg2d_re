@@ -4,6 +4,7 @@
 #include "cg/script/LuaRuntime.hpp"
 #include "cg/platform/KeyState.hpp"
 #include "cg/platform/LegacyMouse.hpp"
+#include "cg/platform/MainLoop.hpp"
 #include "cg/platform/Startup.hpp"
 #include "LuaUI.hpp"
 #include "cg/network/NetworkRuntime.hpp"
@@ -532,6 +533,11 @@ static ui::WindowPngImageData LuaReadPngImageData(lua_State* L, int index) {
     LuaReadPngImageState(L, index, "imageHover", "imageHoverRect", data.imageHover);
     LuaReadPngImageState(L, index, "imagePress", "imagePressRect", data.imagePress);
     data.color = LuaGetColorField(L, index, "color", 0xffffffff);
+    // GIF 播放次数：0 无限循环，大于 0 播完停止；standframe：-1 不显示、0 首帧、1 尾帧。
+    data.loopTimes = std::max(0, LuaGetIntField(L, index, "looptimes", 0));
+    const int standFrame = LuaGetIntField(L, index, "standframe", 1);
+    data.standFrame = standFrame < 0 ? -1 : (standFrame == 0 ? 0 : 1);
+    data.animStartTick = platform::ReadTickCount64();
     return data;
 }
 
@@ -1192,6 +1198,10 @@ static void LuaPushControlField(lua_State* L, ui::WindowElement* control, const 
             Push(L, data->imagePress.path);
         } else if (strcmp(key, "color") == 0) {
             LuaPushColor(L, data->color);
+        } else if (strcmp(key, "looptimes") == 0) {
+            lua_pushinteger(L, data->loopTimes);
+        } else if (strcmp(key, "standframe") == 0) {
+            lua_pushinteger(L, data->standFrame);
         } else if (strcmp(key, "imageRect") == 0) {
             LuaPushPngRect(L, data->image);
         } else if (strcmp(key, "imageHoverRect") == 0) {
@@ -1405,6 +1415,15 @@ LuaFunctionEx(LuaControlRef, Set) {
         LuaSetPngImageState(L, 2, "imagePress", "imagePressRect", pngImageData->imagePress);
         if (LuaHasField(L, 2, "color")) {
             pngImageData->color = LuaGetColorField(L, 2, "color", pngImageData->color);
+        }
+        if (LuaHasField(L, 2, "looptimes")) {
+            pngImageData->loopTimes = std::max(0, LuaGetIntField(L, 2, "looptimes", pngImageData->loopTimes));
+            // 次数变化后按新的起点重新计时，否则已播完的动画依然是停留帧。
+            pngImageData->animStartTick = platform::ReadTickCount64();
+        }
+        if (LuaHasField(L, 2, "standframe")) {
+            const int standFrame = LuaGetIntField(L, 2, "standframe", pngImageData->standFrame);
+            pngImageData->standFrame = standFrame < 0 ? -1 : (standFrame == 0 ? 0 : 1);
         }
     } else if (auto textData = (control->type == ui::WindowElementType_Text && control->data.text ? control->data.text : nullptr)) {
         if (LuaHasField(L, 2, "text")) {
@@ -1892,6 +1911,9 @@ LuaFunctionEx(LuaWindowRef, Index) {
     } else if (strcmp(key, "AddAnime") == 0) {
         lua_pushcfunction(L, LuaCFunction(LuaWindowRef, AddAnime));
     } else if (strcmp(key, "AddPngImage") == 0) {
+        lua_pushcfunction(L, LuaCFunction(LuaWindowRef, AddPngImage));
+    } else if (strcmp(key, "AddGifImage") == 0) {
+        // GIF 与 PNG 共用同一图片元素：按文件头自动识别并逐帧播放，参数完全一致。
         lua_pushcfunction(L, LuaCFunction(LuaWindowRef, AddPngImage));
     } else if (strcmp(key, "AddCanvas") == 0) {
         lua_pushcfunction(L, LuaCFunction(LuaWindowRef, AddCanvas));

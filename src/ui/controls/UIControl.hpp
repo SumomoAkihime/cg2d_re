@@ -42,6 +42,9 @@ struct WindowPngImageData {
     WindowPngImageState imageHover;
     WindowPngImageState imagePress;
     COLORREF color = 0xffffffff;
+    std::int32_t loopTimes = 0; // GIF 播放次数：0 无限循环，>0 播完停止
+    std::int32_t standFrame = 1; // 停止后停留帧：-1 不显示、0 首帧、1 尾帧
+    std::uint64_t animStartTick = 0; // 该元素自己的动画起点；0 表示沿用缓存条目的起点
 };
 bool UIIntersectClipRect(UIClipRect& out, const UIClipRect* a, const UIClipRect& b);
 bool UIClipRectValid(const UIClipRect& rect);
@@ -49,7 +52,7 @@ void WindowRuntime_ClipGraphics(std::uint16_t first, const UIClipRect& clip);
 bool UIPointInClipRect(int x, int y, const UIClipRect* clipRect);
 bool UIRectIntersectsClipRect(int x, int y, int w, int h, const UIClipRect* clipRect);
 int RendererDrawRectClipped(int x, int y, int w, int h, uint8_t layer, COLORREF color, const UIClipRect* clipRect);
-int RendererDrawPngClipped(const wchar_t* path, RECT16* loadPngRect, int x, int y, int w, int h, COLORREF color, int layer, const UIClipRect* clipRect);
+int RendererDrawPngClipped(const wchar_t* path, RECT16* loadPngRect, int x, int y, int w, int h, COLORREF color, int layer, const UIClipRect* clipRect, int loopTimes = 0, int standFrame = 1, std::uint64_t animStartTick = 0);
 PngTexture* RendererCreateSurfaceTexture(int width, int height);
 bool RendererUpdateSurfaceTexture(PngTexture* texture, const uint32_t* pixels, int width, int height);
 void RendererReleaseSurfaceTexture(PngTexture* texture);

@@ -12,6 +12,7 @@
 
 #include <Windows.h>
 #include <wincodec.h>
+#include <propvarutil.h>
 #include <shlwapi.h>
 #include <SDL3/SDL_surface.h>
 
@@ -223,12 +224,18 @@ private:
     ComOwner<IWICImagingFactory> factory_;
 };
 
+struct PngFrame {
+    TextureSurfaceBinding surface;
+    std::uint32_t delayMs = 0;
+};
+
 struct PngCacheEntry {
     std::wstring key;
-    TextureSurfaceBinding surface;
+    std::vector<std::unique_ptr<PngFrame>> frames; // 静态图 1 帧；GIF 为逐帧纹理
     std::int32_t width = 0;
     std::int32_t height = 0;
     std::uint64_t lastAccess = 0;
+    std::uint64_t startTick = 0; // GIF 播放起点
 };
 
 struct PngRuntime {
@@ -269,6 +276,213 @@ static bool ReadPngImageSize(
     width = static_cast<std::int32_t>(sourceWidth);
     height = static_cast<std::int32_t>(sourceHeight);
     return true;
+}
+
+// 文件身份 = 写入时间 + 大小；改动过的图片会生成新缓存键，reload 时自然重读。
+static bool ReadPngFileIdentity(const wchar_t* const path, std::uint64_t& written, std::uint64_t& size)
+{
+    WIN32_FILE_ATTRIBUTE_DATA attributes{};
+    if (::GetFileAttributesExW(path, GetFileExInfoStandard, &attributes) == 0) {
+        return false;
+    }
+    size = (static_cast<std::uint64_t>(attributes.nFileSizeHigh) << 32) | attributes.nFileSizeLow;
+    written = (static_cast<std::uint64_t>(attributes.ftLastWriteTime.dwHighDateTime) << 32)
+        | attributes.ftLastWriteTime.dwLowDateTime;
+    return true;
+}
+
+static bool IsGifImageData(const std::vector<std::uint8_t>& data)
+{
+    if (data.size() < 6) {
+        return false;
+    }
+    return std::memcmp(data.data(), "GIF87a", 6) == 0 || std::memcmp(data.data(), "GIF89a", 6) == 0;
+}
+
+struct PngFramePixels {
+    std::vector<std::uint32_t> pixels; // 裁切后的 BGRA
+    std::uint32_t delayMs = 0;
+};
+
+// GIF 帧可能小于画布：按裁切窗口写目标像素，源面覆盖不到的位置保留透明。
+static void WriteCroppedFrame(const std::uint32_t* const source,
+    const std::int32_t sourceWidth, const std::int32_t sourceHeight,
+    const std::int32_t cropX, const std::int32_t cropY,
+    const std::int32_t width, const std::int32_t height, std::vector<std::uint32_t>& pixels)
+{
+    pixels.assign(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0);
+    for (std::int32_t row = 0; row < height; ++row) {
+        const std::int32_t sourceY = cropY + row;
+        if (sourceY < 0 || sourceY >= sourceHeight) {
+            continue;
+        }
+        auto* const destination = pixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(width);
+        for (std::int32_t column = 0; column < width; ++column) {
+            const std::int32_t sourceX = cropX + column;
+            if (sourceX < 0 || sourceX >= sourceWidth) {
+                continue;
+            }
+            destination[column] = source[static_cast<std::size_t>(sourceY) * static_cast<std::size_t>(sourceWidth)
+                + static_cast<std::size_t>(sourceX)];
+        }
+    }
+}
+
+// GIF 帧延迟写在其 GraphicControlExtension 的 Delay 字段，单位 1/100 秒。
+static std::uint32_t ReadGifFrameDelayMs(IWICBitmapFrameDecode* const frame)
+{
+    IWICMetadataQueryReader* readerPointer = nullptr;
+    if (FAILED(frame->GetMetadataQueryReader(&readerPointer)) || readerPointer == nullptr) {
+        return 100;
+    }
+    ComOwner<IWICMetadataQueryReader> reader(readerPointer);
+    PROPVARIANT value;
+    ::PropVariantInit(&value);
+    std::uint32_t hundredths = 0;
+    if (SUCCEEDED(reader->GetMetadataByName(L"/grctlext/Delay", &value))) {
+        if (value.vt == VT_UI2) {
+            hundredths = value.uiVal;
+        } else if (value.vt == VT_UI4) {
+            hundredths = value.ulVal;
+        }
+    }
+    ::PropVariantClear(&value);
+    // 0 按浏览器惯例取 100ms，避免导出器写 0 时高速闪烁。
+    return hundredths == 0 ? 100 : hundredths * 10;
+}
+
+static bool DecodeGifFrames(const std::vector<std::uint8_t>& data,
+    const std::int32_t cropX, const std::int32_t cropY,
+    const std::int32_t cropWidth, const std::int32_t cropHeight,
+    std::vector<PngFramePixels>& frames, std::int32_t& width, std::int32_t& height)
+{
+    thread_local WicContext context;
+    IWICImagingFactory* const factory = context.Get();
+    if (factory == nullptr) {
+        return false;
+    }
+    ComOwner<IStream> stream(::SHCreateMemStream(data.data(), static_cast<UINT>(data.size())));
+    if (stream == nullptr) {
+        return false;
+    }
+    IWICBitmapDecoder* decoderPointer = nullptr;
+    if (FAILED(factory->CreateDecoderFromStream(
+            stream.get(), nullptr, WICDecodeMetadataCacheOnLoad, &decoderPointer))) {
+        return false;
+    }
+    ComOwner<IWICBitmapDecoder> decoder(decoderPointer);
+    UINT frameCount = 0;
+    if (FAILED(decoder->GetFrameCount(&frameCount)) || frameCount == 0) {
+        return false;
+    }
+    for (UINT index = 0; index < frameCount; ++index) {
+        IWICBitmapFrameDecode* framePointer = nullptr;
+        if (FAILED(decoder->GetFrame(index, &framePointer))) {
+            return false;
+        }
+        ComOwner<IWICBitmapFrameDecode> frame(framePointer);
+        IWICFormatConverter* converterPointer = nullptr;
+        if (FAILED(factory->CreateFormatConverter(&converterPointer))) {
+            return false;
+        }
+        ComOwner<IWICFormatConverter> converter(converterPointer);
+        if (FAILED(converter->Initialize(frame.get(), GUID_WICPixelFormat32bppBGRA,
+                WICBitmapDitherTypeNone, nullptr, 0.0f, WICBitmapPaletteTypeMedianCut))) {
+            return false;
+        }
+        UINT canvasWidth = 0;
+        UINT canvasHeight = 0;
+        converter->GetSize(&canvasWidth, &canvasHeight);
+        if (index == 0) {
+            width = cropWidth > 0 ? cropWidth : static_cast<std::int32_t>(canvasWidth);
+            height = cropHeight > 0 ? cropHeight : static_cast<std::int32_t>(canvasHeight);
+            if (width <= 0 || height <= 0 || width > 0x7FFF || height > 0x7FFF) {
+                return false;
+            }
+        }
+        std::vector<std::uint32_t> canvas(
+            static_cast<std::size_t>(canvasWidth) * static_cast<std::size_t>(canvasHeight));
+        if (FAILED(converter->CopyPixels(nullptr, canvasWidth * 4,
+                static_cast<UINT>(canvas.size() * sizeof(std::uint32_t)),
+                reinterpret_cast<BYTE*>(canvas.data())))) {
+            return false;
+        }
+        PngFramePixels decoded;
+        WriteCroppedFrame(canvas.data(), static_cast<std::int32_t>(canvasWidth),
+            static_cast<std::int32_t>(canvasHeight), cropX, cropY, width, height, decoded.pixels);
+        decoded.delayMs = ReadGifFrameDelayMs(frame.get());
+        frames.push_back(std::move(decoded));
+    }
+    return !frames.empty();
+}
+
+static bool DecodePngFrame(const std::vector<std::uint8_t>& data,
+    const std::int32_t x, const std::int32_t y,
+    const std::int32_t width, const std::int32_t height, std::vector<std::uint32_t>& pixels)
+{
+    pixels.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+    return ReadPngRectangle(data, x, y, width, height, pixels) == pixels.size() * sizeof(std::uint32_t);
+}
+
+static bool BuildPngFrameSurfaces(PngCacheEntry& entry, const std::vector<PngFramePixels>& frames)
+{
+    entry.frames.reserve(frames.size());
+    for (const auto& decoded : frames) {
+        TextureSurface* const surface = CreatePlainTextureSurface_44C8B0(
+            static_cast<std::int16_t>(entry.width), static_cast<std::int16_t>(entry.height), 0, 0x4000);
+        if (surface == nullptr) {
+            return false;
+        }
+        SDL_Surface* const output = GetTextureSdlSurface(surface);
+        if (output == nullptr) {
+            ReleaseTextureSurface(surface);
+            return false;
+        }
+        for (std::int32_t row = 0; row < entry.height; ++row) {
+            std::memcpy(static_cast<std::uint8_t*>(output->pixels) + row * output->pitch,
+                decoded.pixels.data() + static_cast<std::size_t>(row) * static_cast<std::size_t>(entry.width),
+                static_cast<std::size_t>(entry.width) * sizeof(std::uint32_t));
+        }
+        auto frame = std::make_unique<PngFrame>();
+        frame->surface.Bind(surface);
+        ReleaseTextureSurface(surface);
+        frame->delayMs = decoded.delayMs;
+        entry.frames.push_back(std::move(frame));
+    }
+    return !entry.frames.empty();
+}
+
+// 返回 -1 表示本帧不绘制（standFrame = -1 播完隐藏）。
+static std::int32_t PickPngFrame(const PngCacheEntry& entry, const std::uint64_t now,
+    const std::int32_t loopTimes, const std::int32_t standFrame, const std::uint64_t animStartTick)
+{
+    if (entry.frames.size() <= 1) {
+        return 0;
+    }
+    std::uint64_t total = 0;
+    for (const auto& frame : entry.frames) {
+        total += frame->delayMs;
+    }
+    if (total == 0) {
+        return 0;
+    }
+    const std::uint64_t startTick = animStartTick != 0 ? animStartTick : entry.startTick;
+    std::uint64_t elapsed = now > startTick ? now - startTick : 0;
+    // loopTimes > 0：播满指定次数后停止；standFrame -1 隐藏、0 回首帧、1 停尾帧。0 次为无限循环。
+    if (loopTimes > 0 && elapsed / total >= static_cast<std::uint64_t>(loopTimes)) {
+        if (standFrame < 0) {
+            return -1;
+        }
+        return standFrame == 0 ? 0 : static_cast<std::int32_t>(entry.frames.size()) - 1;
+    }
+    elapsed %= total;
+    for (std::int32_t index = 0; index < static_cast<std::int32_t>(entry.frames.size()); ++index) {
+        if (elapsed < entry.frames[static_cast<std::size_t>(index)]->delayMs) {
+            return index;
+        }
+        elapsed -= entry.frames[static_cast<std::size_t>(index)]->delayMs;
+    }
+    return 0;
 }
 
 static bool ClipPngDestination(
@@ -499,7 +713,8 @@ std::int32_t DrawPngImage(
     const wchar_t* const path, const PngRectangle* const sourceRectangle,
     const std::int32_t x, const std::int32_t y, const std::int32_t width, const std::int32_t height,
     const std::uint32_t color, const std::uint8_t layer, const PngRectangle* const clipRectangle,
-    const PngImageStyle* const style)
+    const PngImageStyle* const style,
+    const std::int32_t loopTimes, const std::int32_t standFrame, const std::uint64_t animStartTick)
 {
     if (style && (!std::isfinite(style->angle)
         || (style->blend != PngImageBlend::Alpha && style->blend != PngImageBlend::Additive && style->blend != PngImageBlend::Multiply))) return -1;
@@ -520,8 +735,15 @@ std::int32_t DrawPngImage(
             return -1;
         }
     }
-    const std::wstring key = sourceRectangle == nullptr ? std::format(L"{}:full", path)
-        : std::format(L"{}:rect:{}:{}:{}:{}", path, sourceX, sourceY, loadWidth, loadHeight);
+    std::uint64_t written = 0;
+    std::uint64_t stampSize = 0;
+    if (!ReadPngFileIdentity(path, written, stampSize)) {
+        return -1;
+    }
+    const std::wstring key = sourceRectangle == nullptr
+        ? std::format(L"{}:full:{}:{}", path, written, stampSize)
+        : std::format(L"{}:rect:{}:{}:{}:{}:{}:{}",
+            path, sourceX, sourceY, loadWidth, loadHeight, written, stampSize);
     PngRuntime& runtime = GetPngRuntime();
     if (runtime.frame != platform::gFrameCount) {
         for (auto& batch : runtime.batches) {
@@ -551,35 +773,33 @@ std::int32_t DrawPngImage(
         if (readSize != data.size()) {
             return -1;
         }
-        if (sourceRectangle == nullptr && !ReadPngImageSize(data, loadWidth, loadHeight)) {
+        std::vector<PngFramePixels> frames;
+        if (IsGifImageData(data)) {
+            if (!DecodeGifFrames(data, sourceX, sourceY, loadWidth, loadHeight, frames, loadWidth, loadHeight)) {
+                return -1;
+            }
+        } else {
+            if (sourceRectangle == nullptr && !ReadPngImageSize(data, loadWidth, loadHeight)) {
+                return -1;
+            }
+            if (loadWidth <= 0 || loadHeight <= 0 || loadWidth > 0x7FFF || loadHeight > 0x7FFF) {
+                return -1;
+            }
+            frames.resize(1);
+            if (!DecodePngFrame(data, sourceX, sourceY, loadWidth, loadHeight, frames[0].pixels)) {
+                return -1;
+            }
+        }
+        PngCacheEntry entry;
+        entry.key = key;
+        entry.width = loadWidth;
+        entry.height = loadHeight;
+        entry.startTick = platform::ReadTickCount64();
+        if (!BuildPngFrameSurfaces(entry, frames)) {
             return -1;
         }
-        if (loadWidth <= 0 || loadHeight <= 0 || loadWidth > 0x7FFF || loadHeight > 0x7FFF) {
-            return -1;
-        }
-        std::vector<std::uint32_t> pixels(
-            static_cast<std::size_t>(loadWidth) * static_cast<std::size_t>(loadHeight));
-        if (ReadPngRectangle(data, sourceX, sourceY, loadWidth, loadHeight, pixels) != pixels.size() * 4) {
-            return -1;
-        }
-        TextureSurface* const surface = CreatePlainTextureSurface_44C8B0(
-            static_cast<std::int16_t>(loadWidth), static_cast<std::int16_t>(loadHeight), 0, 0x4000);
-        if (surface == nullptr) {
-            return -1;
-        }
-        SDL_Surface* const output = GetTextureSdlSurface(surface);
-        for (std::int32_t row = 0; row < loadHeight; ++row) {
-            std::memcpy(static_cast<std::uint8_t*>(output->pixels) + row * output->pitch,
-                pixels.data() + row * loadWidth, static_cast<std::size_t>(loadWidth) * 4);
-        }
-        runtime.entries.emplace_front();
-        auto entry = runtime.entries.begin();
-        entry->key = key;
-        entry->surface.Bind(surface);
-        ReleaseTextureSurface(surface);
-        entry->width = loadWidth;
-        entry->height = loadHeight;
-        runtime.index.emplace(key, entry);
+        runtime.entries.push_front(std::move(entry));
+        runtime.index.emplace(key, runtime.entries.begin());
         if (runtime.index.size() > 2048) {
             const auto last = std::prev(runtime.entries.end());
             runtime.index.erase(last->key);
@@ -590,7 +810,14 @@ std::int32_t DrawPngImage(
     runtime.entries.splice(runtime.entries.begin(), runtime.entries, found->second);
     PngCacheEntry& image = *found->second;
     image.lastAccess = platform::ReadTickCount64();
-    if (image.surface.Get() == nullptr) {
+    // GIF 按累计延迟选当前帧；静态图恒为第 0 帧；-1 表示播完隐藏。
+    const std::int32_t pickedFrame =
+        PickPngFrame(image, image.lastAccess, loopTimes, standFrame, animStartTick);
+    if (pickedFrame < 0) {
+        return -1;
+    }
+    TextureSurface* const frameSurface = image.frames[static_cast<std::size_t>(pickedFrame)]->surface.Get();
+    if (frameSurface == nullptr) {
         return -1;
     }
     TextureRectangle source {0, 0, image.width, image.height};
@@ -603,7 +830,7 @@ std::int32_t DrawPngImage(
         return index;
     }
     PngImageBatch& batch = runtime.batches[index];
-    batch.surface.Bind(image.surface.Get());
+    batch.surface.Bind(frameSurface);
     batch.source = source;
     const auto drawX = static_cast<std::int16_t>(destination[0]);
     const auto drawY = static_cast<std::int16_t>(destination[1]);

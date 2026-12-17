@@ -248,6 +248,30 @@ public:
         gClientDiagnosticsEnabled = false;
     }
 
+    // --debug 的调试窗口吸附到游戏窗口正下方：左边缘对齐，宽度取启动参数 /w 的画面宽度。
+    void DockBelow(const HWND gameWindow) const noexcept
+    {
+        if (!gClientDiagnosticsEnabled) {
+            return;
+        }
+        const HWND consoleWindow = ::GetConsoleWindow();
+        if (consoleWindow == nullptr || gameWindow == nullptr || ::IsIconic(gameWindow)) {
+            return;
+        }
+        RECT game {};
+        RECT console {};
+        if (::GetWindowRect(gameWindow, &game) == FALSE || ::GetWindowRect(consoleWindow, &console) == FALSE) {
+            return;
+        }
+        const int gameWidth = game.right - game.left;
+        // 宽度即画面逻辑宽度（/w，默认 640），不随窗口边框增减；窗口被缩放后仍按启动参数。
+        const int width = gWindowWidth > 0 ? gWindowWidth : gameWidth;
+        const int consoleHeight = console.bottom - console.top;
+        const int height = consoleHeight > 0 ? consoleHeight : 200;
+        static_cast<void>(::SetWindowPos(consoleWindow, nullptr, game.left, game.bottom, width, height,
+            SWP_NOZORDER | SWP_NOACTIVATE));
+    }
+
 private:
     bool owned_ = false;
 };
@@ -596,6 +620,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previousInstance, LPWSTR comma
             cg::login::SynchronizeLoginServerSelection(session.Connection());
         }
         InitializeWindow(session);
+        diagnosticsConsole.DockBelow(reinterpret_cast<HWND>(gLegacyWindow));
         MainLoop(session, automationPipeName);
     }
     END:

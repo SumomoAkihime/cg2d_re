@@ -109,6 +109,10 @@ void Update(session::ClientSession& session)
     }
     tactical::UpdateProtocol(session);
     UpdateNameColorSync(session);
+    // 离开线路选择后清标记，下一次下线/掉线回到场景 2 时才会重新重建 Lua。
+    if (sceneType != 2 && session.Lua().reloadScene != -1) {
+        session.Lua().reloadScene = -1;
+    }
     session.WorldScene().map.surfaceCacheEnabled = 0;
     switch (sceneType) {
     case 1: {
@@ -141,6 +145,13 @@ void Update(session::ClientSession& session)
     }
     case 2: {
         const ui::LegacyUiLayoutScope layout;
+        // 线路选择一出现就整份重建 Lua（登出、掉线、回上页都汇到这里，等价于 reload）。
+        // 启动阶段不再加载，所以首次进入这里也走一遍初始化；同一场景只做一次。
+        if (session.Lua().reloadScene != 2) {
+            if (session.Lua().state) { script::ShutdownLua(session); }
+            script::InitializeLua(session);
+            session.Lua().reloadScene = 2;
+        }
         session.WorldScene().frameBackgroundMode = 0;
         login::ProcessScene_45FEA0(session);
         cg::yobi::YobiUpdateAll_404C50(session);

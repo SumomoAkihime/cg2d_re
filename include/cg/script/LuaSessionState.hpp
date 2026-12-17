@@ -94,6 +94,7 @@ struct LuaSessionState {
     CopilotRuntimeState copilot {};
     lua_State* state = nullptr;
     bool shuttingDown = false;
+    std::int32_t reloadScene = -1; // 上一次执行过 reload 的场景，避免同一场景每帧重复重建。
     std::vector<LuaMouseWheelEvent> pendingMouseWheels; // 保存消息发生时的游戏坐标，主循环逐条派发。
     std::shared_ptr<LuaPacketEventState> packetEvents;
     std::shared_ptr<LuaSessionBridgeState> sessionBridge;
