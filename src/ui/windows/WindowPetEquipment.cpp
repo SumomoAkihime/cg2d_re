@@ -230,6 +230,7 @@ static std::int32_t WindowPetEquipment_HandleItems(WindowInstance& callbackWindo
     if (hovered < 0) return 0;
     const auto& item = pet.items6E4[hovered];
     uiFrame.hoverText = item.used != 0 ? item.name : gPetEquipmentLabels[hovered].text;
+    if (item.used != 0) uiFrame.itemHoverText = uiFrame.hoverText;
     if (item.used != 0 && (events & MouseFlag_LDblClickEvent) != 0) {
         if ((world::ReadPlayerActionFlagsByte(*callbackWindow.ownerSession) & 0x80u) == 0
             && world::IsObservationSceneTransitionActive_440B50(*callbackWindow.ownerSession) == 0) {
@@ -263,7 +264,7 @@ static std::int32_t WindowPetEquipment_Draw(WindowInstance& callbackWindow, cons
                 mouseX + (mouseX < 320 ? 60 : -257), mouseY + (mouseY < 240 ? 60 : -174),
                 (specialTitle ? item.memo : item.name).c_str(),
                 specialTitle ? 5 : static_cast<std::int8_t>((item.flags & 0x200u) >> 9),
-                item.description.data() + state.value14 * 8, 8, nullptr, 0));
+                item.description.data() + state.value14 * 8, 8, nullptr, 0, !specialTitle));
         }
     }
     render::GraphicDescriptor16 descriptor {};
