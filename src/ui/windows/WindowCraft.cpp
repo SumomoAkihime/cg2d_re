@@ -1311,7 +1311,22 @@ static WindowAnimationData* WindowCraft_InitializeRecipe(session::ClientSession&
         if (count <= 0) {
             row = 1;
         }
-        if (auto* const indexedElement = window ? window->FindElementById(NativeElementKey(9 + row)) : nullptr; indexedElement) indexedElement->data.text->text = std::format(L"{:<24}{:3}", requirement->name, count);
+        if (auto* const indexedElement = window ? window->FindElementById(NativeElementKey(9 + row)) : nullptr; indexedElement) {
+            auto* const materialText = indexedElement->data.text;
+            std::size_t colorUnits = 0;
+            for (std::size_t offset = 0; offset < requirement->name.size();) {
+                if (requirement->name[offset] == L'$' && offset + 1 < requirement->name.size()
+                    && text::ItemNameColorIndex(requirement->name[offset + 1]) >= 0) {
+                    colorUnits += 2;
+                    offset += 2;
+                } else {
+                    ++offset;
+                }
+            }
+            // 格式库仍按原字符显示宽度补齐，只偿还不可见色码的ASCII列。
+            materialText->text = std::format(L"{:<{}}{:3}", requirement->name, 24 + colorUnits, count);
+            materialText->itemNameColors = true;
+        }
         recipe = craft.recipeIndex;
         ++row;
     }
@@ -3363,7 +3378,10 @@ static WindowAnimationData* WindowCraft_ShowRecipeResult(session::ClientSession&
     const std::wstring name = skillId == 255 || skillId == 2026
         ? craft.name
         : session.WorldScene().playerSkills.skills[skillIndex].recipes8E8[craft.recipeIndex].name;
-    if (auto* const element10 = window ? window->FindElementById(WindowCraftElementId::Element10) : nullptr; element10) element10->data.text->text = name;
+    if (auto* const element10 = window ? window->FindElementById(WindowCraftElementId::Element10) : nullptr; element10) {
+        element10->data.text->text = name;
+        element10->data.text->itemNameColors = true;
+    }
     const std::int32_t result = craft.result;
     auto* const element11 = window ? window->FindElementById(WindowCraftElementId::Element11) : nullptr;
     if (element11) {
@@ -3600,7 +3618,10 @@ static WindowAnimationData* WindowCraft_ShowItemWorkResult(session::ClientSessio
         static_cast<void>(WindowCraft_ReleaseMaterials(session, 6));
     }
     const auto* const item = &session.WorldScene().playerItems[selected];
-    if (auto* const element10 = window ? window->FindElementById(WindowCraftElementId::Element10) : nullptr; element10) element10->data.text->text = item->name;
+    if (auto* const element10 = window ? window->FindElementById(WindowCraftElementId::Element10) : nullptr; element10) {
+        element10->data.text->text = item->name;
+        element10->data.text->itemNameColors = true;
+    }
     const std::int32_t skillId = session.WorldScene().playerSkills.skills[craft.skillIndex].skillId;
     const wchar_t* message = nullptr;
     switch (skillId) {

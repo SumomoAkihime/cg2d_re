@@ -80,6 +80,7 @@ struct UiFrameRuntimeState {
     std::uint32_t windowHasFocus = 0; // 原0xCA0AB4，元素派发成功后占用，独立于焦点窗口ID。
     std::int32_t nativeWindowCount = 0; // 原0xCC4844，原生帧发布的窗口数量。
     std::wstring hoverText; // 原0xD68AE8，同会话各提示来源共用的正文。
+    std::wstring itemHoverText; // 道具来源发布最终hoverText快照；普通提示同帧覆盖后不继承颜色解析。
     std::int32_t inputAndHoverSuppressed = 0; // 原D460C8，输入说明与悬停共用门禁。
     std::uint32_t hoverColorIndex = 0; // 原D6978C，同会话悬停配色的逐帧相位。
     std::int32_t hoveredGraphicPendingIndex = 0; // 原D6976C，原队列图形命中索引，跨帧消费。

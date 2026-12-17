@@ -661,9 +661,41 @@ static std::int32_t WindowRuntime_AppendMouseEvents(session::ClientSession& sess
     return events;
 }
 
-void WindowRuntime_FillTwoTextLines(WindowTextData* const first, WindowTextData* const second, const std::wstring_view contents)
+void WindowRuntime_FillTwoTextLines(WindowTextData* const first, WindowTextData* const second,
+    const std::wstring_view contents, const bool itemNameColors)
 {
     const auto font = first->style.font;
+    first->itemNameColors = second->itemNameColors = itemNameColors;
+    if (itemNameColors) {
+        const std::int32_t maxWidth = 20 * render::GetFontMetrics(font).sWidth;
+        std::int32_t width = 0;
+        std::size_t offset = 0;
+        wchar_t currentColor = 0;
+        for (; offset < contents.size();) {
+            if (contents[offset] == L'\r' || contents[offset] == L'\n') { break; }
+            if (contents[offset] == L'$' && offset + 1 < contents.size()
+                && text::ItemNameColorIndex(contents[offset + 1]) >= 0) {
+                currentColor = contents[offset + 1];
+                offset += 2;
+                continue;
+            }
+            const std::size_t next = text::Next(contents, offset);
+            const std::int32_t nextWidth = render::TextMeasure(contents.substr(offset, next - offset), font);
+            if (width != 0 && width + nextWidth > maxWidth) { break; }
+            width += nextWidth;
+            offset = next;
+        }
+        first->text = contents.substr(0, offset);
+        second->text.clear();
+        if (offset < contents.size()) {
+            if (currentColor != 0) {
+                second->text.push_back(L'$');
+                second->text.push_back(currentColor);
+            }
+            second->text.append(contents.substr(offset));
+        }
+        return;
+    }
     const auto rows = render::Font::split(contents, font, 20 * render::GetFontMetrics(font).sWidth);
     const std::size_t prefix = rows.front().size();
     first->text = contents.substr(0, prefix);
@@ -1434,7 +1466,7 @@ static std::int32_t WindowItem_DrawTooltipLines(
     const std::int32_t x, const std::int32_t y,
     const wchar_t* const title, const std::int8_t titleColor,
     const ReadLine& readLine, const std::int32_t lineCount,
-    const wchar_t* const footer, const std::int8_t footerColor)
+    const wchar_t* const footer, const std::int8_t footerColor, const bool itemNameTitle)
 {
     auto& interaction = session.UiFrame().native.interaction;
     render::GraphicDescriptor16 descriptor {};
@@ -1445,10 +1477,13 @@ static std::int32_t WindowItem_DrawTooltipLines(
     static_cast<void>(render::DrawText_456780(
         0, 0, 5, 1, 0, L"", 0, 0));
     if (title != nullptr) {
-        static_cast<void>(render::DrawText_456780(
-            std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x + 10)),
-            std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 10)),
-            5, 12, titleColor, title, 0, 0));
+        const auto titleX = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x + 10));
+        const auto titleY = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 10));
+        if (itemNameTitle) {
+            static_cast<void>(render::DrawItemName(titleX, titleY, 5, 12, titleColor, title, 0, 0));
+        } else {
+            static_cast<void>(render::DrawText_456780(titleX, titleY, 5, 12, titleColor, title, 0, 0));
+        }
     }
     interaction.tooltipColor = 0;
     std::int32_t lineY = 0;
@@ -1484,11 +1519,11 @@ std::int32_t WindowItem_DrawTooltip(
     const std::int32_t x, const std::int32_t y,
     const wchar_t* const title, const std::int8_t titleColor,
     const std::wstring* const lines, const std::int32_t lineCount,
-    const wchar_t* const footer, const std::int8_t footerColor)
+    const wchar_t* const footer, const std::int8_t footerColor, const bool itemNameTitle)
 {
     return WindowItem_DrawTooltipLines(session, x, y, title, titleColor,
         [lines](const std::int32_t line) { return std::wstring_view(lines[line]); },
-        lineCount, footer, footerColor);
+        lineCount, footer, footerColor, itemNameTitle);
 }
 
 // SIC01：入口预览地址贯穿十成员构造与字段发布；原初始化/三descriptor及this返回保持，整对象不清零。
@@ -2502,7 +2537,7 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
     if (petEquipment) {
         const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
         const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
-        return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0);
+        return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
     }
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
@@ -2511,10 +2546,10 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
         if (const auto* crystal = arcane::InventoryCrystal(session, index)) {
             const auto footer = arcane::DurabilityText(*crystal);
             return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8,
-                footer.c_str(), crystal->durability && crystal->enabled ? 4 : 7);
+                footer.c_str(), crystal->durability && crystal->enabled ? 4 : 7, (flags & 0x100u) == 0);
         }
     }
-    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0);
+    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
 }
 
 // SPD01：原48B350完整65条；W32标题字段、四次鼠标CryptInt原序和八行描述/真实返回保持。
@@ -2545,7 +2580,7 @@ std::int32_t WindowItem_DrawDescriptionTooltip(session::ClientSession& session, 
     const auto* const lines = record->description.data() + page * 8;
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
-    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0);
+    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
 }
 
 // 原函数：0x0048B750。
@@ -2572,7 +2607,7 @@ std::int32_t WindowItem_DrawWorkTooltip(session::ClientSession& session, const s
     return WindowItem_DrawTooltip(
         session,
         x, y, title.c_str(), 0, shop.detail.description.data() + page * 8,
-        8, nullptr, 0);
+        8, nullptr, 0, true);
 }
 
 // 原函数：0x00503CB0。

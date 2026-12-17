@@ -211,7 +211,8 @@ std::int32_t DrawText_456780(
 // 绘制和度量使用相同的可见分段，避免色码/转义美元符占用对齐宽度。
 template <typename Submit>
 static void ForEachColoredTextSegment(
-    const std::wstring_view text, const std::int8_t color, const Submit& submit)
+    const std::wstring_view text, const std::int8_t color, const Submit& submit,
+    const bool itemName = false)
 {
     std::int8_t currentColor = color;
     std::wstring segment;
@@ -223,12 +224,13 @@ static void ForEachColoredTextSegment(
     for (std::size_t offset = 0; offset < text.size();) {
         if (text[offset] == L'$' && offset + 1 < text.size()) {
             const wchar_t code = text[offset + 1];
-            if (code == L'$') {
+            if (!itemName && code == L'$') {
                 segment.push_back(L'$');
                 offset += 2;
                 continue;
             }
-            const std::int32_t colorIndex = cg::text::InlineColorIndex(code);
+            const std::int32_t colorIndex = itemName
+                ? cg::text::ItemNameColorIndex(code) : cg::text::InlineColorIndex(code);
             if (colorIndex >= 0) {
                 submitSegment();
                 currentColor = static_cast<std::int8_t>(colorIndex);
@@ -269,6 +271,36 @@ void DrawColoredText(
             }
             currentX += TextMeasure(segment, fontType);
         });
+}
+
+std::int32_t MeasureItemName(const std::wstring_view text, const std::int8_t fontType)
+{
+    std::int32_t width = 0;
+    ForEachColoredTextSegment(text, 0,
+        [&](const std::wstring_view segment, const std::int8_t) {
+            width += TextMeasure(segment, fontType);
+        }, true);
+    return width;
+}
+
+std::int32_t DrawItemName(
+    const std::int16_t x, const std::int16_t y, const std::uint8_t renderMode,
+    const std::int8_t fontType, const std::int8_t color, const std::wstring_view text,
+    const std::int8_t value7, const std::int8_t marker,
+    const std::array<std::int32_t, 4>* const clipRectangle)
+{
+    std::int32_t currentX = x;
+    std::int32_t lastIndex = -1;
+    ForEachColoredTextSegment(text, color,
+        [&](const std::wstring_view segment, const std::int8_t segmentColor) {
+            lastIndex = DrawText_456780(static_cast<std::int16_t>(currentX), y,
+                renderMode, fontType, segmentColor, segment, value7, marker);
+            if (lastIndex >= 0 && clipRectangle) {
+                gTextQueue.records[static_cast<std::size_t>(lastIndex)].clipRectangle = *clipRectangle;
+            }
+            currentX += TextMeasure(segment, fontType);
+        }, true);
+    return lastIndex;
 }
 
 } // namespace cg::render

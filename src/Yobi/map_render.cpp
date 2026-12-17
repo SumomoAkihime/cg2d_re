@@ -1013,6 +1013,7 @@ void DescribeHoveredYobi_507140(session::ClientSession& session, const render::G
             } else {
                 cg::text::FormatTo(action->ownerSession->UiFrame().hoverText, L"{}", fixed->nameC4.c_str());
             }
+            action->ownerSession->UiFrame().itemHoverText = action->ownerSession->UiFrame().hoverText;
             static_cast<void>(platform::RequestCursorState_506DE0(session, 1, 0));
         } else if ((flags & YobiActionFlag_GroundGold) != 0) {
             cg::text::FormatTo(action->ownerSession->UiFrame().hoverText, L"{}", action->nameC4.c_str());

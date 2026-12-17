@@ -355,7 +355,7 @@ static std::int32_t WindowItem_DrawPetTooltip(
     const auto* const lines = record->description.data() + page * 8;
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
-    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0);
+    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
 }
 
 // 原函数：0x004E5DA0。
@@ -1210,6 +1210,7 @@ static void WindowTrade_HandleOwnInventory(
             trade.preview = hovered;
             if (memoLength != 0 && (item.flags & 0x100u) != 0) {
                 uiFrame.hoverText = item.name + L"[kok]";
+                uiFrame.itemHoverText = uiFrame.hoverText;
             } else if ((item.flags & 0x200u) != 0) {
                 uiFrame.hoverText = item.memo + L"[han]";
             }
@@ -1682,6 +1683,7 @@ static void WindowTrade_HandleSelectedItem(
                 trade.preview = slot;
                 if (!item.memo.empty() && (item.flags & 0x100u) != 0) {
                     uiFrame.hoverText = item.name + L"[kok]";
+                    uiFrame.itemHoverText = uiFrame.hoverText;
                 } else if ((item.flags & 0x200u) != 0) {
                     uiFrame.hoverText = item.memo + L"[han]";
                 }
@@ -2020,6 +2022,7 @@ static void WindowTrade_HandleRemoteItem(
                 if (showName) {
                     cg::text::FormatTo(buffer, L"{}[kok]", record->name);
                     uiFrame.hoverText = buffer;
+                    uiFrame.itemHoverText = uiFrame.hoverText;
                 } else {
                     std::uint32_t flags = static_cast<std::uint32_t>(record->flags);
                     if ((flags & 0x200u) != 0) {
@@ -2184,7 +2187,7 @@ static void WindowTrade_DrawPetEquipmentRow(
     if (!name.empty()) {
         static_cast<void>(render::ClearTextQueueTail_456D50(5));
         static_cast<void>(render::DrawText_456780(0, 0, 5, 1, 0, L"", 0, 0));
-        static_cast<void>(render::DrawText_456780(
+        static_cast<void>(render::DrawItemName(
             static_cast<std::int16_t>(x + 7), static_cast<std::int16_t>(y + 2),
             5, 12, 0, name, 0, 0));
     }

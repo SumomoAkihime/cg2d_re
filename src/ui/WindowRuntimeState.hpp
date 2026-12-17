@@ -132,6 +132,7 @@ struct WindowTextData {
     std::wstring text; // 原x86成员偏移：+0x04（文本指针）；UTL02动态UTF-16正文，当前按原生对齐。
     WindowTextLayout layout = WindowTextLayout::NativeAnchor; // Box以元素左上角和尺寸布局。
     WindowTextAlign align = WindowTextAlign::Left; // Box水平对齐，垂直方向保持顶对齐。
+    bool itemNameColors = false; // 仅明确物品名入口开启，普通原生文字和Lua Box各保留原色码语义。
 };
 
 // 原type4的12B鼠标载荷；滚动回调与元素命中共用，不含地址。
@@ -697,7 +698,8 @@ std::int32_t WindowItem_SplitTooltipLines(
 std::int32_t WindowItem_DrawTooltip(
     session::ClientSession& session,
     std::int32_t x, std::int32_t y, const wchar_t* title, std::int8_t titleColor,
-    const std::wstring* lines, std::int32_t lineCount, const wchar_t* footer, std::int8_t footerColor);
+    const std::wstring* lines, std::int32_t lineCount, const wchar_t* footer, std::int8_t footerColor,
+    bool itemNameTitle = false); // 仅物品name标题开启；memo及普通标题保持原绘制。
 // 原函数：0x0048B1A0。
 std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, std::int32_t index,
     std::int32_t page, const world::PlayerItemRecord* playerItem = nullptr); // 玩家/所选宠物装备提示。

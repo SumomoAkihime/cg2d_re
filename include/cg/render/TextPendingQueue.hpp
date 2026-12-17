@@ -71,6 +71,17 @@ void DrawColoredText(
     std::int8_t value7, std::int8_t marker,
     const std::array<std::int32_t, 4>* clipRectangle = nullptr);
 
+// 道具名专用路径：只解析$0～$9，保留原基色、字体、marker及逐段裁剪。
+// 返回最后一段的队列索引；没有可见文字时返回-1。
+std::int32_t DrawItemName(
+    std::int16_t x, std::int16_t y, std::uint8_t renderMode,
+    std::int8_t fontType, std::int8_t color, std::wstring_view text,
+    std::int8_t value7, std::int8_t marker,
+    const std::array<std::int32_t, 4>* clipRectangle = nullptr);
+
+// 与DrawItemName使用相同的可见分段，供物品名布局及对齐。
+std::int32_t MeasureItemName(std::wstring_view text, std::int8_t fontType);
+
 // 原 sub_45D7A0@[0x45D7A0,0x45D7CF)。
 // 左键按下时返回 values 中首个等于当前悬停文本索引的元素下标，否则返回 -1。
 std::int32_t FindClickedTextIndex_45D7A0(

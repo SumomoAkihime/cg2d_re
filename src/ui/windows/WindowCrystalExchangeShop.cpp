@@ -480,7 +480,7 @@ static void WindowCrystalExchangeShop_RefreshRows(WindowInstance& callbackWindow
         auto* const indexedElement4 = currentWindow->FindElementById(NativeElementKey(row + 16));
         auto* const indexedElement5 = currentWindow->FindElementById(NativeElementKey(row + 21));
         if (indexedElement4 && indexedElement5) {
-            WindowRuntime_FillTwoTextLines(indexedElement4->data.text, indexedElement5->data.text, buffer);
+            WindowRuntime_FillTwoTextLines(indexedElement4->data.text, indexedElement5->data.text, buffer, (item->flags & 0x100u) == 0);
         }
     }
 }
@@ -1246,6 +1246,7 @@ static std::int32_t WindowCrystalExchangeShop_HandleInventory(WindowInstance& ca
             crystal.tooltip = hovered + 8;
             if (!item.memo.empty() && (item.flags & 0x100u) != 0) {
                 uiFrame.hoverText = item.name + L"[kok]";
+                uiFrame.itemHoverText = uiFrame.hoverText;
             } else if ((item.flags & 0x200u) != 0) {
                 uiFrame.hoverText = item.memo + L"[han]";
             }
@@ -1356,7 +1357,7 @@ static std::int32_t WindowCrystalExchangeShop_HandleConfirmation(WindowInstance&
                     4, 12, 0, buffer, 0, countFrame));
                 const auto nameFrame = static_cast<std::uint8_t>(callbackWindow.ownerSession->UiFrame().hoverFramePaletteIndex);
                 const auto nameColor = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(item.color));
-                static_cast<void>(render::DrawText_456780(
+                static_cast<void>(render::DrawItemName(
                     static_cast<std::int16_t>(x), static_cast<std::int16_t>(y + 50),
                     4, 12, nameColor, item.name, 0, nameFrame));
             }
@@ -1415,7 +1416,7 @@ static std::int32_t WindowCrystalExchangeShop_ShowTooltip(
     const auto* const lines = item->description.data() + page * 8;
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
-    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 4);
+    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 4, (flags & 0x100u) == 0);
 }
 
 } // namespace detail
