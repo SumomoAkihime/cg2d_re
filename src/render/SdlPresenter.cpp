@@ -428,9 +428,14 @@ bool SdlPresenter::RepaintWindow() noexcept
 {
     if (!impl_) return true; // 启动/重建期间尚无可呈现帧。
     if (!SDL_IsMainThread()) return Fail(L"RepaintWindow", L"必须在 SDL 主线程调用。");
+    if (impl_->resourcesLost.load(std::memory_order_relaxed)) return false;
+    if (IsIconic(impl_->nativeWindow)) return true;
+    return DrawWindowComposition(nullptr, true);
+}
+
+bool SdlPresenter::DrawWindowComposition(SDL_Texture* const target, const bool present) noexcept
+{
     auto& state = *impl_;
-    if (state.resourcesLost.load(std::memory_order_relaxed)) return false;
-    if (IsIconic(state.nativeWindow)) return true;
     auto* const renderer = state.renderer;
     const auto fail = [&](const wchar_t* operation) {
         state.resourcesLost.store(true, std::memory_order_relaxed);
@@ -472,13 +477,13 @@ bool SdlPresenter::RepaintWindow() noexcept
         title = {0, 0, float(width), float(height)};
     }
     // 清屏颜色即三侧边框，标题与游戏分别输出，不向游戏截图或任一会话加入标题像素。
-    if (!SDL_SetRenderTarget(renderer, nullptr)
+    if (!SDL_SetRenderTarget(renderer, target)
         || !SDL_SetRenderDrawColor(renderer, 74, 78, 82, 255)
         || !SDL_RenderClear(renderer)
         || !SDL_RenderTexture(renderer, gameTexture, nullptr, state.completedGame ? &destination : nullptr)
         || (state.caption && !SDL_RenderTexture(renderer, state.caption, nullptr, &title))
-        || !SDL_RenderPresent(renderer)) {
-        return fail(L"Present window composition");
+        || (present && !SDL_RenderPresent(renderer))) {
+        return fail(present ? L"Present window composition" : L"Capture window composition");
     }
     if (impl_->resourcesLost.load(std::memory_order_relaxed)) {
         return Fail(L"Present", L"提交期间呈现设备已重置或丢失，须重新创建。");
@@ -709,6 +714,30 @@ SDL_Surface* SdlPresenter::ReadCompletedFrame() noexcept
     return captured;
 }
 
+SDL_Surface* SdlPresenter::ReadWindowComposition() noexcept
+{
+    if (!SDL_IsMainThread() || !impl_ || !impl_->completedGame
+        || impl_->resourcesLost.load(std::memory_order_relaxed)) return nullptr;
+    auto& state = *impl_;
+    auto* const renderer = state.renderer;
+    int width = 0, height = 0;
+    if (!SDL_GetRenderOutputSize(renderer, &width, &height) || width <= 0 || height <= 0) return nullptr;
+    const auto previousTarget = SDL_GetRenderTarget(renderer);
+    SDL_Texture* target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888,
+        SDL_TEXTUREACCESS_TARGET, width, height);
+    if (!target) return nullptr;
+    SDL_Surface* captured = nullptr;
+    const bool drawn = SDL_SetTextureBlendMode(target, SDL_BLENDMODE_NONE)
+        && DrawWindowComposition(target, false);
+    if (drawn) captured = SDL_RenderReadPixels(renderer, nullptr);
+    if (!SDL_SetRenderTarget(renderer, previousTarget)) {
+        state.resourcesLost.store(true, std::memory_order_relaxed);
+        platform::gRendererLost = 1;
+    }
+    SDL_DestroyTexture(target);
+    return captured;
+}
+
 void SdlPresenter::MarkCpuFrameModified() noexcept
 {
     if (impl_ != nullptr) {
@@ -834,6 +863,11 @@ void PrepareNextSceneTextures(const double remainingMs) noexcept
 SDL_Surface* ReadCompletedGameFrame() noexcept
 {
     return platform::gRendererLost == 0 ? gRendererPresenter.ReadCompletedFrame() : nullptr;
+}
+
+SDL_Surface* ReadClientWindowComposition() noexcept
+{
+    return platform::gRendererLost == 0 ? gRendererPresenter.ReadWindowComposition() : nullptr;
 }
 
 // 原函数：0x00453E80。

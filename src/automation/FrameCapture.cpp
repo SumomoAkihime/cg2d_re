@@ -8,6 +8,9 @@
 #include <wincodec.h>
 #include <wrl/client.h>
 #include <SDL3/SDL_surface.h>
+#include <SDL3/SDL_rect.h>
+#include "../platform/SessionWindow.hpp"
+#include <cg/platform/LegacyWindow.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -117,14 +120,50 @@ FrameCaptureStatus EncodePng(const SDL_Surface& pixels, std::string& imageBase64
 
 } // namespace
 
-FrameCaptureResult CaptureGameFrame()
+FrameCaptureResult CaptureGameFrame(const FrameCaptureOptions& options)
 {
-    const SurfaceOwner snapshot{render::ReadCompletedGameFrame(), SDL_DestroySurface};
+    const SurfaceOwner snapshot{options.scope == FrameCaptureScope::window
+        ? render::ReadClientWindowComposition() : render::ReadCompletedGameFrame(), SDL_DestroySurface};
     if (!snapshot) return {};
 
+    FrameCaptureResult result{};
+    result.sourceWidth = snapshot->w;
+    result.sourceHeight = snapshot->h;
+    if (options.scope == FrameCaptureScope::window) {
+        const RECT game = platform::SessionGameRect(reinterpret_cast<HWND>(platform::gLegacyWindow));
+        result.gameViewport = {game.left, game.top, game.right-game.left, game.bottom-game.top};
+    } else {
+        result.gameViewport = {0, 0, snapshot->w, snapshot->h};
+    }
+
+    SDL_Rect crop{0, 0, snapshot->w, snapshot->h};
+    if (options.region) {
+        const auto& requested = *options.region;
+        if (requested.x < 0 || requested.y < 0 || requested.width <= 0 || requested.height <= 0
+            || requested.x > snapshot->w || requested.y > snapshot->h
+            || requested.width > snapshot->w - requested.x || requested.height > snapshot->h - requested.y) {
+            result.status = FrameCaptureStatus::invalidRegion;
+            return result;
+        }
+        crop = {requested.x, requested.y, requested.width, requested.height};
+    }
+
     // 游戏纹理的 alpha 不影响窗口合成，PNG 按实际显示的 RGB 输出。
-    const SurfaceOwner pixels{SDL_ConvertSurface(snapshot.get(), SDL_PIXELFORMAT_BGR24), SDL_DestroySurface};
-    FrameCaptureResult result{FrameCaptureStatus::encodingFailed, snapshot->w, snapshot->h, {}};
+    SurfaceOwner pixels{nullptr, SDL_DestroySurface};
+    if (!options.region) {
+        pixels.reset(SDL_ConvertSurface(snapshot.get(), SDL_PIXELFORMAT_BGR24));
+    } else {
+        const SurfaceOwner source{SDL_ConvertSurface(snapshot.get(), SDL_PIXELFORMAT_BGR24), SDL_DestroySurface};
+        pixels.reset(SDL_CreateSurface(crop.w, crop.h, SDL_PIXELFORMAT_BGR24));
+        if (!source || !pixels || !SDL_SetSurfaceBlendMode(source.get(), SDL_BLENDMODE_NONE)
+            || !SDL_BlitSurface(source.get(), &crop, pixels.get(), nullptr)) {
+            result.status = FrameCaptureStatus::encodingFailed;
+            return result;
+        }
+    }
+    result.status = FrameCaptureStatus::encodingFailed;
+    result.width = crop.w;
+    result.height = crop.h;
     if (pixels) result.status = EncodePng(*pixels, result.imageBase64);
     return result;
 }

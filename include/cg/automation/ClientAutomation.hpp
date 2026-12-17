@@ -5,7 +5,7 @@
 #include <memory>
 #include <string_view>
 
-namespace cg::session { class ClientHost; }
+namespace cg::session { class ClientHost; class ClientSession; }
 
 namespace cg::automation {
 
@@ -25,6 +25,9 @@ public:
     // 返回 true 时，帧头已领取当前会话的截图请求，必须在本轮调用 FinishFrame。
     [[nodiscard]] bool Pump(session::ClientHost& host) noexcept;
     void FinishFrame(session::ClientHost& host, bool currentFrameReady) noexcept;
+    [[nodiscard]] bool HasInputFrame() const noexcept;
+    void ApplyInputFrame(session::ClientSession& session) noexcept;
+    void FinishInputFrame(session::ClientHost& host) noexcept;
     void Stop() noexcept;
 
 private:

@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/platform/LegacyCursor.hpp"
+#include "cg/platform/AutomationInput.hpp"
 #include "SessionWindow.hpp"
 
 #include "../scene/login/LoginMessageDependencies.hpp"
@@ -38,6 +39,7 @@ static bool gSystemCursorOverGame = false;
 
 void SetSystemCursorVisible(const bool visible) noexcept
 {
+    if (IsAutomationInputScopeActive()) return;
     if (gSystemCursorStateKnown && gSystemCursorVisible == visible) return;
     int count = ::ShowCursor(visible ? TRUE : FALSE);
     while (visible ? count < 0 : count >= 0) {
@@ -49,6 +51,7 @@ void SetSystemCursorVisible(const bool visible) noexcept
 
 void UpdateSystemCursorLocation(const bool overGameClient) noexcept
 {
+    if (IsAutomationInputScopeActive()) return;
     if (gSystemCursorLocationKnown && gSystemCursorOverGame == overGameClient) return;
     gSystemCursorOverGame = overGameClient;
     gSystemCursorLocationKnown = true;
@@ -57,6 +60,7 @@ void UpdateSystemCursorLocation(const bool overGameClient) noexcept
 
 bool IsPointerInGameClient() noexcept
 {
+    if (IsAutomationInputScopeActive()) return true;
     const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
     POINT point {};
     if (window == nullptr || !GetCursorPos(&point) || WindowFromPoint(point) != window

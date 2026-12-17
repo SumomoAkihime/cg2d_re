@@ -897,6 +897,24 @@ bool HandleSessionWindowMessage(HWND window, const UINT message, const WPARAM wP
     }
 }
 
+CloseSessionResult CloseSessionWindow(const std::uint64_t id)
+{
+    auto& host = session::GetClientHost();
+    auto& sessions = host.Sessions();
+    const auto entry = std::find_if(sessions.begin(), sessions.end(),
+        [id](const auto& item) { return item.id == id && item.initialized; });
+    if (entry == sessions.end()) return CloseSessionResult::unavailable;
+    if (host.CurrentId() == id && host.SessionCount() > 1) {
+        auto adjacent = std::next(entry);
+        if (adjacent == sessions.end()) adjacent = std::prev(entry);
+        if (!host.SelectSession(adjacent->id)) return CloseSessionResult::switchFailed;
+    }
+    ShutdownSessionRuntime(entry->session, true);
+    static_cast<void>(host.RemoveSession(id));
+    session_window_detail::gEntriesDirty = true;
+    return CloseSessionResult::closed;
+}
+
 bool ProcessSessionWindowCommands()
 {
     using namespace session_window_detail;
@@ -919,16 +937,10 @@ bool ProcessSessionWindowCommands()
                 ShowWideMessage(L"切换会话失败，已保留原会话。", L"确认", MB_OK | MB_ICONERROR);
             }
         } else if (command.kind == CommandKind::Close) {
-            if (host.CurrentId() == command.id && host.SessionCount() > 1) {
-                auto adjacent = std::next(entry);
-                if (adjacent == host.Sessions().end()) adjacent = std::prev(entry);
-                if (!host.SelectSession(adjacent->id)) {
-                    ShowWideMessage(L"无法切换相邻会话，本次未关闭。", L"确认", MB_OK | MB_ICONERROR);
-                    continue;
-                }
+            if (CloseSessionWindow(command.id) == CloseSessionResult::switchFailed) {
+                ShowWideMessage(L"无法切换相邻会话，本次未关闭。", L"确认", MB_OK | MB_ICONERROR);
+                continue;
             }
-            ShutdownSessionRuntime(entry->session, true);
-            static_cast<void>(host.RemoveSession(command.id));
             if (host.SessionCount() == 0) return false;
         }
     }

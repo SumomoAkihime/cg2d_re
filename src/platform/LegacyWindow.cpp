@@ -1,4 +1,5 @@
 #include "cg/platform/LegacyWindow.hpp"
+#include "cg/platform/AutomationInput.hpp"
 
 #include <Windows.h>
 
@@ -10,6 +11,7 @@ std::uintptr_t gLegacyWindow = 0; // 原全局：0x009A6F34。
 
 bool IsClientWindowForeground() noexcept
 {
+    if (IsAutomationInputScopeActive()) return true;
     return gLegacyWindow != 0 && GetForegroundWindow() == reinterpret_cast<HWND>(gLegacyWindow);
 }
 

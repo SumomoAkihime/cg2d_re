@@ -13,6 +13,7 @@
 #include "cg/input/Input.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/platform/CommandOptions.hpp"
+#include "cg/platform/AutomationInput.hpp"
 #include "cg/platform/KeyState.hpp"
 #include "cg/platform/LegacyCursor.hpp"
 #include "cg/platform/LegacyMouse.hpp"
@@ -30,6 +31,78 @@
 #include <string>
 
 namespace cg::platform {
+
+static thread_local session::ClientSession* gAutomationInputSession = nullptr;
+static void UpdateKeyDownState(session::ClientSession& session, std::uint32_t key);
+static void UpdateKeyUpState(session::ClientSession& session, std::uint32_t key);
+
+bool IsAutomationInputScope(const session::ClientSession& session) noexcept
+{
+    return gAutomationInputSession == &session;
+}
+
+bool IsAutomationInputScopeActive() noexcept { return gAutomationInputSession != nullptr; }
+
+AutomationInputScope::AutomationInputScope(session::ClientSession& session) noexcept
+    : previous_(gAutomationInputSession), previousActiveState_(gWindowActiveState)
+{
+    gAutomationInputSession = &session;
+    gWindowActiveState = 2;
+}
+
+AutomationInputScope::~AutomationInputScope()
+{
+    gWindowActiveState = previousActiveState_;
+    gAutomationInputSession = previous_;
+}
+
+bool ApplyAutomationMouse(const std::uint64_t id, const AutomationMouseAction action,
+    const int x, const int y, const AutomationMouseButton button, const int delta) noexcept
+{
+    auto* const target = session::GetClientHost().FindSession(id);
+    if (target == nullptr || !IsAutomationInputScope(*target)) return false;
+    auto& mouse = target->UiFrame().mouse;
+    if (!mouse.state) return false;
+    ResetLegacyMousePosition_506890(*target, x, y);
+    mouse.state->drawingSuppression = 0;
+    switch (action) {
+    case AutomationMouseAction::move: break;
+    case AutomationMouseAction::press:
+        if (button == AutomationMouseButton::left) UpdateLegacyMouseLeftDown_506900(*target, x, y);
+        else UpdateLegacyMouseRightDown_506B50(*target, x, y);
+        break;
+    case AutomationMouseAction::release:
+        if (button == AutomationMouseButton::left) UpdateLegacyMouseLeftUp_5069E0(*target, x, y);
+        else UpdateLegacyMouseRightUp_506C40(*target, x, y);
+        break;
+    case AutomationMouseAction::doubleClick:
+        if (button == AutomationMouseButton::left) UpdateLegacyMouseLeftDoubleClick_506A90(*target, x, y);
+        else UpdateLegacyMouseRightDoubleClick_506CF0(*target, x, y);
+        break;
+    case AutomationMouseAction::wheel:
+        script::AddLuaMouseWheel(*target, delta);
+        AddLegacyMouseWheelDelta_506DB0(*target, -delta);
+        break;
+    }
+    return true;
+}
+
+bool ApplyAutomationKey(const std::uint64_t id, const std::uint8_t key, const bool pressed) noexcept
+{
+    auto* const target = session::GetClientHost().FindSession(id);
+    if (target == nullptr || !IsAutomationInputScope(*target)) return false;
+    if (pressed) UpdateKeyDownState(*target, key); else UpdateKeyUpState(*target, key);
+    return true;
+}
+
+bool AppendAutomationText(const std::uint64_t id, const std::wstring_view text)
+{
+    auto* const target = session::GetClientHost().FindSession(id);
+    if (target == nullptr || !IsAutomationInputScope(*target)) return false;
+    if (target->UiFrame().inputState.currentContext == nullptr) return false;
+    input::AppendText(*target, text);
+    return true;
+}
 
 std::uint32_t gCurrentClientWidth = 0; // 原全局：0x009A6F2C。
 std::uint32_t gCurrentClientHeight = 0; // 原全局：0x009A6F30。
@@ -79,7 +152,7 @@ int ResetKeyState_459780(session::ClientSession& session) noexcept
 
 bool IsSessionInputTarget(const session::ClientSession& session) noexcept
 {
-    return session::GetClientHost().CurrentSession() == &session;
+    return IsAutomationInputScope(session) || session::GetClientHost().CurrentSession() == &session;
 }
 
 std::uint8_t ReadSessionKeyState(session::ClientSession& session, const std::int32_t key) noexcept

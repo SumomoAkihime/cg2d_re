@@ -1,5 +1,6 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/automation/ClientAutomation.hpp"
+#include "cg/platform/AutomationInput.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "../scene/login/LoginStateDependencies.hpp"
@@ -188,7 +189,7 @@ static bool FinishCurrentSessionFrame(session::ClientSession& session, const boo
             }
             const double threshold = gFrameThreshold + gLastRenderDt;
             const auto tick = getTickCount();
-            if (static_cast<double>(tick) > threshold) {
+            if (!captureFrame && static_cast<double>(tick) > threshold) {
                 const std::uint32_t catchUpCount = gCatchUpCount;
                 if (std::bit_cast<std::int32_t>(catchUpCount) < 20) {
                     const double deadline = gFrameIncrement + gLastRenderDt;
@@ -324,7 +325,14 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
             if (!entry.initialized) continue;
             const bool isCurrent = &entry.session == current;
             const bool captureFrame = capturePending && isCurrent && presentationReady;
-            AdvanceSessionFrame(entry.session, captureFrame);
+            if (isCurrent && automation.HasInputFrame()) {
+                const AutomationInputScope inputScope(entry.session);
+                automation.ApplyInputFrame(entry.session);
+                AdvanceSessionFrame(entry.session, captureFrame);
+                automation.FinishInputFrame(host);
+            } else {
+                AdvanceSessionFrame(entry.session, captureFrame);
+            }
             if (isCurrent) {
                 const bool frameReady = FinishCurrentSessionFrame(entry.session, presentationReady, captureFrame);
                 if (capturePending) {

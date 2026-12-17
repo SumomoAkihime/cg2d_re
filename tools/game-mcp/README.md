@@ -30,6 +30,7 @@ MCP 进程通过本机 Windows 命名管道连接 `cg2d_re`。登录、选角、
 | `game_list_sessions` | 无参数。列出已初始化会话和当前会话。 |
 | `game_create_session` | 无参数。沿原入口初始化会话并选中新标签，返回 `session_id` 和 `current_session_id`。 |
 | `game_select_session` | 必须传入已初始化的 `session_id`。成功后返回选中的会话编号。 |
+| `game_close_session` | 传入已正常登出并回到稳定登录页的 `session_id`，关闭该标签页。最后一个标签用 `game_close_client` 关闭。 |
 | `game_get_state` | 读取登录阶段、可用服务器、左右角色、人物、地图坐标、朝向、操作状态和进图诊断。 |
 | `game_login` | 两个阶段均须提供 `account`、`password`，客户端按各 1 至 50 个 GBK 字节校验。账号页提交时省略 `server_index`。服务器列表就绪后，必须加上其中一个可选的 `server_index`（0 至 799）才会发起认证。 |
 | `game_select_character` | `slot` 为 `left` 或 `right`，使用该槽现有角色走原选角和资料加载流程。 |
@@ -47,7 +48,10 @@ MCP 进程通过本机 Windows 命名管道连接 `cg2d_re`。登录、选角、
 | `game_battle_ui` | 用最新战棋快照的 `lease`、`wave`、`sequence`、`actor` 操作当前行动者的菜单、选目标预览、镜头和紧凑 HUD。 |
 | `game_battle_action` | 传入最新战棋快照的 `lease`、`wave`、`sequence`、`actor` 及动作 `kind`。目标、技能和选项键按动作填写。详见下文。 |
 | `game_get_ui` | 返回当前场景、视口、可见窗口、战棋控件与镜头的结构化数据，可用来核对后续 UI 布局。 |
-| `game_capture_frame` | 截取当前客户端标签页最近完成的一帧游戏自身渲染画面，返回 PNG 和尺寸。可省略参数，或指定当前 `session_id`。 |
+| `game_capture_frame` | 截取当前会话的游戏画面或含标签栏的完整客户端窗口，返回 PNG。可选 `scope` 和裁剪 `region`。 |
+| `game_mouse` | 在 SDL 客户端本地注入 `move`、`click`、`double_click`、`drag` 或 `scroll`。`x`、`y` 是 0 至 16383 的逻辑游戏像素；按钮动作可用 `button`（默认 left），drag 需要 `end_x`、`end_y`，scroll 需要非零 `delta`（-10 至 10），修饰键可选 ctrl/shift/alt。 |
+| `game_press_key` | 本地发送支持的按键，可选修饰键和 `hold_frames`（1 至 60，默认 1）。支持字母数字、F1-F12、方向键、常用编辑键、标点及数字小键盘。 |
+| `game_type_text` | 将 1 至 1024 个无控制字符的文本输入当前游戏焦点控件。 |
 | `game_confirm_disconnect` | 当前标签的 `disconnect_notice_ready` 为 `true` 时，确认原断线提示并返回服务器选择。随后用 `game_get_state` 确认 `server_select_ready`。 |
 | `game_logout` | 发起原登出流程，随后读取状态，确认已回到服务器选择。 |
 | `game_close_client` | 请求通过客户端原关闭流程退出进程。可省略参数，或指定当前 `session_id`。先正常登出并核对各会话状态。 |
@@ -79,7 +83,7 @@ MCP 进程通过本机 Windows 命名管道连接 `cg2d_re`。登录、选角、
 
 ## 读取本轮结果
 
-`structuredContent` 保存请求状态。普通工具的 `content[0].text` 是同一对象的 JSON 文本。截图成功时，`content` 提供 `image/png` 图片和尺寸文字，`structuredContent.result` 保留 `width`、`height`、`source_width`、`source_height` 与媒体类型。管道响应上限仍为 4 MiB。客户端未取得可用游戏画面，或图片响应超出限额时，会返回错误。
+`structuredContent` 保存请求状态。普通工具的 `content[0].text` 是同一对象的 JSON 文本。`game_capture_frame` 的 `scope` 默认 `game`，也可选 `window`（完整 SDL 客户端含会话标签栏）；可选 `region` `{x,y,width,height}` 从源图裁剪，坐标非负且尺寸为正，均不超过 16384。截图结果含 `width`、`height`、`source_width`、`source_height`、`mime_type`、`scope`、`origin_x`、`origin_y` 和以源图像素计的 `game_viewport`。鼠标坐标使用逻辑游戏像素；当截图视口尺寸较大时，依 `game_viewport` 和 `input_width`/`input_height`（`game_get_ui`）换算。响应上限仍为 4 MiB。操作仅作用于客户端本地 SDL 游戏区域；系统原生对话框不在支持范围。无需 computer-use：调用输入工具后，读取 `game_get_ui` 或 `game_capture_frame` 确认画面状态，再决定下一步。
 
 客户端已经受理一次操作时可以返回如下结果。
 

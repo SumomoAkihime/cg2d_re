@@ -19,6 +19,8 @@ bool HandleSessionWindowMessage(HWND window, UINT message, WPARAM wParam, LPARAM
 
 // 窗口回调只排队；主循环消息泵后、遍历会话前处理，最后一项关闭返回false。
 bool ProcessSessionWindowCommands();
+enum class CloseSessionResult { closed, unavailable, switchFailed };
+CloseSessionResult CloseSessionWindow(std::uint64_t id);
 void RefreshSessionWindow();
 void ShutdownSessionWindow() noexcept;
 
