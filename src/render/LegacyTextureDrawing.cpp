@@ -106,6 +106,11 @@ void DestroyLegacyTextureDevice(LegacyTextureDevice* const device) noexcept
     delete device;
 }
 
+void RebindLegacyTextureBack(LegacyTextureDevice* const device, SDL_Surface* const back) noexcept
+{
+    if (device != nullptr) device->back = back;
+}
+
 std::int32_t BeginLegacyTextureScene(LegacyTextureDevice* const device) noexcept
 {
     if (device == nullptr || device->sceneActive) {

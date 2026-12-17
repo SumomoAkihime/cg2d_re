@@ -1,8 +1,12 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
+#include "cg/platform/Startup.hpp"
+#include "cg/render/Font.hpp"
 #include "cg/scene/login/LoginRequest.hpp"
 #include "../../scene/login/LoginSavedState.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/platform/WindowResolution.hpp"
+#include "cg/resource/GraphicInfo.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 #include <algorithm>
@@ -49,13 +53,24 @@ enum class WindowSettingsElementId : ElementId {
     LabelNpcNames,
     ToggleOtherNames,
     LabelOtherNames,
+    LabelResolution = 39,
+    ButtonResolutionDecrease = 40,
+    ButtonResolutionIncrease = 41,
+    ValueResolution = 42,
 };
 
 namespace detail {
 
-// 音乐和绘图侧栏共用展开尺寸与左上角。
+// 原生侧栏底图使用的尺寸。
 static constexpr int kTallPanelWidth = 150;
 static constexpr int kTallPanelHeight = 203;
+// 绘图页为两列布局；在底图右侧无字区域加宽，按钮右边缘对齐。
+static constexpr int kDisplayExtraWidth = 32;
+static constexpr int kDisplayPanelHeight = 188;
+static constexpr int kDisplayPanelGraphic = 0x3B8F8;
+static constexpr int kResolutionPrevX = -108;
+static constexpr int kResolutionNextX = -23;
+static constexpr int kResolutionValueCenter = (kResolutionPrevX + 18 + kResolutionNextX) / 2;
 static std::int32_t WindowSettings_ToggleMapNames(WindowInstance&, ElementId, std::int32_t);
 
 // 按钮绘制和点击读取同一份名称设置。
@@ -81,9 +96,44 @@ static void WindowSettings_RefreshAudioPanel(WindowInstance& callbackWindow, std
 
 // 原函数：0x00493CB0。
 static void WindowSettings_RefreshDisplayPanel(WindowInstance& callbackWindow, std::int32_t offset); // 设置窗口显示侧栏，读取当前模式S8。
+static std::int32_t WindowSettings_ChangeResolution(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state);
 
 // 原函数：0x00493D60。
 static std::int32_t WindowSettings_Update(WindowInstance& callbackWindow, std::int32_t value); // -1仅隐藏侧栏、清活动索引和位移。
+
+// 保留原图中文字和边角的像素尺寸，横向复用空白列，纵向复用底边上方的空白带。
+static void WindowSettings_DrawDisplayPanelBackground(WindowInstance& window)
+{
+    const auto* area = window.FindElementById(WindowSettingsElementId::HandleSideArea_31);
+    if (!area || !area->visible || area->width <= 0) return;
+    std::int32_t index = 0;
+    resource::GetGraphicMapNoIndex(kDisplayPanelGraphic, &index);
+    std::int16_t width{}, height{}, anchorX{}, anchorY{};
+    if (index <= 0 || !resource::GetGraphicWH(index, &width, &height) || width < kTallPanelWidth || height < 18) return;
+    resource::GetGraphicXY(index, &anchorX, &anchorY);
+    const auto drawBand = [&](int y, int sourceY, int bandHeight) {
+        const auto drawPart = [&](int x, int sourceX, int partWidth) {
+            const int visible = std::min(partWidth, area->width - x);
+            if (visible <= 0) return;
+            const render::GraphicDescriptor16 strip{
+                static_cast<std::int16_t>(anchorX + sourceX), static_cast<std::int16_t>(anchorY + sourceY),
+                static_cast<std::int16_t>(visible), static_cast<std::int16_t>(bandHeight),
+                0xFFFFFFFFu, 1, render::GraphicMixFlag_OriginalPalette, 0};
+            render::DrawGraphic3_520970(window.x + area->x + x, window.y + area->y + y,
+                0xDF, kDisplayPanelGraphic, 0, 1, 0, &strip);
+        };
+        constexpr int joinX = 136;
+        drawPart(0, 0, joinX);
+        drawPart(joinX, joinX - kDisplayExtraWidth, kTallPanelWidth - joinX + kDisplayExtraWidth);
+    };
+    constexpr int border = 6;
+    const int contentHeight = std::min<int>(height, kDisplayPanelHeight) - border;
+    drawBand(0, 0, contentHeight);
+    for (int y = contentHeight; y < kDisplayPanelHeight - border; y += 12) {
+        drawBand(y, contentHeight - 12, std::min(12, kDisplayPanelHeight - border - y));
+    }
+    drawBand(kDisplayPanelHeight - border, height - border, border);
+}
 
 // 原函数：0x00493DB0。
 // 关联原入口：0x00493DF9（共享尾已并入本函数正文）。
@@ -193,11 +243,12 @@ static WindowGraphicData gWindowGraphic5687B0 {0x3B8D0, 0, 0, 0, 79, 0xFFFFFFFFu
 static WindowGraphicData gWindowGraphic5687C8 {0x3B8DA, 0, 0, 0, 128, 0xFFFFFFFFu}; // 原全局：0x005687C8。
 
 static WindowGraphicData gWindowGraphic5687E0 {0x3B8EE, 0, 0, 0, kTallPanelHeight, 0xFFFFFFFFu}; // 原全局：0x005687E0。
-static WindowGraphicData gWindowGraphic5687F8 {0x3B8F8, 0, 0, 0, kTallPanelHeight, 0xFFFFFFFFu}; // 绘图设定底图 243960，按侧栏展开宽度裁剪。
 
 static WindowTextPrototype gLabelPlayerNames{{12|0x80, 12}, L"玩家名称"};
 static WindowTextPrototype gLabelNpcNames{{12|0x80, 12}, L"NPC名称"};
 static WindowTextPrototype gLabelOtherNames{{12|0x80, 12}, L"其他名称"};
+static WindowTextPrototype gLabelResolution{{12|0x80, 12}, L"分辨率"};
+static WindowTextPrototype gValueResolution{{12|0x80, 12}, L""};
 
 static WindowGraphicData gWindowGraphic568810 {0x3B8D1, 0, 0, 0, 0, 0xFFFFFFFFu}; // 原全局：0x00568810。
 
@@ -265,22 +316,26 @@ static WindowElementPrototype gWindowElements5689C8[] { // 原全局：0x005689C
     {WindowElementType_Graphic, -88, 141, 63, 18, 1, {.graphic = &gWindowGraphic5688A0}, &WindowSettings_ToggleChannels, -1, static_cast<ElementId>(WindowSettingsElementId::ToggleChannels)},
     {WindowElementType_Graphic, -88, 185, 63, 18, 1, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleAudioFlag, -1, static_cast<ElementId>(WindowSettingsElementId::ToggleAudioFlag)},
     {WindowElementType_Graphic, -45, 25, 44, 18, 1, {.graphic = &gWindowGraphic5688B8}, &WindowSettings_ToggleScanlines, -1, static_cast<ElementId>(WindowSettingsElementId::ToggleScanlines)},
-    {WindowElementType_Graphic, 0, 72, 22, 19, 0, {.graphic = &gWindowGraphic568930}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton)},
-    {WindowElementType_Graphic, -120, 72, 22, 19, 1, {.graphic = &gWindowGraphic568948}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_24)},
-    {WindowElementType_Graphic, -89, 72, 22, 19, 1, {.graphic = &gWindowGraphic568960}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_25)},
-    {WindowElementType_Graphic, -58, 72, 22, 19, 1, {.graphic = &gWindowGraphic568978}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_26)},
-    {WindowElementType_Graphic, -27, 72, 22, 19, 1, {.graphic = &gWindowGraphic568990}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_27)},
+    {WindowElementType_Graphic, -34, 50, 22, 19, 0, {.graphic = &gWindowGraphic568930}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton)},
+    {WindowElementType_Graphic, -34, 50, 22, 19, 1, {.graphic = &gWindowGraphic568948}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_24)},
+    {WindowElementType_Graphic, -34, 50, 22, 19, 1, {.graphic = &gWindowGraphic568960}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_25)},
+    {WindowElementType_Graphic, -34, 50, 22, 19, 1, {.graphic = &gWindowGraphic568978}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_26)},
+    {WindowElementType_Graphic, -34, 50, 22, 19, 1, {.graphic = &gWindowGraphic568990}, &WindowSettings_DrawRenderModeButton, -1, static_cast<ElementId>(WindowSettingsElementId::DrawRenderModeButton_27)},
     {WindowElementType_Graphic, -130, 10, 150, 79, 1, {.graphic = &gWindowGraphic5687B0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSettingsElementId::HandleSideArea)},
     {WindowElementType_Graphic, -130, 10, 150, 128, 1, {.graphic = &gWindowGraphic5687C8}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSettingsElementId::HandleSideArea_29)},
     {WindowElementType_Graphic, -130, 10, kTallPanelWidth, kTallPanelHeight, 1, {.graphic = &gWindowGraphic5687E0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSettingsElementId::HandleSideArea_30)},
-    {WindowElementType_Graphic, -130, 10, kTallPanelWidth, kTallPanelHeight, 1, {.graphic = &gWindowGraphic5687F8}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSettingsElementId::HandleSideArea_31)},
+    {WindowElementType_EventArea, -130 - kDisplayExtraWidth, 10, kTallPanelWidth + kDisplayExtraWidth, kDisplayPanelHeight, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSettingsElementId::HandleSideArea_31)},
     {WindowElementType_EventArea, 209, 7, 18, 78, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSettingsElementId::HandleSideArea_32)},
-    {WindowElementType_Graphic, -66, 99, 63, 18, 0, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleMapNames, 21, static_cast<ElementId>(WindowSettingsElementId::TogglePlayerNames)},
-    {WindowElementType_Graphic, -66, 123, 63, 18, 0, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleMapNames, 21, static_cast<ElementId>(WindowSettingsElementId::ToggleNpcNames)},
-    {WindowElementType_Text, -116, 102, 0, 0, 0, {.text = &gLabelPlayerNames}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelPlayerNames)},
-    {WindowElementType_Text, -116, 126, 0, 0, 0, {.text = &gLabelNpcNames}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelNpcNames)},
-    {WindowElementType_Graphic, -66, 147, 63, 18, 0, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleMapNames, 21, static_cast<ElementId>(WindowSettingsElementId::ToggleOtherNames)},
-    {WindowElementType_Text, -116, 150, 0, 0, 0, {.text = &gLabelOtherNames}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelOtherNames)},
+    {WindowElementType_Graphic, -66, 79, 63, 18, 0, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleMapNames, 21, static_cast<ElementId>(WindowSettingsElementId::TogglePlayerNames)},
+    {WindowElementType_Graphic, -66, 109, 63, 18, 0, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleMapNames, 21, static_cast<ElementId>(WindowSettingsElementId::ToggleNpcNames)},
+    {WindowElementType_Text, -116 - kDisplayExtraWidth, 82, 0, 0, 0, {.text = &gLabelPlayerNames}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelPlayerNames)},
+    {WindowElementType_Text, -116 - kDisplayExtraWidth, 112, 0, 0, 0, {.text = &gLabelNpcNames}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelNpcNames)},
+    {WindowElementType_Graphic, -66, 139, 63, 18, 0, {.graphic = &gWindowGraphic568918}, &WindowSettings_ToggleMapNames, 21, static_cast<ElementId>(WindowSettingsElementId::ToggleOtherNames)},
+    {WindowElementType_Text, -116 - kDisplayExtraWidth, 142, 0, 0, 0, {.text = &gLabelOtherNames}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelOtherNames)},
+    {WindowElementType_Text, -116 - kDisplayExtraWidth, 172, 0, 0, 0, {.text = &gLabelResolution}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelResolution)},
+    {WindowElementType_Graphic, kResolutionPrevX, 169, 18, 18, 0, {.graphic = &gWindowGraphic568870}, &WindowSettings_ChangeResolution, 21, static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionDecrease)},
+    {WindowElementType_Graphic, kResolutionNextX, 169, 18, 18, 0, {.graphic = &gWindowGraphic568888}, &WindowSettings_ChangeResolution, 21, static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionIncrease)},
+    {WindowElementType_Text, kResolutionValueCenter, 172, 0, 0, 0, {.text = &gValueResolution}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::ValueResolution)},
 };
 
 // 原型：窗口24；原全局：0x0054E660。
@@ -393,16 +448,26 @@ static void WindowSettings_RefreshDisplayPanel(WindowInstance& callbackWindow, c
 {
     const bool expanded = offset <= -146;
     if (auto* area = callbackWindow.FindElementById(WindowSettingsElementId::HandleSideArea_31)) {
-        area->x = offset + 16;
-        if (auto* graphic = area->data.graphic) {
-            graphic->width = (std::min)(-offset, area->width);
-        }
+        const int reveal = -offset * (146 + kDisplayExtraWidth) / 146;
+        area->x = 16 - reveal;
+        area->width = expanded ? kTallPanelWidth + kDisplayExtraWidth : reveal;
     }
     for (auto id : {WindowSettingsElementId::ToggleScanlines, WindowSettingsElementId::TogglePlayerNames,
                     WindowSettingsElementId::ToggleNpcNames, WindowSettingsElementId::LabelPlayerNames,
                     WindowSettingsElementId::LabelNpcNames, WindowSettingsElementId::ToggleOtherNames,
-                    WindowSettingsElementId::LabelOtherNames}) {
+                    WindowSettingsElementId::LabelOtherNames, WindowSettingsElementId::LabelResolution, WindowSettingsElementId::ValueResolution,
+                    WindowSettingsElementId::ButtonResolutionDecrease, WindowSettingsElementId::ButtonResolutionIncrease}) {
         if (auto* element = callbackWindow.FindElementById(id)) element->visible = expanded;
+    }
+    if (expanded) {
+        if (auto* element = callbackWindow.FindElementById(WindowSettingsElementId::ValueResolution); element && element->data.text) {
+            auto& text = *element->data.text;
+            const std::wstring value = std::to_wstring(platform::gWindowWidth) + L"×" + std::to_wstring(platform::gWindowHeight);
+            if (text.text != value) {
+                text.text = value;
+                element->x = kResolutionValueCenter - render::TextMeasure(value, text.style.font) / 2;
+            }
+        }
     }
     const auto mode = std::bit_cast<std::int8_t>(platform::gSupportedRenderMode);
     for (int i = 0; i < 5; ++i) {
@@ -410,6 +475,45 @@ static void WindowSettings_RefreshDisplayPanel(WindowInstance& callbackWindow, c
             element->visible = expanded && i == mode;
         }
     }
+}
+
+static std::int32_t WindowSettings_ChangeResolution(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
+{
+    auto& uiFrame = callbackWindow.ownerSession->UiFrame();
+    auto* const button = callbackWindow.FindElementById(elementId);
+    if (!button || !button->data.graphic) return 0;
+
+    const bool decrease = elementId == static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionDecrease);
+    const auto image = decrease ? 0x3B556 : 0x3B559;
+    button->data.graphic->imageNo = image;
+    if ((state & MouseFlag_Hover) != 0) {
+        button->data.graphic->imageNo = decrease ? 0x3B558 : 0x3B55B;
+        uiFrame.hoverText = decrease ? L"降低游戏分辨率。" : L"提高游戏分辨率。";
+    }
+    if ((state & MouseFlag_LHoldPhysical) != 0) {
+        button->data.graphic->imageNo = decrease ? 0x3B557 : 0x3B55A;
+    }
+    if ((state & MouseFlag_LDownEvent) == 0) return 0;
+
+    // 档位按面积递增，命令行传入非预设尺寸时同样能进入相邻档。
+    const auto currentArea = static_cast<std::int64_t>(platform::gWindowWidth) * platform::gWindowHeight;
+    const platform::WindowResolution* next = nullptr;
+    for (const auto& preset : platform::kWindowResolutions) {
+        const int area = preset.width * preset.height;
+        if (decrease && area < currentArea) next = &preset;
+        if (!decrease && area > currentArea) {
+            next = &preset;
+            break;
+        }
+    }
+    if (!next) {
+        static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
+        return 1;
+    }
+    platform::RequestWindowResolution(*next);
+    callbackWindow.state |= 0x2000u;
+    static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
+    return 1;
 }
 
 // 切换页签和初始化共用；右侧固定事件区始终保留。
@@ -458,6 +562,7 @@ static std::int32_t WindowSettings_Draw(WindowInstance& callbackWindow, const st
         }
     }
     if (panel == 3) {
+        WindowSettings_RefreshDisplayPanel(callbackWindow, settingsPanel.offset);
         for (const auto& [id, setting] : kMapNameButtons) {
             auto* button = callbackWindow.FindElementById(id);
             if (!button || !button->visible || !button->data.graphic) continue;
@@ -468,6 +573,7 @@ static std::int32_t WindowSettings_Draw(WindowInstance& callbackWindow, const st
         }
     }
     WindowRuntime_DrawCurrent(callbackWindow);
+    if (panel == 3) WindowSettings_DrawDisplayPanelBackground(callbackWindow);
     return 1;
 }
 

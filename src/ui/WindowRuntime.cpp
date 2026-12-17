@@ -2719,7 +2719,8 @@ static std::int32_t WindowRuntime_ApplySettings(session::ClientSession& session,
     auto& settings = WindowRuntime_Settings(session);
     for (std::size_t index = 0; index < kWindowCount; ++index) {
         const WindowPrototype* const prototype = &WindowRuntime_Prototype(session, index);
-        states[index].x = restoreCoordinates && index < kSavedWindowCount
+        // 快捷栏横坐标随画面右侧固定，旧布局可能保存了重排时夹紧的坐标。
+        states[index].x = restoreCoordinates && index < kSavedWindowCount && index != WindowId_ShortcutBar
             ? savedData.records[index].x : prototype->defaultX;
         states[index].y = restoreCoordinates && index < kSavedWindowCount
             ? savedData.records[index].y : prototype->defaultY;

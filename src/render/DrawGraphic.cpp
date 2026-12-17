@@ -318,12 +318,17 @@ std::int32_t DrawZoomedGraphic(
     return pendingIndex;
 }
 
-std::int32_t DrawBattleBackgroundScaled(
+std::int32_t DrawBattleBackground(
     const std::uint8_t layer, const std::int32_t imageNo, const GraphicDescriptor16* const descriptor)
 {
     const std::int32_t pendingIndex = DrawGraphic(320, 240, layer, imageNo, 0, descriptor);
     if (pendingIndex >= 0) {
-        cg::render::gGraphicQueue.pending.records[pendingIndex].batchType = GraphicBatch_BattleBackground;
+        const bool hasGrid = (imageNo >= 22130 && imageNo <= 22149)
+            || (imageNo >= 22970 && imageNo <= 22979 && imageNo != 22977);
+        // 全屏法术光幕独立于地图，继续覆盖整个视口。
+        const bool screenEffect = imageNo == 22977 || (imageNo >= 239992 && imageNo <= 239999) || imageNo == 246700;
+        cg::render::gGraphicQueue.pending.records[pendingIndex].batchType =
+            hasGrid ? GraphicBatch_BattleGrid : (screenEffect ? GraphicBatch_BattleScreenEffect : GraphicBatch_BattleBackground);
     }
     return pendingIndex;
 }

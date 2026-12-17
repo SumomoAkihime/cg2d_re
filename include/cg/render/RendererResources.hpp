@@ -25,6 +25,8 @@ std::int32_t HasLegacy3DDevice_44B610();
 // 原 renderer +94/+98 的同源 S32 逻辑尺寸，不是纹理采样尺寸。
 std::int32_t GetRendererLogicalWidth() noexcept;
 std::int32_t GetRendererLogicalHeight() noexcept;
+// 只在全部帧资源替换成功后发布，同一 renderer owner 始终保留。
+void SetRendererLogicalSize(int width, int height) noexcept;
 
 // 原 44BB1E–44BBB7：Back 像素格式发布的共享 W32 槽。
 extern std::uint32_t gRendererRedMask;   // 0x628FE4。

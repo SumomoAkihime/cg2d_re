@@ -3,6 +3,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/platform/CommandOptions.hpp"
+#include "cg/platform/WindowResolution.hpp"
 #include "cg/core/m_log.hpp"
 
 #include "cg/scene/login/LoginScene.hpp"
@@ -27,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <limits>
+#include <filesystem>
 
 #include "cg/core/vm.h"
 
@@ -277,6 +279,25 @@ bool ConsumeAutoLoginCharacterSlot(network::CgConnection& connection, const std:
     return ret;
 }
 
+static std::filesystem::path DisplayPreferencesPath()
+{
+    return std::filesystem::absolute(std::filesystem::path(gDataPath) / L"display.ini");
+}
+
+void CommitWindowResolution(const WindowResolution resolution) noexcept
+{
+    try {
+        const auto path = DisplayPreferencesPath();
+        std::filesystem::create_directories(path.parent_path());
+        const auto size = std::to_wstring(resolution.width) + L"x" + std::to_wstring(resolution.height);
+        if (!WritePrivateProfileStringW(L"Display", L"Resolution", size.c_str(), path.c_str())) {
+            m_log_iw(L"无法保存分辨率设置，错误 %lu。", GetLastError());
+        }
+    } catch (const std::exception&) {
+        m_log_iw(L"无法保存分辨率设置。");
+    }
+}
+
 static void ParseWindowSizeOptions(const wchar_t* const commandLine)
 {
     int width = 0;
@@ -288,6 +309,7 @@ static void ParseWindowSizeOptions(const wchar_t* const commandLine)
     if (option != nullptr && std::swscanf(std::wcschr(option, L':') + 1, L"%d", &width) == 1) {
         gWindowWidth = width;
     }
+    const bool explicitWidth = option != nullptr;
     option = std::wcsstr(commandLine, L"/height:");
     if (option == nullptr) {
         option = std::wcsstr(commandLine, L"/h:");
@@ -295,7 +317,22 @@ static void ParseWindowSizeOptions(const wchar_t* const commandLine)
     if (option != nullptr && std::swscanf(std::wcschr(option, L':') + 1, L"%d", &height) == 1) {
         gWindowHeight = height;
     }
-    m_log_iw(L"%d %d\n", width, height);
+    if (!explicitWidth && option == nullptr) {
+        try {
+            wchar_t saved[32]{};
+            GetPrivateProfileStringW(L"Display", L"Resolution", L"", saved, 32, DisplayPreferencesPath().c_str());
+            for (const auto preset : kWindowResolutions) {
+                if (saved == std::to_wstring(preset.width) + L"x" + std::to_wstring(preset.height)) {
+                    gWindowWidth = preset.width;
+                    gWindowHeight = preset.height;
+                    break;
+                }
+            }
+        } catch (const std::exception&) {
+            m_log_iw(L"无法读取分辨率设置，使用默认窗口大小。");
+        }
+    }
+    m_log_iw(L"%d %d\n", gWindowWidth, gWindowHeight);
 }
 
 // 原 ParseCmdOpt@0x465F00；原参数见 doc/cg2d_command_options.md，A08扩展见ALM01 SPEC。

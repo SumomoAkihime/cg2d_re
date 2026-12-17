@@ -33,6 +33,51 @@ std::int32_t gLastUnrefreshedPaletteFrameVersion = -1;
 
 static constexpr auto kSurfaceBusy = std::bit_cast<std::int32_t>(0x887601AEu);
 
+// 原版各尺寸蒙版横纵各含五个周期，统一使用 640×480 下的显示格距。
+// 外侧各保留两个周期的角饰，只重复中央周期。成对增加，使格线始终以战场中心为锚点。
+static int BattleGridPeriods(const int viewport, const int pitch)
+{
+    const int extra = std::max(0, viewport - 5 * pitch);
+    return 5 + 2 * ((extra + 2 * pitch - 1) / (2 * pitch));
+}
+
+static int BattleGridSourceCell(const int cell, const int count)
+{
+    return cell < 2 ? cell : std::max(2, cell - (count - 5));
+}
+
+static void DrawBattleGrid(TextureSurface* const surface, const GraphicDescriptor16& descriptor,
+    const TextureRectangle& source, const int width, const int height)
+{
+    constexpr int pitchX = 128, pitchY = 96;
+    const int sourcePitchX = (source[2] - source[0]) / 5;
+    const int sourcePitchY = (source[3] - source[1]) / 5;
+    const int columns = BattleGridPeriods(width, pitchX);
+    const int rows = BattleGridPeriods(height, pitchY);
+    const int left = (width - columns * pitchX) / 2;
+    const int top = (height - rows * pitchY) / 2;
+    const bool linear = sourcePitchX != pitchX || sourcePitchY != pitchY;
+    for (int row = 0; row < rows; ++row) {
+        const int y = top + row * pitchY;
+        if (y + pitchY <= 0 || y >= height) continue;
+        int sourceRow = BattleGridSourceCell(row, rows);
+        if (descriptor.mixFlags & GraphicMixFlag_FlipY) sourceRow = 4 - sourceRow;
+        const int sy = source[1] + sourceRow * sourcePitchY;
+        for (int column = 0; column < columns; ++column) {
+            const int x = left + column * pitchX;
+            if (x + pitchX <= 0 || x >= width) continue;
+            int sourceColumn = BattleGridSourceCell(column, columns);
+            if (descriptor.mixFlags & GraphicMixFlag_FlipX) sourceColumn = 4 - sourceColumn;
+            const int sx = source[0] + sourceColumn * sourcePitchX;
+            if (RenderLegacyImageTexture(surface, {sx, sy, sx + sourcePitchX, sy + sourcePitchY},
+                    {x, y, x + pitchX, y + pitchY}, descriptor.mixFlags, descriptor.color, linear) == kSurfaceBusy) {
+                gGraphicDirty = 1;
+                return;
+            }
+        }
+    }
+}
+
 // R03／LUR01／GRT01：直接提交整图缓存，不再先切块再拼接全屏背景。
 static void DrawFullscreenBackground(GraphicCacheItem32* const graphic)
 {
@@ -77,9 +122,25 @@ static void DrawFullscreenBackground(GraphicCacheItem32* const graphic)
         while (source[1] < source[3] && transparentRow(source[3] - 1)) { --source[3]; }
         if (source[1] == source[3]) { return; }
     }
-    const TextureRectangle destination {0, 0, GetCpuSurfaceWidth(), GetCpuSurfaceHeight()};
-    const bool linearSampling = graphic->batchType == GraphicBatch_BattleBackground
-        && (source[2] - source[0] != destination[2] || source[3] - source[1] != destination[3]);
+    const int viewportWidth = GetCpuSurfaceWidth(), viewportHeight = GetCpuSurfaceHeight();
+    TextureRectangle destination {0, 0, viewportWidth, viewportHeight};
+    bool linearSampling = graphic->batchType == GraphicBatch_BattleScreenEffect
+        && (source[2] - source[0] != viewportWidth || source[3] - source[1] != viewportHeight);
+    if (graphic->batchType == GraphicBatch_BattleGrid || graphic->batchType == GraphicBatch_BattleBackground) {
+        const int sourceWidth = source[2] - source[0], sourceHeight = source[3] - source[1];
+        const bool standardArt = sourceWidth * 3 == sourceHeight * 4
+            && sourceWidth % 5 == 0 && sourceHeight % 5 == 0;
+        if (graphic->batchType == GraphicBatch_BattleGrid && standardArt
+            && (viewportWidth != 640 || viewportHeight != 480)) {
+            DrawBattleGrid(node->surface, graphic->descriptor, source, viewportWidth, viewportHeight);
+            return;
+        }
+        const int drawWidth = standardArt ? 640 : sourceWidth;
+        const int drawHeight = standardArt ? 480 : sourceHeight;
+        const int x = (viewportWidth - drawWidth) / 2, y = (viewportHeight - drawHeight) / 2;
+        destination = {x, y, x + drawWidth, y + drawHeight};
+        linearSampling = sourceWidth != drawWidth || sourceHeight != drawHeight;
+    }
     if (RenderLegacyImageTexture(node->surface, source, destination,
             graphic->descriptor.mixFlags, graphic->descriptor.color, linearSampling) == kSurfaceBusy) {
         gGraphicDirty = 1;
@@ -543,6 +604,8 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
             case GraphicBatch_FullscreenBackground:
             case GraphicBatch_FullscreenBackgroundTrimmed:
             case GraphicBatch_BattleBackground:
+            case GraphicBatch_BattleGrid:
+            case GraphicBatch_BattleScreenEffect:
                 if (submitPixels) { DrawFullscreenBackground(graphic); }
                 break;
             case GraphicBatch_SpatialEffect:

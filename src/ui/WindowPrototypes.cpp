@@ -1,10 +1,14 @@
 #include "cg/session/ClientSession.hpp"
 #include "WindowPrototypeDependencies.hpp"
 #include "cg/text/Encoding.hpp"
-#include <string>
+#include <filesystem>
 #include "cg/input/Input.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/ui/WindowRuntime.hpp"
+#include "cg/ui/WindowResolutionLayout.hpp"
+#include "../world/BattleState.hpp"
+#include "WindowExtension.hpp"
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 
@@ -99,6 +103,126 @@ bool CenterPopupWindowPosition(const std::int32_t id,
     x = adaptedX;
     y = adaptedY;
     return true;
+}
+
+namespace {
+
+bool WasNearCanvasCenter(const std::int32_t x, const std::int32_t y,
+    const std::int32_t width, const std::int32_t height,
+    const std::int32_t canvasWidth, const std::int32_t canvasHeight)
+{
+    const std::int64_t dx = 2LL * x + width - canvasWidth;
+    const std::int64_t dy = 2LL * y + height - canvasHeight;
+    return dx >= -100 && dx <= 100 && dy >= -100 && dy <= 100;
+}
+
+std::int32_t ReflowAxis(const std::int32_t position, const std::int32_t size,
+    const std::int32_t oldExtent, const std::int32_t newExtent)
+{
+    const std::int32_t rightGap = oldExtent - position - size;
+    std::int32_t result = std::abs(position) > std::abs(rightGap)
+        ? position + newExtent - oldExtent : position;
+
+    // Keep a usable strip reachable if a window is larger than the new canvas.
+    const std::int32_t visible = std::min(size, 48);
+    const std::int32_t minimum = std::min(0, visible - size);
+    const std::int32_t maximum = std::max(0, newExtent - visible);
+    return std::clamp(result, minimum, maximum);
+}
+
+void ReflowPosition(std::int32_t& x, std::int32_t& y,
+    const std::int32_t width, const std::int32_t height,
+    const std::int32_t oldWidth, const std::int32_t oldHeight,
+    const std::int32_t newWidth, const std::int32_t newHeight)
+{
+    if (oldWidth <= 0 || oldHeight <= 0 || newWidth <= 0 || newHeight <= 0) return;
+    if (WasNearCanvasCenter(x, y, width, height, oldWidth, oldHeight)) {
+        x = (newWidth - width) / 2;
+        y = (newHeight - height) / 2;
+    } else {
+        x = ReflowAxis(x, width, oldWidth, newWidth);
+        y = ReflowAxis(y, height, oldHeight, newHeight);
+    }
+    // Normal sized windows stay fully visible; oversized windows retain a
+    // reachable title strip at the top and a horizontal grab area.
+    if (width <= newWidth) x = std::clamp(x, 0, newWidth - width);
+    if (height <= newHeight) y = std::clamp(y, 0, newHeight - height);
+    else y = std::clamp(y, 0, std::max(0, newHeight - 24));
+}
+
+} // namespace
+
+void RelayoutAfterResolutionChange(session::ClientSession& session,
+    const int oldWidth, const int oldHeight)
+{
+    const std::int32_t newWidth = platform::gWindowWidth;
+    const std::int32_t newHeight = platform::gWindowHeight;
+    if (oldWidth <= 0 || oldHeight <= 0 || newWidth <= 0 || newHeight <= 0
+        || (oldWidth == newWidth && oldHeight == newHeight)) return;
+
+    auto& native = session.UiFrame().native;
+    auto& states = native.states;
+
+    // 保留切换前的角色布局，后续保存归入新尺寸目录。
+    if (!native.savedSettingsPath.empty()) {
+        detail::WindowRuntime_SaveSettings(session);
+        const std::filesystem::path previous(native.savedSettingsPath);
+        native.savedSettingsPath = (previous.parent_path().parent_path() /
+            (std::to_wstring(newWidth) + L"x" + std::to_wstring(newHeight)) / previous.filename()).wstring();
+    }
+
+    const auto& original = GetOriginalWindowBounds();
+    for (std::size_t id = 0; id < detail::kWindowCount; ++id) {
+        auto& state = states[id];
+        WindowInstance* const window = state.window;
+        auto& prototype = *detail::gWindowPrototypes57C130[id];
+        prototype.defaultX = original[id].x;
+        prototype.defaultY = original[id].y;
+        AdaptWindowPosition(prototype.defaultX, prototype.defaultY, original[id].width, original[id].height);
+        const std::int32_t width = window ? window->width : prototype.width;
+        const std::int32_t height = window ? window->height : prototype.height;
+        ReflowPosition(state.x, state.y, width, height, oldWidth, oldHeight, newWidth, newHeight);
+        if (window) {
+            ReflowPosition(window->x, window->y, window->width, window->height,
+                oldWidth, oldHeight, newWidth, newHeight);
+        }
+        if (id < detail::kSavedWindowCount) {
+            auto& saved = native.savedData.records[id];
+            ReflowPosition(saved.x, saved.y, prototype.width, prototype.height,
+                oldWidth, oldHeight, newWidth, newHeight);
+        }
+        // 快捷栏底图在原生布局中延伸过右边界，按钮位置以适配后的右锚点为准。
+        if (id == WindowId_ShortcutBar) {
+            state.x = prototype.defaultX;
+            if (window) window->x = prototype.defaultX;
+            native.savedData.records[id].x = prototype.defaultX;
+        }
+    }
+
+    for (const auto& extension : session.UiFrame().extension.windows) {
+        if (!extension) continue;
+        auto& window = extension->window;
+        // 个别脚本把暂时隐藏的按钮放在画布左侧或上方。
+        if (window.x + window.width <= 0 || window.y + window.height <= 0) continue;
+        ReflowPosition(window.x, window.y, window.width, window.height,
+            oldWidth, oldHeight, newWidth, newHeight);
+        extension->state.x = window.x;
+        extension->state.y = window.y;
+        if (extension->dragMoving) {
+            extension->dragMoveLastX = session.UiFrame().mouse.state
+                ? session.UiFrame().mouse.state->mouseX.Peek() : extension->dragMoveLastX;
+            extension->dragMoveLastY = session.UiFrame().mouse.state
+                ? session.UiFrame().mouse.state->mouseY.Peek() : extension->dragMoveLastY;
+        }
+    }
+
+    auto& pointerDrag = session.UiFrame().pointerDrag;
+    if (pointerDrag.windowId >= 0 && session.UiFrame().mouse.state) {
+        pointerDrag.lastX = session.UiFrame().mouse.state->mouseX.Peek();
+        pointerDrag.lastY = session.UiFrame().mouse.state->mouseY.Peek();
+    }
+
+    cg::world::CenterBattleLayoutToWindow(session);
 }
 
 void InitializeWindowLayout(session::ClientSession& session)

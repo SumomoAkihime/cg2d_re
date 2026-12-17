@@ -10,6 +10,7 @@
 #include "ClientShutdown.hpp"
 #include "MainLoopDependencies.hpp"
 #include "SessionWindow.hpp"
+#include "WindowProcedureState.hpp"
 #include "../world/MapPrefetch.hpp"
 #include "cg/render/SdlPresenter.hpp"
 
@@ -21,6 +22,8 @@
 #include "cg/platform/MainLoop.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/platform/CommandOptions.hpp"
+#include "cg/platform/WindowResolution.hpp"
+#include "cg/ui/WindowResolutionLayout.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/SurfaceState.hpp"
 #include "cg/render/TextPendingQueue.hpp"
@@ -30,6 +33,8 @@
 #include "../world/WorldMapState.hpp"
 
 #include <array>
+#include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstdint>
 
@@ -46,6 +51,78 @@ double gFrameIncrement = 1000.0 / 60.0; // 原全局：0x005590F0。
 std::uint32_t gCatchUpCount = 1; // 原全局：0x005590F8。
 std::uint32_t gFrameCount = 3; // 原全局：0x0058B7E4。
 std::int32_t gPendingPaletteReload = 0; // 原全局：0x0062A65C。
+
+// 回调只发布预设索引；同帧多个选择以最后一次为准，下一帧才替换共享资源。
+static std::atomic<unsigned> gPendingWindowResolution {0};
+
+void RequestWindowResolution(const WindowResolution resolution) noexcept
+{
+    for (unsigned index = 0; index < kWindowResolutions.size(); ++index) {
+        if (kWindowResolutions[index] == resolution) {
+            gPendingWindowResolution.store(index + 1, std::memory_order_release);
+            return;
+        }
+    }
+}
+
+static void ProcessWindowResolutionRequest(session::ClientHost& host)
+{
+    const unsigned pending = gPendingWindowResolution.exchange(0, std::memory_order_acquire);
+    if (pending == 0) return;
+    const auto resolution = kWindowResolutions[pending - 1];
+    const WindowResolution previous {gWindowWidth, gWindowHeight};
+    if (resolution == previous) return;
+
+    // 布局的逐行转场缓冲须在提交前完成分配，失败仍可继续原尺寸的会话。
+    try {
+        const auto extent = static_cast<std::size_t>(resolution.height) + 1;
+        for (auto& entry : host.Sessions()) {
+            if (!entry.initialized) continue;
+            auto& lines = entry.session.WorldScene().slideTransition.lines;
+            lines.speed.reserve(extent);
+            lines.x.reserve(extent);
+            lines.y.reserve(extent);
+        }
+    } catch (...) {
+        ShowWideMessage(L"分辨率切换失败，已保留原分辨率。", L"确认", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    RECT oldBounds {};
+    if (!GetWindowRect(window, &oldBounds)) return;
+    // WM_SIZE 的固定尺寸修正和输入比例必须先看到目标值；消息回调不执行绘制。
+    gWindowWidth = resolution.width;
+    gWindowHeight = resolution.height;
+    if (!ResizeSessionGameArea(resolution.width, resolution.height)
+        || !render::ResizeRendererFrameResources(resolution.width, resolution.height)) {
+        gWindowWidth = previous.width;
+        gWindowHeight = previous.height;
+        gWindowResizePhase = 0;
+        SetWindowPos(window, nullptr, oldBounds.left, oldBounds.top,
+            oldBounds.right - oldBounds.left, oldBounds.bottom - oldBounds.top,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        const RECT game = SessionGameRect(window);
+        gCurrentClientWidth = static_cast<std::uint32_t>(std::max(0L, game.right - game.left));
+        gCurrentClientHeight = static_cast<std::uint32_t>(std::max(0L, game.bottom - game.top));
+        ShowWideMessage(L"分辨率切换失败，已保留原分辨率。", L"确认", MB_OK | MB_ICONERROR);
+        return;
+    }
+
+    render::gGraphicQueue.count = 0;
+    render::gTextQueue.count = 0;
+    static_cast<void>(render::ResetGraphicCache_456D30());
+    static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
+    for (auto& entry : host.Sessions()) {
+        if (!entry.initialized) continue;
+        ui::RelayoutAfterResolutionChange(entry.session, previous.width, previous.height);
+        world::InvalidateSessionViewport(entry.session, previous.width, previous.height);
+    }
+    world::InvalidateSessionBackground();
+    gLastRenderDt = static_cast<double>(ReadTickCount64());
+    gCatchUpCount = 1;
+    CommitWindowResolution(resolution);
+}
 
 __declspec(noinline)
 static void UpdateFpsBuckets(float& fps, std::size_t& frameIndex, std::array<std::uint32_t, 3>& frameCounts)
@@ -313,6 +390,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
             DestroyWindow(reinterpret_cast<HWND>(gLegacyWindow));
             return 0;
         }
+        ProcessWindowResolutionRequest(host);
         host.TacticalControl().Refresh(host, gWindowActiveState != 0, ReadTickCount64());
         bool capturePending = automation.Pump(host);
         RefreshSessionWindow();

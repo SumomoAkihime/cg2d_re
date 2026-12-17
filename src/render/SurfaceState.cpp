@@ -5,6 +5,7 @@
 #include "cg/platform/Startup.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/render/RendererResources.hpp"
+#include "cg/render/SdlPresenter.hpp"
 
 #include "BackTextDrawing.hpp"
 #include "GraphicDxCacheState.hpp"
@@ -17,6 +18,7 @@
 #include <bit>
 #include <memory>
 #include <new>
+#include <utility>
 
 namespace cg::render {
 
@@ -220,35 +222,61 @@ std::size_t GetCpuSurfacePixelCount() noexcept
     return GetCpuSurfacePitchPixels() * static_cast<std::size_t>(GetCpuSurfaceHeight());
 }
 
-bool CreateCpuBackSurface() noexcept
+static std::unique_ptr<CpuBackStorage> CreateBackStorage(const int width, const int height) noexcept
 {
-    gCpuBackSurface.reset(new (std::nothrow) CpuBackStorage {});
-    if (gCpuBackSurface == nullptr) {
-        return false;
-    }
+    std::unique_ptr<CpuBackStorage> pending(new (std::nothrow) CpuBackStorage {});
+    if (!pending) return nullptr;
+    const auto pixelCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
     const std::size_t storageBytes =
-        (GetCpuSurfacePixelCount() + 1) * sizeof(std::uint32_t);
-    gCpuBackSurface->mapping = ::CreateFileMappingW(
+        (pixelCount + 1) * sizeof(std::uint32_t);
+    pending->mapping = ::CreateFileMappingW(
         INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
         static_cast<DWORD>(storageBytes), nullptr);
-    if (gCpuBackSurface->mapping == nullptr) {
-        gCpuBackSurface.reset();
-        return false;
+    if (pending->mapping == nullptr) {
+        return nullptr;
     }
-    gCpuBackSurface->pixels = static_cast<std::uint32_t*>(::MapViewOfFile(
-        gCpuBackSurface->mapping, FILE_MAP_ALL_ACCESS, 0, 0, storageBytes));
-    if (gCpuBackSurface->pixels == nullptr) {
-        gCpuBackSurface.reset();
-        return false;
+    pending->pixels = static_cast<std::uint32_t*>(::MapViewOfFile(
+        pending->mapping, FILE_MAP_ALL_ACCESS, 0, 0, storageBytes));
+    if (pending->pixels == nullptr) {
+        return nullptr;
     }
-    std::uninitialized_value_construct_n(gCpuBackSurface->pixels, GetCpuSurfacePixelCount() + 1);
-    gCpuBackSurface->blitSurface.reset(SDL_CreateSurfaceFrom(
-        GetCpuSurfaceWidth(), GetCpuSurfaceHeight(), SDL_PIXELFORMAT_XRGB8888,
-        gCpuBackSurface->pixels, static_cast<int>(GetCpuSurfacePitchBytes())));
-    if (gCpuBackSurface->blitSurface == nullptr) {
-        gCpuBackSurface.reset();
-        return false;
+    std::uninitialized_value_construct_n(pending->pixels, pixelCount + 1);
+    pending->blitSurface.reset(SDL_CreateSurfaceFrom(
+        width, height, SDL_PIXELFORMAT_XRGB8888,
+        pending->pixels, width * static_cast<int>(sizeof(std::uint32_t))));
+    if (pending->blitSurface == nullptr) {
+        return nullptr;
     }
+    return pending;
+}
+
+bool CreateCpuBackSurface() noexcept
+{
+    gCpuBackSurface = CreateBackStorage(GetCpuSurfaceWidth(), GetCpuSurfaceHeight());
+    return gCpuBackSurface != nullptr;
+}
+
+bool ResizeRendererFrameResources(const int width, const int height) noexcept
+{
+    if (width <= 0 || height <= 0 || width > 32767 || height > 32767
+        || !gRenderer || !gCpuBackSurface
+        || gCpuBackSurface->textDc != nullptr
+        || (gCpuBackSurface->blitSurface->flags & SDL_SURFACE_LOCKED) != 0) return false;
+    auto back = CreateBackStorage(width, height);
+    if (!back) return false;
+    using SurfaceOwner = std::unique_ptr<TextureSurface, decltype(&ReleaseTextureSurface)>;
+    SurfaceOwner autoMap(CreatePlainTextureSurface_44C8B0(
+        static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 0, 0x800), ReleaseTextureSurface);
+    SurfaceOwner temp(CreatePlainTextureSurface_44C8B0(
+        static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 0, 0x4000), ReleaseTextureSurface);
+    if (!autoMap || !temp || !ResizeRendererPresenter(width, height)) return false;
+
+    // SDL 设备和资产 owner 均未改变；设备借用先指向新 Back，再释放旧 Back。
+    RebindLegacyTextureBack(GetRendererTextureDevice(), back->blitSurface.get());
+    gCpuBackSurface.swap(back);
+    autoMap.reset(std::exchange(gCpuAutoMapSurface, autoMap.release()));
+    temp.reset(std::exchange(gCpuTempSurface, temp.release()));
+    SetRendererLogicalSize(width, height);
     return true;
 }
 

@@ -12,6 +12,8 @@ UINT SessionGameDpi(HWND window) noexcept;
 SIZE SessionGameSize(UINT windowDpi) noexcept;
 void AdjustSessionWindowRect(RECT& rectangle, UINT dpi) noexcept;
 RECT SessionGameRect(HWND window) noexcept;
+// 使用窗口现有 DPI/标题边距，设置精确游戏区并使标题留在显示器工作区。
+bool ResizeSessionGameArea(int width, int height) noexcept;
 // 只在标题缓存失效时调用；目标纹理由呈现器持有，坐标为外框像素。
 std::uint64_t SessionCaptionRevision() noexcept;
 struct SessionCaptionAssets; // 呈现器独占的可见标签和图标纹理；仅在平台实现中展开。

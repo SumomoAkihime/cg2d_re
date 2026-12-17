@@ -136,6 +136,14 @@ std::int32_t GetRendererLogicalHeight() noexcept
     return gRenderer->logicalHeight;
 }
 
+void SetRendererLogicalSize(const int width, const int height) noexcept
+{
+    if (gRenderer != nullptr) {
+        gRenderer->logicalWidth = width;
+        gRenderer->logicalHeight = height;
+    }
+}
+
 bool CreateRendererTextureDevice() noexcept
 {
     if (gRenderer == nullptr || gRenderer->textureInterface == nullptr) {

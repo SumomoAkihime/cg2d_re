@@ -660,6 +660,31 @@ RECT SessionGameRect(HWND window) noexcept
     return {-margins.left, -margins.top, client.right - margins.right, client.bottom - margins.bottom};
 }
 
+bool ResizeSessionGameArea(const int width, const int height) noexcept
+{
+    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    RECT bounds {};
+    if (width <= 0 || height <= 0 || !GetWindowRect(window, &bounds) || IsIconic(window)) return false;
+    RECT desired {0, 0, width, height};
+    AdjustSessionWindowRect(desired, GetDpiForWindow(window));
+    const int outerWidth = desired.right - desired.left;
+    const int outerHeight = desired.bottom - desired.top;
+    MONITORINFO monitor {sizeof(MONITORINFO)};
+    if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
+        const RECT& work = monitor.rcWork;
+        bounds.left = std::clamp(bounds.left, work.left, std::max(work.left, work.right - outerWidth));
+        bounds.top = std::clamp(bounds.top, work.top, std::max(work.top, work.bottom - outerHeight));
+    }
+    gWindowResizePhase = 0;
+    if (!SetWindowPos(window, nullptr, bounds.left, bounds.top, outerWidth, outerHeight,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)) return false;
+    const RECT game = SessionGameRect(window);
+    gCurrentClientWidth = static_cast<std::uint32_t>(std::max(0L, game.right - game.left));
+    gCurrentClientHeight = static_cast<std::uint32_t>(std::max(0L, game.bottom - game.top));
+    return gCurrentClientWidth == static_cast<std::uint32_t>(width)
+        && gCurrentClientHeight == static_cast<std::uint32_t>(height);
+}
+
 std::uint64_t SessionCaptionRevision() noexcept { return gCaptionRevision; }
 
 bool DrawSessionCaption(HWND window, SDL_Renderer* renderer, SessionCaptionAssets*& assets)

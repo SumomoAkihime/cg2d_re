@@ -98,6 +98,8 @@ extern std::uint32_t gLegacyTextureStage;
 LegacyTextureDevice* CreateLegacyTextureDevice(
     const SDL_PixelFormatDetails* format, SDL_Surface* back) noexcept;
 void DestroyLegacyTextureDevice(LegacyTextureDevice* device) noexcept;
+// 帧边界重定向唯一 CPU Back；保留绑定的资产纹理和设备状态。
+void RebindLegacyTextureBack(LegacyTextureDevice* device, SDL_Surface* back) noexcept;
 // 查询 ARGB 上传格式；配置对应 Init 的透明度与 viewport 阶段。
 const SDL_PixelFormatDetails* GetLegacyTextureDeviceFormat(LegacyTextureDevice* device) noexcept;
 [[nodiscard]] bool EnableLegacyTextureColorKey(LegacyTextureDevice* device) noexcept;

@@ -8,6 +8,9 @@
 namespace cg::world {
 
 inline constexpr std::size_t kMapBufferCells = 2601;
+// 1920×1080 的等距投影比原 51×51 窗口每侧多取九格；协议校验缓冲仍按原大小。
+inline constexpr int kMaxMapViewportPadding = 9;
+inline constexpr std::size_t kMapViewportCells = (51 + 2 * kMaxMapViewportPadding) * (51 + 2 * kMaxMapViewportPadding);
 inline constexpr std::size_t kAutoMapWindowCells = 11664;
 
 // 原 [0xAF10D8,0xB65A7B)；.aut 每项三个原始字节，供地图颜色消费者共享。
@@ -75,20 +78,18 @@ static_assert(sizeof(AutoMapWindowSize) == 8);
 
 // 地图解析、寻路、动画生产和视图共同借用本会话实际数据，不在切换时复制。
 struct MapDataRuntimeState {
-    std::array<std::uint16_t, kMapBufferCells> tiles {}; // 原AEFB94。
-    std::array<std::uint16_t, kMapBufferCells> objects {}; // 原9DDB0C。
-    std::array<std::uint16_t, kMapBufferCells> hits {}; // 原9ED44C。
-    std::array<std::uint16_t, kMapBufferCells> walkability {}; // 原9DEF68。
+    std::array<std::uint16_t, kMapViewportCells> tiles {}; // 原AEFB94。
+    std::array<std::uint16_t, kMapViewportCells> objects {}; // 原9DDB0C。
+    std::array<std::uint16_t, kMapViewportCells> hits {}; // 原9ED44C。
+    std::array<std::uint16_t, kMapViewportCells> walkability {}; // 原9DEF68。
     detail::CutData9FB948 cut {}; // 原9FB948。
     AutRecordAF10D8 aut[159201] {}; // 原AF10D8。
     std::int16_t autoMapWindowIndex = 1; // 原55DA90。
     std::uint32_t autoMapColors[kAutoMapWindowCells] {}; // 原9CF6EC。
     std::uint8_t autoMapIndices[kAutoMapWindowCells] {}; // 原9DAD7C。
 };
-static_assert(sizeof(MapDataRuntimeState::tiles) == 5202);
-static_assert(sizeof(MapDataRuntimeState::objects) == 5202);
-static_assert(sizeof(MapDataRuntimeState::hits) == 5202);
-static_assert(sizeof(MapDataRuntimeState::walkability) == 5202);
+static_assert(kMapBufferCells == 51 * 51);
+static_assert(kMapViewportCells == 69 * 69);
 static_assert(sizeof(MapDataRuntimeState::aut) == 477603);
 static_assert(sizeof(MapDataRuntimeState::autoMapColors) == 46656);
 static_assert(sizeof(MapDataRuntimeState::autoMapIndices) == 11664);

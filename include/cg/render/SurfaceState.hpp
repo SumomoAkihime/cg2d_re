@@ -25,6 +25,8 @@ bool CreateCpuTempSurface() noexcept;
 // 原 523228 的独立回退：使用 MakeSurface，实际尺寸可能大于请求的逻辑宽高。
 bool CreateCpuTempSurfaceFallback() noexcept;
 bool BuildCpuSurfaceBuffers() noexcept;
+// 分阶段创建 Back/Temp/AutoMap/GPU 帧纹理；失败不替换任何现有 CPU owner。
+bool ResizeRendererFrameResources(int width, int height) noexcept;
 
 // 原 44C436–44C45B 与 44C4E5–44C4F8 的两个销毁阶段；
 // 父函数在二者之间还须释放设备、调色板等资源。

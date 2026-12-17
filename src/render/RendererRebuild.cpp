@@ -59,7 +59,7 @@ void RebuildRenderer_466B80(session::ClientSession& session)
         static_cast<void>(ResetGraphicCache_456D30());
         static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
         world::DrawMapScene_46CF60(session, 0);
-        static_cast<void>(cg::render::DrawBattleBackgroundScaled(
+        static_cast<void>(cg::render::DrawBattleBackground(
             200, session.WorldScene().battle.backgroundImage));
         SortTextures_520790();
         static_cast<void>(ClearSurface_4512C0(session.WorldScene().backgroundColor));

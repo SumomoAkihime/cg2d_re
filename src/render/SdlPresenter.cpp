@@ -520,6 +520,55 @@ bool SdlPresenter::Create(
     return true;
 }
 
+bool SdlPresenter::ResizeFrame(const int width, const int height) noexcept
+{
+    if (!SDL_IsMainThread() || !impl_ || width <= 0 || height <= 0
+        || width > (std::numeric_limits<int>::max)() / 4
+        || impl_->resourcesLost.load(std::memory_order_relaxed)) {
+        return Fail(L"ResizeFrame", L"呈现器或帧尺寸无效。");
+    }
+    if (width == impl_->width && height == impl_->height) return true;
+    using TextureOwner = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
+    const auto makeTexture = [&](const SDL_PixelFormat format, const SDL_TextureAccess access) {
+        TextureOwner texture(SDL_CreateTexture(impl_->renderer, format, access, width, height), SDL_DestroyTexture);
+        if (texture && (!SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_NONE)
+            || !SDL_SetTextureScaleMode(texture.get(), SDL_SCALEMODE_NEAREST))) texture.reset();
+        return texture;
+    };
+    auto streaming = makeTexture(SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING);
+    auto back = makeTexture(SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET);
+    auto completed = impl_->completedGame
+        ? makeTexture(SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET)
+        : TextureOwner(nullptr, SDL_DestroyTexture);
+    if (!streaming || !back || (impl_->completedGame && !completed)) {
+        return FailSdl(L"Allocate resized frame");
+    }
+    SDL_Texture* const previousTarget = SDL_GetRenderTarget(impl_->renderer);
+    const auto clearTarget = [&](SDL_Texture* const target) {
+        return SDL_SetRenderTarget(impl_->renderer, target)
+            && SDL_SetRenderDrawColor(impl_->renderer, 0, 0, 0, 255)
+            && SDL_RenderClear(impl_->renderer);
+    };
+    const bool initialized = clearTarget(back.get()) && (!completed || clearTarget(completed.get()));
+    const bool restored = SDL_SetRenderTarget(impl_->renderer, previousTarget);
+    if (!initialized || !restored) {
+        if (!restored) impl_->resourcesLost.store(true, std::memory_order_relaxed);
+        return FailSdl(L"Initialize resized frame");
+    }
+    // 先解除旧 Back 的目标绑定，再交换 owner；旧纹理在当前 SDL 设备上释放。
+    if (!SDL_SetRenderTarget(impl_->renderer, nullptr)) return FailSdl(L"Unbind old frame");
+    streaming.reset(std::exchange(impl_->texture, streaming.release()));
+    back.reset(std::exchange(impl_->backTarget, back.release()));
+    completed.reset(std::exchange(impl_->completedGame, completed.release()));
+    impl_->width = width;
+    impl_->height = height;
+    impl_->cpuModified = true;
+    impl_->gpuModified = false;
+    impl_->gpuDrawing = false;
+    lastError_.clear();
+    return true;
+}
+
 bool SdlPresenter::Present(std::span<const std::uint32_t> pixels, int pitchBytes) noexcept
 {
     if (!SDL_IsMainThread()) {
@@ -1105,6 +1154,11 @@ bool CreateRendererPresenter() noexcept
 bool DestroyRendererPresenter() noexcept
 {
     return gRendererPresenter.Destroy();
+}
+
+bool ResizeRendererPresenter(const int width, const int height) noexcept
+{
+    return gRendererPresenter.ResizeFrame(width, height);
 }
 
 const wchar_t* RendererPresenterLastError() noexcept

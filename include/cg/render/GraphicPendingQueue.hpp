@@ -31,6 +31,8 @@ enum GraphicBatchType : std::uint8_t {
     GraphicBatch_ZoomedGraphic = 19, // 战棋原图档，缩放比例由队列引用槽承载。
     GraphicBatch_SpatialEffect = 21, // 实时三维魔法，深度缓冲与原队列共同合成。
     GraphicBatch_TurnedTile = 20, // 战棋地板，原地图轴到战场轴的变换。
+    GraphicBatch_BattleGrid = 22, // 菱形战场按原格距向四周扩展。
+    GraphicBatch_BattleScreenEffect = 23, // 全屏法术光幕保留覆盖范围及采样方式。
 };
 
 // GraphicDescriptor16::mixFlags 的位值；组合以 U8 保存，保留动画原字节中的未知位。
@@ -194,8 +196,8 @@ std::int32_t DrawRectangle(
     std::int16_t x, std::int16_t y, std::int16_t width, std::int16_t height,
     std::uint8_t layer, std::uint32_t color);
 
-// R03：借原 DrawGraphic 生产战斗背景记录，并标为独立缩放批次。
-std::int32_t DrawBattleBackgroundScaled(
+// 按服务端图号选择战场底图或带格线的战斗蒙版。
+std::int32_t DrawBattleBackground(
     std::uint8_t layer, std::int32_t imageNo, const GraphicDescriptor16* descriptor = nullptr);
 
 // x/y 为图档像素原点的屏幕坐标；地板模式将原横轴转至屏幕纵轴。
