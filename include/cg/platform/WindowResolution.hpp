@@ -10,8 +10,8 @@ struct WindowResolution {
     constexpr bool operator==(const WindowResolution&) const = default;
 };
 
-inline constexpr std::array<WindowResolution, 5> kWindowResolutions{{
-    {640, 480}, {800, 600}, {960, 720}, {1280, 720}, {1920, 1080},
+inline constexpr std::array<WindowResolution, 6> kWindowResolutions{{
+    {640, 480}, {800, 600}, {960, 720}, {1280, 720}, {1280, 960}, {1920, 1080},
 }};
 
 // 设置窗口提交请求，主循环在帧边界统一更改游戏画布和客户区。

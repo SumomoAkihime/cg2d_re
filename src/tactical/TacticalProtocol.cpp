@@ -588,6 +588,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
         Require(unit.facing != 4);
     }
     unit.name = text::FromUtf8Wide(String(node["name"]));
+    if (node["nameColor"]) unit.nameColor = InRange(Integer(node, "nameColor"), -1, 255);
     unit.graphic = Integer(node, "graphic");
     unit.copied = Boolean(node, "copied");
     unit.hp = Integer(node, "hp");

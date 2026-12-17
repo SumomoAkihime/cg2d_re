@@ -479,7 +479,7 @@ static void WindowCrystalShop_RefreshRows(WindowInstance& callbackWindow)
             }
             const std::uint32_t flags =
                 crystal.items[crystal.scroll + row].flags;
-            const auto color = (flags & 0x200u) != 0 ? 1 : 0;
+            const std::uint8_t color = (flags & 0x200u) != 0 ? 1 : 0;
             if (auto* const indexedElement4 = currentWindow->FindElementById(NativeElementKey(row + 16)); indexedElement4) indexedElement4->data.text->style.color = color;
             if (auto* const indexedElement5 = currentWindow->FindElementById(NativeElementKey(row + 21)); indexedElement5) indexedElement5->data.text->style.color = color;
         }

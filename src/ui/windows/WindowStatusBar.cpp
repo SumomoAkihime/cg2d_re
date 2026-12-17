@@ -493,7 +493,7 @@ static std::int32_t WindowCollapsedStatusBar_ButtonExpand(WindowInstance& callba
 }
 
 // 原函数：0x00471DD0。
-static std::int32_t WindowStatusBar_HandleHover(WindowInstance& callbackWindow, const ElementId, const std::int32_t state)
+static std::int32_t WindowStatusBar_HandleHover(WindowInstance&, const ElementId, const std::int32_t state)
 {
     return (state & MouseFlag_Hover) != 0 ? 1 : 0;
 }

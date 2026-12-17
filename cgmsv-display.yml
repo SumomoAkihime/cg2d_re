@@ -1,0 +1,221 @@
+# 游戏区跟随所在显示器的 DPI 缩放。默认开启，关闭后按原始像素显示；重启生效。
+DpiScaling: true
+# DPI 放大时使用 Anime4K DoG 2×，关闭则使用 PixelArt。重启生效。
+Anime4K: true
+
+ServerGroups:
+  - Id: 0
+    Name: "卡莲"
+    Graphic: 98822
+    Servers:
+      - Index: 0
+        Host: "127.0.0.1"
+        Port: 25709
+
+# 字体配置，修改后重启客户端生效。Id 为 0..32 的唯一编号，可跳号；未配置或加载失败时回退到 0 号。
+# Family 为字体族名。可选 File: "fonts/custom.ttf"，相对路径以客户端工作目录为准。
+# Width 为半角宽度，Height 为字格高度，单位为像素。Style 可填 normal 或 italic，Weight 可填 400 或 700。
+# 可选 FullWidth 为全角宽度（默认 Width 的两倍，也可比默认值少 1），GlyphHeight 为字形高度（默认同 Height，0 沿用字格高度）。
+# 可选 RasterWidth、RasterHeight 为实际创建字体的宽高，默认分别为 0 和 Height。使用字体文件时 RasterWidth 必须为 0。
+Fonts:
+  - Id: 0
+    Family: "宋体"
+    Width: 9
+    Height: 17
+    FullWidth: 17
+    GlyphHeight: 0
+    RasterWidth: 0
+    RasterHeight: 16
+    Style: normal
+    Weight: 700
+  - Id: 1
+    Family: "宋体"
+    Width: 8
+    Height: 15
+    FullWidth: 15
+    GlyphHeight: 0
+    RasterWidth: 0
+    RasterHeight: 14
+    Style: normal
+    Weight: 700
+  - Id: 2
+    Family: "宋体"
+    Width: 11
+    Height: 21
+    FullWidth: 21
+    GlyphHeight: 0
+    RasterWidth: 0
+    RasterHeight: 20
+    Style: normal
+    Weight: 700
+  - Id: 3
+    Family: "宋体"
+    Width: 9
+    Height: 17
+    FullWidth: 17
+    GlyphHeight: 0
+    RasterWidth: 0
+    RasterHeight: 16
+    Style: normal
+    Weight: 700
+  - Id: 4
+    Family: "宋体"
+    Width: 8
+    Height: 15
+    FullWidth: 15
+    GlyphHeight: 0
+    RasterWidth: 0
+    RasterHeight: 14
+    Style: normal
+    Weight: 700
+  - Id: 5
+    Family: "宋体"
+    Width: 11
+    Height: 21
+    FullWidth: 21
+    GlyphHeight: 0
+    RasterWidth: 0
+    RasterHeight: 20
+    Style: normal
+    Weight: 700
+  - Id: 7
+    Family: "宋体"
+    Width: 25
+    Height: 49
+    FullWidth: 49
+    GlyphHeight: 48
+    RasterWidth: 0
+    RasterHeight: 48
+    Style: normal
+    Weight: 700
+  - Id: 8
+    Family: "宋体"
+    Width: 5
+    Height: 11
+    FullWidth: 10
+    GlyphHeight: 11
+    RasterWidth: 5
+    RasterHeight: 11
+    Style: normal
+    Weight: 400
+  - Id: 9
+    Family: "宋体"
+    Width: 6
+    Height: 12
+    FullWidth: 12
+    GlyphHeight: 12
+    RasterWidth: 6
+    RasterHeight: 12
+    Style: normal
+    Weight: 400
+  - Id: 10
+    Family: "宋体"
+    Width: 8
+    Height: 16
+    FullWidth: 16
+    GlyphHeight: 16
+    RasterWidth: 8
+    RasterHeight: 16
+    Style: normal
+    Weight: 400
+  - Id: 11
+    Family: "宋体"
+    Width: 10
+    Height: 20
+    FullWidth: 20
+    GlyphHeight: 20
+    RasterWidth: 10
+    RasterHeight: 20
+    Style: normal
+    Weight: 400
+  - Id: 12
+    Family: "宋体"
+    Width: 6
+    Height: 12
+    FullWidth: 12
+    GlyphHeight: 12
+    RasterWidth: 6
+    RasterHeight: 12
+    Style: normal
+    Weight: 400
+  - Id: 13
+    Family: "宋体"
+    Width: 7
+    Height: 13
+    FullWidth: 13
+    GlyphHeight: 12
+    RasterWidth: 0
+    RasterHeight: 12
+    Style: normal
+    Weight: 700
+  - Id: 14
+    Family: "宋体"
+    Width: 6
+    Height: 12
+    FullWidth: 12
+    GlyphHeight: 12
+    RasterWidth: 0
+    RasterHeight: 12
+    Style: normal
+    Weight: 700
+
+# 战斗技能特效。Effects 留空时沿用原效果；启用示例时取消对应条目的整组注释，填写实际编号。
+# SkillId、TechId 均必填。每类只按原始 TechId 匹配，重复时取第一条，0 不是通配符。
+# Bow、Knife 使用图片编号 GraphicNo，其余使用动画编号 AnimeNo。
+# TechId 6100..6899 可选填 CastingAnime 替换施法闪光，省略时保留原动画。
+EffectHook:
+  SpiracleShot:  # 气功弹
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 110016
+  BlastWave:  # 冲击波
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 104222
+  MagicEffect:  # 魔法，TechId 1900..3199
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 110032
+  HealEffect:  # 补血，TechId 6100..6399
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 110088
+      #   CastingAnime: 110084
+  RecoveryEffect:  # 恢复，TechId 6400..6699
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 110179
+      #   CastingAnime: 110084
+  StatusRecoverEffect:  # 状态恢复，TechId 6700..6799
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 110011
+      #   CastingAnime: 110059
+  ReviveEffect:  # 复活，TechId 6800..6899
+    Effects:
+      # - SkillId: 0
+      #   TechId: 0
+      #   AnimeNo: 110060
+      #   CastingAnime: 110084
+  RangeHit:
+    Bow:  # 弓箭
+      Effects:
+        # - SkillId: 0
+        #   TechId: 0
+        #   GraphicNo: 22050
+    Knife:  # 小刀
+      Effects:
+        # - SkillId: 0
+        #   TechId: 0
+        #   GraphicNo: 22090
+    Boomerang:  # 回力镖
+      Effects:
+        # - SkillId: 0
+        #   TechId: 0
+        #   AnimeNo: 103000

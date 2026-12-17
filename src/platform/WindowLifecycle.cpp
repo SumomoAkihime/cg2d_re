@@ -665,7 +665,8 @@ bool ResizeSessionGameArea(const int width, const int height) noexcept
     const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
     RECT bounds {};
     if (width <= 0 || height <= 0 || !GetWindowRect(window, &bounds) || IsIconic(window)) return false;
-    RECT desired {0, 0, width, height};
+    const auto scaled = SessionGameSize(GetDpiForWindow(window));
+    RECT desired {0, 0, scaled.cx, scaled.cy};
     AdjustSessionWindowRect(desired, GetDpiForWindow(window));
     const int outerWidth = desired.right - desired.left;
     const int outerHeight = desired.bottom - desired.top;
@@ -681,8 +682,8 @@ bool ResizeSessionGameArea(const int width, const int height) noexcept
     const RECT game = SessionGameRect(window);
     gCurrentClientWidth = static_cast<std::uint32_t>(std::max(0L, game.right - game.left));
     gCurrentClientHeight = static_cast<std::uint32_t>(std::max(0L, game.bottom - game.top));
-    return gCurrentClientWidth == static_cast<std::uint32_t>(width)
-        && gCurrentClientHeight == static_cast<std::uint32_t>(height);
+    return gCurrentClientWidth == static_cast<std::uint32_t>(scaled.cx)
+        && gCurrentClientHeight == static_cast<std::uint32_t>(scaled.cy);
 }
 
 std::uint64_t SessionCaptionRevision() noexcept { return gCaptionRevision; }

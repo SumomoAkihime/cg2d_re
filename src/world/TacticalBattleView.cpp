@@ -6201,7 +6201,8 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
                 AddRing(rings, at, 22.0f * view.zoom, 11.0f * view.zoom, 0xffff6656u, true);
                 BoardText(board, at + ViewPoint{-48, 8}, L"点名", 4);
             }
-            BoardText(board, at + ViewPoint{-18, 8}, actor.unit->name, actor.unit->enemy ? 7 : 0);
+            BoardText(board, at + ViewPoint{-18, 8}, actor.unit->name,
+                static_cast<std::int8_t>(actor.unit->nameColor >= 0 ? actor.unit->nameColor : (actor.unit->enemy ? 7 : 0)));
             if (visible->unifiedStatus) DrawStatusSummary(board,at,*visible,now);
             else if (!visible->arcaneEffects.empty()) {
                 constexpr std::wstring_view names[] {L"冻结", L"封技", L"气绝", L"STR", L"DEF", L"ADF",

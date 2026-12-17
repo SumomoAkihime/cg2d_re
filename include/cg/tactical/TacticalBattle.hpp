@@ -260,6 +260,7 @@ struct EnemyIntel {
 };
 
 struct Unit {
+    int nameColor = -1;
     int id = -1; // 原战斗显示位。移动和击退只改变 cell。
     int owner = -1;
     int cell = -1;

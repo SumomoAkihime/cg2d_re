@@ -487,7 +487,7 @@ static void DrawTurnedTile(GraphicCacheItem32* const graphic, const float zoom)
              static_cast<float>(rectangle[2]), static_cast<float>(rectangle[3])},
             {cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f},
             graphic->descriptor.color, LegacyTextureBlend::SourceAlpha,
-            LegacyTextureBlend::InverseSourceAlpha, false, 90.0));
+            LegacyTextureBlend::InverseSourceAlpha, false, TexturePass::Scene, 90.0));
     }
     if (entry.palette != nullptr) {
         entry.palette->dirtyCount = 0;

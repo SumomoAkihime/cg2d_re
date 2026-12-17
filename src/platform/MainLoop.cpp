@@ -136,7 +136,7 @@ static void UpdateFpsBuckets(float& fps, std::size_t& frameIndex, std::array<std
 }
 
 // CTM01/A11：参考UIExt::DrawFps，按实际提交帧统计三秒桶，沿现有文本队列绘制。
-static void UpdateFrameDiagnostics(session::ClientSession& session)
+static void UpdateFrameDiagnostics([[maybe_unused]] session::ClientSession& session)
 {
     static std::uint64_t previousTick = ReadTickCount64();
     static float fps = 0;
@@ -144,7 +144,7 @@ static void UpdateFrameDiagnostics(session::ClientSession& session)
     static std::array<std::uint32_t, 3> frameCounts {};
     VM_LIGHT_START
     const std::uint64_t now = ReadTickCount64();
-    const std::uint64_t interval = now - previousTick;
+    [[maybe_unused]] const std::uint64_t interval = now - previousTick;
     ++frameCounts[frameIndex];
     if (previousTick / 1000u != now / 1000u) {
         UpdateFpsBuckets(fps, frameIndex, frameCounts);

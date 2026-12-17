@@ -80,8 +80,7 @@ bool ApplyAutomationMouse(const std::uint64_t id, const AutomationMouseAction ac
         else UpdateLegacyMouseRightDoubleClick_506CF0(*target, x, y);
         break;
     case AutomationMouseAction::wheel:
-        script::AddLuaMouseWheel(*target, delta);
-        AddLegacyMouseWheelDelta_506DB0(*target, -delta);
+        script::AddLuaMouseWheel(*target, x, y, delta);
         break;
     }
     return true;

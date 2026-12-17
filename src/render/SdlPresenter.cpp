@@ -165,7 +165,7 @@ struct SdlPresenter::Impl {
 
     bool EnsureAnime4K() noexcept
     {
-        if (!platform::gAnime4K || anime4KUnavailable) return false;
+        if (hd || !platform::gAnime4K || anime4KUnavailable) return false;
         if (anime4K) return true;
         anime4K.reset(new (std::nothrow) Anime4K);
         if (anime4K && EnsureUiLayer()
@@ -319,6 +319,8 @@ void RefreshHdOverlay() noexcept
 {
     auto* state = gRendererPresenter.impl_.get();
     if (!state) return;
+    state->InvalidateDisplay();
+    state->anime4K.reset();
     state->DisableHd();
     if (!resource::RuntimeGraphicsReady() || !state->spriteAtlas.Owns(state->renderer)) return;
     auto* renderer = state->renderer;
@@ -557,6 +559,14 @@ bool SdlPresenter::ResizeFrame(const int width, const int height) noexcept
     }
     // 先解除旧 Back 的目标绑定，再交换 owner；旧纹理在当前 SDL 设备上释放。
     if (!SDL_SetRenderTarget(impl_->renderer, nullptr)) return FailSdl(L"Unbind old frame");
+    // 超分通道引用旧的画布和 UI 纹理，必须在交换前解绑。
+    impl_->InvalidateDisplay();
+    impl_->tempDpi = 0;
+    impl_->backHasText = impl_->tempHasText = false;
+    impl_->anime4K.reset();
+    impl_->DisableHd();
+    if (impl_->uiLayer) SDL_DestroyTexture(std::exchange(impl_->uiLayer, nullptr));
+    impl_->anime4KUnavailable = impl_->uiLayerUnavailable = false;
     streaming.reset(std::exchange(impl_->texture, streaming.release()));
     back.reset(std::exchange(impl_->backTarget, back.release()));
     completed.reset(std::exchange(impl_->completedGame, completed.release()));
@@ -565,6 +575,7 @@ bool SdlPresenter::ResizeFrame(const int width, const int height) noexcept
     impl_->cpuModified = true;
     impl_->gpuModified = false;
     impl_->gpuDrawing = false;
+    if (this == &gRendererPresenter) RefreshHdOverlay();
     lastError_.clear();
     return true;
 }
@@ -1021,9 +1032,9 @@ SDL_Surface* SdlPresenter::ReadCompletedFrame() noexcept
         platform::gRendererLost = 1;
     }
     if (!captured) return nullptr;
-    const int scale = impl_->hd ? 2 : 1;
+    const auto size = platform::SessionGameSize(platform::SessionGameDpi(impl_->nativeWindow));
     if (impl_->resourcesLost.load(std::memory_order_relaxed)
-        || captured->w != impl_->width * scale || captured->h != impl_->height * scale
+        || captured->w != size.cx || captured->h != size.cy
         || impl_->width != GetCpuSurfaceWidth() || impl_->height != GetCpuSurfaceHeight()) {
         SDL_DestroySurface(captured);
         return nullptr;

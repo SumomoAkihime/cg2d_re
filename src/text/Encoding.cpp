@@ -68,6 +68,7 @@ std::string ToGbk(const std::wstring_view utf16)
 #ifdef MY_DEBUG
         throw GbkStorageError(error.code(), "文字无法编码为GBK");
 #else
+        static_cast<void>(error);
         return "";
 #endif
     }

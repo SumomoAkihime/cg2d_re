@@ -3739,7 +3739,7 @@ static std::int32_t WindowShop_HandleConfirmation(WindowInstance& callbackWindow
         }
     }
     cg::yobi::DrawNineGrid_49BE00(
-        245300, panelX, panelY, 640, 383, 226, -1,
+        245300, static_cast<std::int16_t>(panelX), static_cast<std::int16_t>(panelY), 640, 383, 226, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
     static_cast<void>(render::ClearTextQueueTail_456D50(3));
     return 1;

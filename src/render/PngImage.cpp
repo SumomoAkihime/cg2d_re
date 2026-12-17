@@ -375,6 +375,14 @@ static bool DecodeGifFrames(const std::vector<std::uint8_t>& data,
     if (FAILED(decoder->GetFrameCount(&frameCount)) || frameCount == 0) {
         return false;
     }
+    if (data.size() < 10) return false;
+    const UINT fullW = data[6] + 256u * data[7], fullH = data[8] + 256u * data[9];
+    width = cropWidth > 0 ? cropWidth : static_cast<int>(fullW);
+    height = cropHeight > 0 ? cropHeight : static_cast<int>(fullH);
+    constexpr std::size_t limit = 64u * 1024 * 1024;
+    if (!fullW || !fullH || width <= 0 || height <= 0 || width > 32767 || height > 32767
+        || std::size_t(fullW) * fullH > limit || std::size_t(width) * height > limit / frameCount) return false;
+    std::vector<std::uint32_t> composed(std::size_t(fullW) * fullH);
     for (UINT index = 0; index < frameCount; ++index) {
         IWICBitmapFrameDecode* framePointer = nullptr;
         if (FAILED(decoder->GetFrame(index, &framePointer))) {
@@ -392,14 +400,23 @@ static bool DecodeGifFrames(const std::vector<std::uint8_t>& data,
         }
         UINT canvasWidth = 0;
         UINT canvasHeight = 0;
-        converter->GetSize(&canvasWidth, &canvasHeight);
-        if (index == 0) {
-            width = cropWidth > 0 ? cropWidth : static_cast<std::int32_t>(canvasWidth);
-            height = cropHeight > 0 ? cropHeight : static_cast<std::int32_t>(canvasHeight);
-            if (width <= 0 || height <= 0 || width > 0x7FFF || height > 0x7FFF) {
-                return false;
+        if (FAILED(converter->GetSize(&canvasWidth, &canvasHeight))) return false;
+        IWICMetadataQueryReader* raw = nullptr;
+        if (FAILED(frame->GetMetadataQueryReader(&raw)) || !raw) return false;
+        ComOwner<IWICMetadataQueryReader> reader(raw);
+        const auto metadata = [&](const wchar_t* key) -> UINT {
+            PROPVARIANT value {};
+            UINT result = 0;
+            if (SUCCEEDED(reader->GetMetadataByName(key, &value))) {
+                if (value.vt == VT_UI2) result = value.uiVal;
+                else if (value.vt == VT_UI1) result = value.bVal;
             }
-        }
+            ::PropVariantClear(&value);
+            return result;
+        };
+        const auto left = metadata(L"/imgdesc/Left"), top = metadata(L"/imgdesc/Top");
+        const auto disposal = metadata(L"/grctlext/Disposal");
+        if (left >= fullW || top >= fullH || canvasWidth > fullW - left || canvasHeight > fullH - top) return false;
         std::vector<std::uint32_t> canvas(
             static_cast<std::size_t>(canvasWidth) * static_cast<std::size_t>(canvasHeight));
         if (FAILED(converter->CopyPixels(nullptr, canvasWidth * 4,
@@ -408,8 +425,22 @@ static bool DecodeGifFrames(const std::vector<std::uint8_t>& data,
             return false;
         }
         PngFramePixels decoded;
-        WriteCroppedFrame(canvas.data(), static_cast<std::int32_t>(canvasWidth),
-            static_cast<std::int32_t>(canvasHeight), cropX, cropY, width, height, decoded.pixels);
+        // 差分帧按偏移叠加，透明像素保留下层，播完再执行处置方式。
+        std::vector<std::uint32_t> saved;
+        if (disposal == 3) saved = composed;
+        for (UINT y = 0; y < canvasHeight; ++y) {
+            for (UINT x = 0; x < canvasWidth; ++x) {
+                const auto pixel = canvas[std::size_t(y) * canvasWidth + x];
+                if (pixel >> 24) composed[std::size_t(top + y) * fullW + left + x] = pixel;
+            }
+        }
+        WriteCroppedFrame(composed.data(), static_cast<int>(fullW), static_cast<int>(fullH),
+            cropX, cropY, width, height, decoded.pixels);
+        if (disposal == 3) composed.swap(saved);
+        else if (disposal == 2) {
+            for (UINT y = 0; y < canvasHeight; ++y)
+                std::fill_n(composed.data() + std::size_t(top + y) * fullW + left, canvasWidth, 0u);
+        }
         decoded.delayMs = ReadGifFrameDelayMs(frame.get());
         frames.push_back(std::move(decoded));
     }

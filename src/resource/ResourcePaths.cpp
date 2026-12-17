@@ -13,6 +13,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include <windows.h>
+#include <filesystem>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <bit>
@@ -255,6 +257,12 @@ int BuildResourcePaths()
         }
         if (BinPackStamp().empty()) {
             config = YAML::LoadFile("cgmsv.yml");
+        }
+        // 压缩包校验原 cgmsv.yml 的完整摘要，独立文件不改动图档配置。只允许外置配置覆盖显示与登录设置。
+        if (std::filesystem::exists("cgmsv-display.yml")) {
+            const auto external = YAML::LoadFile("cgmsv-display.yml");
+            for (const auto* key : {"DpiScaling", "Anime4K", "ServerGroups", "Fonts", "EffectHook"})
+                if (external[key].IsDefined()) config[key] = external[key];
         }
         const YAML::Node dpiScaling = config["DpiScaling"];
         platform::gDpiScaling = !dpiScaling.IsDefined() || dpiScaling.as<bool>();
