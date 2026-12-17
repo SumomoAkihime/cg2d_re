@@ -3,6 +3,7 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 
 namespace cg::ui {
@@ -932,6 +933,7 @@ static void WindowPetList_Refresh(WindowInstance* callbackWindow)
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
+    world::PollPetNameColors(*callbackWindow->ownerSession);
     WindowPetList_RefreshStates(*callbackWindow->ownerSession);
     std::wstring buffer;
     const auto copyNumber = [&buffer, currentWindow](const std::int32_t element) {
@@ -1001,8 +1003,10 @@ static void WindowPetList_Refresh(WindowInstance* callbackWindow)
         const std::int32_t colorState = business.valuesCC1A18[colorIndex];
         auto* const indexedElement6 = colorWindow->FindElementById(NativeElementKey(textBase));
         if (indexedElement6) {
-            indexedElement6->data.text->style.color =
-                colorState == 3 ? 7 : 0;
+            const std::int16_t nameColor = (*callbackWindow->ownerSession->WorldScene().petRecords)[colorIndex].nameColor;
+            indexedElement6->data.text->style.color = nameColor >= 0
+                ? static_cast<std::uint8_t>(nameColor)
+                : colorState == 3 ? 7 : 0;
         }
         cg::text::FormatTo(buffer, L"{:3}", (*callbackWindow->ownerSession->WorldScene().petRecords)[petIndex()].value08);
         copyNumber(textBase + 1);

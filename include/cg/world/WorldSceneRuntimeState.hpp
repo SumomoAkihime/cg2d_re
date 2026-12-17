@@ -110,6 +110,11 @@ struct BattleSceneState {
     std::uint32_t modeFlag = 0; // 原5ABFCC。
     std::array<cg::yobi::YobiAction*, 22> allEntries {}; // 原59E980，非拥有，含20/21特殊槽。
     const std::span<cg::yobi::YobiAction*, 20> entries {allEntries.data(), 20}; // 原59E980，同一数组前20槽。
+    std::array<std::int16_t, 20> nameColors = [] {
+        std::array<std::int16_t, 20> colors {};
+        colors.fill(-1);
+        return colors;
+    }(); // NmClR真实战位名色；-1表示未同步/非玩家宠物，使用原战斗高亮。
     std::array<std::array<std::int32_t, 4>, 22> graphicPoints {{ // 原553758，两组原S32坐标。
         {910, 590, 610, 290}, {845, 625, 545, 325}, {780, 660, 480, 360},
         {715, 695, 415, 395}, {650, 730, 350, 430}, {845, 540, 545, 240},
@@ -531,6 +536,21 @@ struct MailRuntimeState {
 
 // 世界场景的会话运行期数据；进程设备及只读资源不在此复制。
 struct WorldSceneRuntimeState {
+    // 只属于本连接的名色扩展状态；请求编号用于拒绝换宠、换场及重连前的迟到回复。
+    struct NameColorSyncState {
+        struct Request {
+            std::uint32_t token = 0; // 非零时等待该请求的完整回复。
+            std::uint64_t nextPollAt = 0; // 可见面板/战斗的下一次按需刷新时间。
+            std::uint64_t replyDeadline = 0; // 超时后允许重新请求，避免逐帧重发。
+            bool wanted = false; // 同帧多次原生数据变更合并为一次请求。
+        };
+        bool enabled = false; // 仅收到服务端NmClV版本1后启用，旧服不发送扩展请求。
+        bool battleRosterReady = false; // 完整C阵容解析后才请求对应真实战位。
+        std::uint32_t serial = 0; // 本连接递增请求编号，0保留给无在途请求。
+        std::int32_t battleId = -1; // 首个战斗回复绑定服务端战斗号，下场战斗前清除。
+        Request pets {};
+        Request battle {};
+    } nameColorSync {};
     AlbumRuntimeState album {};
     MailRuntimeState mail {};
     GuildRuntimeState guild {};

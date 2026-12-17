@@ -32,6 +32,7 @@
 #include "BattleState.hpp"
 #include "ChatHistory.hpp"
 #include "MailState.hpp"
+#include "NameColors.hpp"
 #include "PlayerState.hpp"
 #include "WorldMapState.hpp"
 #include "WorldObjectState.hpp"
@@ -106,6 +107,7 @@ void Update(session::ClientSession& session)
         tactical::ResetControls(session);
     }
     tactical::UpdateProtocol(session);
+    UpdateNameColorSync(session);
     session.WorldScene().map.surfaceCacheEnabled = 0;
     switch (sceneType) {
     case 1: {

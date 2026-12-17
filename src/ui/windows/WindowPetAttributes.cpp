@@ -4,6 +4,7 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../TacticalStatusResistance.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
 
@@ -226,6 +227,7 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return 0;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
+    world::PollPetNameColors(*callbackWindow->ownerSession);
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     const auto selectedPet = [&business, callbackWindow]() -> world::PetRuntimeRecord& {
         const auto index = std::bit_cast<std::int16_t>(
@@ -261,6 +263,11 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         static_cast<void>(copyTextBeforeScan(element, buffer));
     };
     if (selectedPet().used != 0) {
+        if (auto* const nameElement = currentWindow->FindElementById(WindowPetAttributesElementId::Element15); nameElement) {
+            const std::int16_t nameColor = selectedPet().nameColor;
+            nameElement->data.text->style.color = nameColor >= 0
+                ? static_cast<std::uint8_t>(nameColor) : 0;
+        }
         for (const std::int32_t element : valueElements) {
             if (auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(element)); indexedElement) indexedElement->visible = 1;
         }
@@ -294,7 +301,8 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
             auto* const element15 = currentWindow->FindElementById(WindowPetAttributesElementId::Element15);
             if (element15) {
                 auto* const data = element15->data.text;
-                data->style.color = changed ? 6 : 0;
+                data->style.color = changed ? 6
+                    : compared.nameColor >= 0 ? static_cast<std::uint8_t>(compared.nameColor) : 0;
             }
         }
         const auto& compared = selectedPet();

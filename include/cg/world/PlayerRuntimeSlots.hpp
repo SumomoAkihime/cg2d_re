@@ -64,7 +64,7 @@ struct PlayerRuntimeSlots {
     std::int32_t value17C; // 原成员偏移：+0x17C。 原FDA87C，不与imageNo合并。
     std::uint32_t objectIndex; // 原0x00FDA880；玩家对象索引。
     std::int32_t direction; // 原 FDA884；其他消费者可读取低 S8。
-    std::uint16_t value188; // 原成员偏移：+0x188。 原 FDA888；519A80 符号扩展读取。
+    std::uint16_t value188; // 原+0x188/FDA888；本角色nsY第8项名色，519A80符号扩展读取，初建action时恢复。
     std::uint16_t flags18A; // 原成员偏移：+0x18A。 原FDA88A W16；与flags18C低W16组成跨字段W32观察。
     std::uint32_t flags18C; // 原成员偏移：+0x18C。 承载原 [FDA88C,FDA890)；18C 低 W8、18E 高 W16 共享字节。
     std::int32_t value190; // 原成员偏移：+0x190。 原 FDA890；51BDD0/51BE50 写入的完整动作值。

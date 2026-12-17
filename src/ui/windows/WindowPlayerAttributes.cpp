@@ -5,6 +5,7 @@
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 
 namespace cg::ui {
 
@@ -432,6 +433,7 @@ static void WindowPlayerAttributes_Refresh(WindowInstance* callbackWindow)
         auto* const nameData = element1->data.text;
         const wchar_t* const name = world::GetPlayerDisplayText(*callbackWindow->ownerSession, 1);
         nameData->text = name;
+        nameData->style.color = world::GetPlayerNameColor(*callbackWindow->ownerSession);
     }
 
     std::wstring buffer;

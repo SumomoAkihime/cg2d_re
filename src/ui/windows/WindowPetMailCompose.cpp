@@ -3,6 +3,7 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 
 namespace cg::ui {
 
@@ -391,6 +392,7 @@ static std::int32_t WindowPetMailCompose_HandleSendButtons(WindowInstance& callb
 // 原函数：0x004A6AC0。
 static std::uint8_t WindowPetMailCompose_RefreshPet(WindowInstance& callbackWindow)
 {
+    world::PollPetNameColors(*callbackWindow.ownerSession);
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     auto& inputs = callbackWindow.ownerSession->UiFrame().native.inputs;
     WindowInstance* const currentWindow = &callbackWindow;
@@ -425,7 +427,7 @@ static std::uint8_t WindowPetMailCompose_RefreshPet(WindowInstance& callbackWind
     auto* const element82 = currentWindow->FindElementById(WindowPetMailComposeElementId::Element8);
     if (element82) {
         auto* const colorData = element82->data.text;
-        colorData->style.color = unavailable ? 7 : 0;
+        colorData->style.color = pet.nameColor >= 0 ? static_cast<std::uint8_t>(pet.nameColor) : unavailable ? 7 : 0;
     }
     const bool hasItem = business.prefixD2F0B8.value0C != -1;
     if (auto* const element5 = currentWindow->FindElementById(WindowPetMailComposeElementId::Element5); element5) element5->visible = 0;

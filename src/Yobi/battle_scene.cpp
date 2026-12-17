@@ -16,6 +16,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "../world/BattleState.hpp"
 #include "../world/WorldMapState.hpp"
+#include "../world/NameColors.hpp"
 
 #include <algorithm>
 #include <array>
@@ -482,14 +483,16 @@ void DrawBattleActorNames_43CA80(session::ClientSession& session)
     if (platform::gActorOverheadTextMode_5F974C == 0) {
         return;
     }
+    world::PollBattleNameColors(session);
     for (std::int32_t index = 0; index < 20; ++index) {
         if (session.WorldScene().battle.entries[index] == nullptr) {
             continue;
         }
         const std::int32_t position = session.WorldScene().battle.currentPosition;
-        if (position < 20) {
-            color = index == position || index == cg::world::GetBattlePetPosition_405B40(position) ? 4 : 0;
-        }
+        const std::int16_t nameColor = session.WorldScene().battle.nameColors[index];
+        color = nameColor >= 0
+            ? std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(nameColor))
+            : position < 20 && (index == position || index == cg::world::GetBattlePetPosition_405B40(position)) ? 4 : 0;
         const YobiAction* const action = session.WorldScene().battle.entries[index];
         const wchar_t* const name = action->nameC4.data();
         const std::int32_t y = action->y - 24;

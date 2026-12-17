@@ -28,7 +28,7 @@ struct WorldObjectRecord {
     std::int32_t value34; // 原成员偏移：+0x34。
     std::int32_t value38; // 原+38；value34待转方向对应的目标X。
     std::int32_t value3C; // 原+3C；同一待转方向对应的目标Y。
-    std::uint16_t value40; // 原成员偏移：+0x40。
+    std::uint16_t value40; // 原+0x40；nsY第8项名色，地图对象重建时恢复到hoverTextColor1D8。
     std::uint16_t flags42; // 原成员偏移：+0x42。
     std::uint8_t marker44; // 原成员偏移：+0x44。 442BD0置1，449CC0读取；与flags42分属不同槽。
     std::array<std::uint8_t, 3> bytes45; // 原成员偏移：+0x45。

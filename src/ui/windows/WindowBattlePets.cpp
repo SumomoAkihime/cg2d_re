@@ -6,6 +6,7 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 
 namespace cg::ui {
 
@@ -208,6 +209,7 @@ static void WindowBattlePets_Refresh(
     const render::GraphicDescriptor16* const descriptor, const bool tacticalWindow)
 {
     auto& inventory = session.UiFrame().native.inventory;
+    world::PollPetNameColors(session);
     std::int32_t battleImage = 0x3B58D;
     std::int32_t readyImage = 0x3B58A;
     const auto& pet = (*session.WorldScene().petRecords)[petIndex];
@@ -221,7 +223,12 @@ static void WindowBattlePets_Refresh(
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + dy)),
                 textLayer, 8, 0, text, 0, 0));
         };
-        drawText((pet.name6BD.empty() ? pet.name6AC : pet.name6BD), 10, 5);
+        static_cast<void>(render::DrawText_456780(
+            std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x + 10)),
+            std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 5)),
+            textLayer, 8,
+            std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(pet.nameColor >= 0 ? pet.nameColor : 0)),
+            pet.name6BD.empty() ? pet.name6AC : pet.name6BD, 0, 0));
         std::wstring buffer;
         cg::text::FormatTo(buffer, L"{:3}", pet.value08);
         drawText(buffer, 140, 5);

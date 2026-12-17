@@ -3,6 +3,7 @@
 #include "battle_base.hpp"
 #include "../platform/MainLoopDependencies.hpp"
 #include "cg/world/SceneState.hpp"
+#include "../world/NameColors.hpp"
 
 #include "animation.hpp"
 #include "battle_attachment.hpp"
@@ -57,6 +58,7 @@ YobiAction* NewBattleActor_438290(YobiAction* const source, const std::int32_t p
     if (action == nullptr) {
         return nullptr;
     }
+    world::InvalidateBattleNameColorSlot(*source->ownerSession, position);
     const std::uint32_t flags = action->flags;
     action->callback = UpdateBattleActor_404DB0;
     const std::uint32_t configuredFlags = flags | YobiActionMask_BattleActorDefaults;

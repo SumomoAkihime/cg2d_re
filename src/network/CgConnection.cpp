@@ -3,6 +3,7 @@
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "cg/script/LuaRuntime.hpp"
 #include "cg/core/m_log.hpp"
+#include "../world/NameColors.hpp"
 #include "cg/network/NetworkRuntime.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "cg/session/ClientSession.hpp"
@@ -1227,6 +1228,14 @@ SendResult CgConnection::Impl::SendPacket(
 std::int32_t CgConnection::Impl::Initialize()
 {
     if (!this->gameplayHandlersRegistered) {
+        RegisterReceive("NmClV", [](CgConnection& connection, const char*, char** const arguments) {
+            if (arguments && arguments[1]) {
+                world::SetNameColorProtocolVersion(connection.Owner(), ParseProtocolInteger_517190(arguments[1]));
+            }
+        });
+        RegisterReceive("NmClR", [](CgConnection& connection, const char*, char** const arguments) {
+            if (arguments && arguments[1]) world::HandleNameColorReply(connection, arguments[1]);
+        });
         RegisterReceive("BtWt", [](CgConnection& connection, const char*, char** const arguments) {
             const std::int32_t wait = ParseProtocolInteger_517190(arguments[1]);
             connection.GameplaySettings().battleCommandWaitMs = std::bit_cast<std::uint32_t>(wait);
@@ -1246,6 +1255,7 @@ std::int32_t CgConnection::Impl::Initialize()
         this->gameplayHandlersRegistered = true;
     }
     if (this->active) Shutdown();
+    world::ResetNameColorSync(owner.Owner());
     owner.SetIoEnabled(false);
     int transportError = 0;
     if (!transport.Open(transportError)) {
@@ -1375,7 +1385,12 @@ CgConnection::CgConnection(session::ClientSession& owner)
     : owner_(owner), impl_(std::make_unique<Impl>(*this)) {}
 CgConnection::~CgConnection() = default;
 bool CgConnection::Initialize() { return impl_->Initialize() != 0; }
-void CgConnection::Shutdown() { impl_->Shutdown(); }
+void CgConnection::Shutdown()
+{
+    impl_->Shutdown();
+    // 显式断线发生在会话运行期；Impl析构时WorldScene已析构，不能在其Shutdown内访问。
+    world::ResetNameColorSync(owner_);
+}
 platform::ConnectionId CgConnection::BeginConnect(std::wstring host, std::uint16_t port, bool noDelay)
 { return impl_->BeginConnect(std::move(host), port, noDelay); }
 platform::ConnectionSnapshot CgConnection::PollConnection() { return impl_->PollConnection(); }

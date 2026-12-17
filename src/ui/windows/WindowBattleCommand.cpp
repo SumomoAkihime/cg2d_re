@@ -8,6 +8,7 @@
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/PlayerState.hpp"
+#include "../../world/NameColors.hpp"
 
 #include <optional>
 
@@ -350,8 +351,18 @@ static std::int32_t WindowBattleCommand_Draw(WindowInstance& callbackWindow, con
         if (tactical::CommandFrameReady(session)) WindowRuntime_DrawCurrent(callbackWindow);
         return 1;
     }
-    WindowRuntime_DrawCurrent(callbackWindow);
+    world::PollBattleNameColors(session);
     const auto mode = static_cast<std::uint8_t>(WindowRuntime_States(session)[WindowId_BattleCommand].actionFlags1C);
+    // 名色回复可晚于面板创建；每帧只更新当前玩家/宠物标题的颜色。
+    if (mode == 3 || mode == 4) {
+        const auto playerPosition = session.WorldScene().battle.currentPosition;
+        const auto position = mode == 3 ? world::GetBattlePetPosition_405B40(playerPosition) : playerPosition;
+        if (auto* const nameElement = currentWindow->FindElementById(WindowBattleCommandElementId::Element11)) {
+            const auto color = position >= 0 && position < 20 ? session.WorldScene().battle.nameColors[position] : -1;
+            nameElement->data.text->style.color = color >= 0 ? static_cast<std::uint8_t>(color) : 0;
+        }
+    }
+    WindowRuntime_DrawCurrent(callbackWindow);
     if (mode == 3 || mode == 4) {
         std::wstring_view name;
         if (callbackWindow.ownerSession->WorldScene().battle.selectedPetTechniqueIndex < 0) {
@@ -390,6 +401,7 @@ static std::int32_t WindowBattleCommand_Draw(WindowInstance& callbackWindow, con
             const auto textX = static_cast<std::int16_t>(windowX + 17);
             const auto textY = static_cast<std::int16_t>(windowY + 89);
             std::wstring name = L"请选择对象";
+            std::int8_t nameColor = 0;
             if (selected >= 0) {
                 const cg::yobi::YobiAction* const action = callbackWindow.ownerSession->WorldScene().battle.entries[selected];
                 const wchar_t* title = cg::yobi::GetYobiTitle(action);
@@ -397,8 +409,10 @@ static std::int32_t WindowBattleCommand_Draw(WindowInstance& callbackWindow, con
                     title = cg::yobi::GetYobiName(action);
                 }
                 name = title;
+                const auto color = session.WorldScene().battle.nameColors[selected];
+                if (color >= 0) nameColor = std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(color));
             }
-            static_cast<void>(render::DrawText_456780(textX, textY, 3, 0, 0, name, 0, 0));
+            static_cast<void>(render::DrawText_456780(textX, textY, 3, 0, nameColor, name, 0, 0));
             WindowInstance* const backgroundWindow = currentWindow;
             const auto backgroundWindowY = static_cast<std::int16_t>(backgroundWindow->y);
             const auto backgroundWindowX = static_cast<std::int16_t>(backgroundWindow->x);
