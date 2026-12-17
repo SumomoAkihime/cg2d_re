@@ -1321,6 +1321,28 @@ LuaFunctionEx(LuaControlRef, GetPoints) {
     return 1;
 }
 
+// trans：0~100 的不透明度百分比，不写即 100（100 完全不透明、0 全透明）。
+// 只改写颜色高字节 alpha，color 的 RGB 与元素原色保持不变。
+static std::uint32_t LuaApplyTransparency(lua_State* L, const int index, const std::uint32_t color)
+{
+    if (!LuaHasField(L, index, "trans")) {
+        return color;
+    }
+    const int percent = std::max(0, std::min(100, LuaGetIntField(L, index, "trans", 100)));
+    const auto alpha = static_cast<std::uint32_t>(percent * 255 / 100);
+    return (color & 0x00FFFFFFu) | (alpha << 24);
+}
+
+// 文字没有 32 位颜色，单独折算 0~255 的 alpha。
+static std::uint8_t LuaTransparencyAlpha(lua_State* L, const int index, const std::uint8_t fallback)
+{
+    if (!LuaHasField(L, index, "trans")) {
+        return fallback;
+    }
+    const int percent = std::max(0, std::min(100, LuaGetIntField(L, index, "trans", 100)));
+    return static_cast<std::uint8_t>(percent * 255 / 100);
+}
+
 LuaFunctionEx(LuaControlRef, Set) {
     if (LuaHasField(L, 2, "elementId") || LuaHasField(L, 2, "controlId") || LuaHasField(L, 2, "id"))
         return luaL_error(L, "elementId is read-only");
@@ -1402,6 +1424,7 @@ LuaFunctionEx(LuaControlRef, Set) {
         if (LuaHasField(L, 2, "color")) {
             imageData->color = LuaGetColorField(L, 2, "color", imageData->color);
         }
+        imageData->color = LuaApplyTransparency(L, 2, imageData->color);
     } else if (auto animeData = (control->type == ui::WindowElementType_Animation && control->data.animation ? control->data.animation->options : nullptr)) {
         LuaReadNumberIntField(L, 2, "animeNo", animeData->animeNo);
         LuaReadNumberIntField(L, 2, "action", animeData->action);
@@ -1409,6 +1432,7 @@ LuaFunctionEx(LuaControlRef, Set) {
         if (LuaHasField(L, 2, "revertPlay") || LuaHasField(L, 2, "revert")) {
             animeData->revertPlay = LuaGetIntField(L, 2, "revertPlay", LuaGetIntField(L, 2, "revert", animeData->revertPlay));
         }
+        animeData->color = LuaApplyTransparency(L, 2, animeData->color);
     } else if (auto pngImageData = (control->type == ui::WindowElementType_PngImage && control->data.pngImage ? control->data.pngImage : nullptr)) {
         LuaSetPngImageState(L, 2, "image", "imageRect", pngImageData->image);
         LuaSetPngImageState(L, 2, "imageHover", "imageHoverRect", pngImageData->imageHover);
@@ -1425,6 +1449,7 @@ LuaFunctionEx(LuaControlRef, Set) {
             const int standFrame = LuaGetIntField(L, 2, "standframe", pngImageData->standFrame);
             pngImageData->standFrame = standFrame < 0 ? -1 : (standFrame == 0 ? 0 : 1);
         }
+        pngImageData->color = LuaApplyTransparency(L, 2, pngImageData->color);
     } else if (auto textData = (control->type == ui::WindowElementType_Text && control->data.text ? control->data.text : nullptr)) {
         if (LuaHasField(L, 2, "text")) {
             textData->text = LuaGetWideStringField(L, 2, "text", textData->text);
@@ -1434,6 +1459,9 @@ LuaFunctionEx(LuaControlRef, Set) {
         }
         if (LuaHasField(L, 2, "color")) {
             textData->style.color = static_cast<std::uint8_t>(LuaGetIntField(L, 2, "color", textData->style.color) & 0xff);
+        }
+        if (LuaHasField(L, 2, "trans")) {
+            textData->alpha = LuaTransparencyAlpha(L, 2, textData->alpha);
         }
     } else if (auto textInputData = (control->type == ui::WindowElementType_Input && control->data.input ? control->data.input->ownedInput : nullptr)) {
         if (LuaHasField(L, 2, "maxLength")) {
@@ -1654,7 +1682,7 @@ LuaFunctionEx(LuaWindowRef, AddImage) {
     int image = LuaGetIntField(L, 2, "image", LuaGetIntField(L, 2, "id", -1));
     int imageHover = LuaGetIntField(L, 2, "imageHover", image);
     int imagePress = LuaGetIntField(L, 2, "imagePress", image);
-    ui::WindowGraphicData data{image, 0, 0, 0, 0, LuaGetColorField(L, 2, "color", 0xffffffff), imageHover, imagePress, image};
+    ui::WindowGraphicData data{image, 0, 0, 0, 0, LuaApplyTransparency(L, 2, LuaGetColorField(L, 2, "color", 0xffffffff)), imageHover, imagePress, image};
     window->requestedElementId = LuaElementIdField(L, 2);
     auto control = window->AddImage(name.c_str(), LuaGetIntField(L, 2, "x", 0), LuaGetIntField(L, 2, "y", 0), LuaGetIntField(L, 2, "width", 0), LuaGetIntField(L, 2, "height", 0), LuaGetBoolField(L, 2, "visible", true) ? 1 : 0, data, LuaReadCallbacks(L, 2), parentId);
     if (!control) {
@@ -1681,6 +1709,7 @@ LuaFunctionEx(LuaWindowRef, AddPngImage) {
     auto name = LuaGetWideStringField(L, 2, "name");
     int parentId = LuaReadParentId(L, 2, &*window);
     auto data = LuaReadPngImageData(L, 2);
+    data.color = LuaApplyTransparency(L, 2, data.color);
     window->requestedElementId = LuaElementIdField(L, 2);
     auto control = window->AddPngImage(name.c_str(), LuaGetIntField(L, 2, "x", 0), LuaGetIntField(L, 2, "y", 0), LuaGetIntField(L, 2, "width", 0), LuaGetIntField(L, 2, "height", 0), LuaGetBoolField(L, 2, "visible", true) ? 1 : 0, std::move(data), LuaReadCallbacks(L, 2), parentId);
     if (!control) {
@@ -1740,6 +1769,7 @@ LuaFunctionEx(LuaWindowRef, AddAnime) {
     LuaReadNumberIntField(L, 2, "animeNo", data.animeNo);
     LuaReadNumberIntField(L, 2, "action", data.action);
     LuaReadNumberIntField(L, 2, "dir", data.dir);
+    data.color = LuaApplyTransparency(L, 2, data.color);
     window->requestedElementId = LuaElementIdField(L, 2);
     auto control = window->AddAnime(name.c_str(), LuaGetIntField(L, 2, "x", 0), LuaGetIntField(L, 2, "y", 0), LuaGetIntField(L, 2, "width", 0), LuaGetIntField(L, 2, "height", 0), LuaGetBoolField(L, 2, "visible", true) ? 1 : 0, data, LuaReadCallbacks(L, 2), parentId);
     if (!control) {
@@ -1773,6 +1803,7 @@ LuaFunctionEx(LuaWindowRef, AddText) {
     lua_getfield(L, 2, "align");
     if (!lua_isnil(L, -1)) data.align = LuaReadTextAlign(L, -1);
     lua_pop(L, 1);
+    data.alpha = LuaTransparencyAlpha(L, 2, 255);
     window->requestedElementId = LuaElementIdField(L, 2);
     auto control = window->AddText(name.c_str(), LuaGetIntField(L, 2, "x", 0), LuaGetIntField(L, 2, "y", 0), LuaGetIntField(L, 2, "width", 0), LuaGetIntField(L, 2, "height", 0), LuaGetBoolField(L, 2, "visible", true) ? 1 : 0, std::move(data), LuaReadCallbacks(L, 2), parentId);
     if (!control) {

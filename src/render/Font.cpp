@@ -538,7 +538,11 @@ static bool RenderGlyphChain(const std::uint32_t headToken, FontGlyphCache& cach
     for (const TextPendingRecord* record = FindTextPendingRecord(headToken);
          record != nullptr; record = FindTextPendingRecord(record->nextToken)) {
         std::int32_t x = record->x;
-        const std::uint32_t color = kTextColors[record->color & 0x7FU];
+        const std::uint32_t baseColor = kTextColors[record->color & 0x7FU];
+        // 扩展：整条文字的 alpha 乘到颜色与阴影上，实现文字淡入淡出。
+        const std::uint32_t textAlpha = record->alpha;
+        const std::uint32_t color = (baseColor & 0x00FFFFFFU) | (textAlpha << 24);
+        const std::uint32_t shadowTint = (static_cast<std::uint32_t>(0x9FU) * textAlpha / 255U) << 24;
         const int shadowPixels = (record->color & 0x80U) == 0 && record->color != 127 ? 1 : 0;
         const int pixelY = cache.Pixel(record->y);
         auto pixelClip = record->clipRectangle;
@@ -596,7 +600,7 @@ static bool RenderGlyphChain(const std::uint32_t headToken, FontGlyphCache& cach
                         complete = false;
                     }
                 };
-                if (shadowPixels) drawTexture(shadowPixels, 0x9F000000U);
+                if (shadowPixels) drawTexture(shadowPixels, shadowTint);
                 drawTexture(0, color);
             }
         }

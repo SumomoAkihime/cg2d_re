@@ -5499,8 +5499,19 @@ void WindowRuntime_DrawElement(WindowInstance& window, ElementId id, int ox, int
         const std::int32_t offsetX = cg::yobi::GetYobiGraphicOriginOffset_5182B0(action, cg::yobi::YobiGraphicAxis_X);
         const std::int32_t animationElementX = element->x;
         const std::int32_t drawX = offsetX + ox + animationElementX;
+        // trans：元素自带顶点色（只有高字节 alpha 会被改）时复制一份模式描述符，
+        // 避免改动 yobi 动作共享的模式。
+        render::GraphicDescriptor16 tinted {};
+        const render::GraphicDescriptor16* drawMode = mode;
+        if (data->options != nullptr && data->options->color != 0xFFFFFFFFu) {
+            tinted = mode != nullptr
+                ? *mode
+                : render::GraphicDescriptor16 {0, 0, 0, 0, 0xFFFFFFFFu, 0, cg::render::GraphicMixFlag_None, 0};
+            tinted.color = data->options->color;
+            drawMode = &tinted;
+        }
         static_cast<void>(render::DrawGraphic2_521DD0(
-            drawX, drawY, 0xDF, graphicIndex, 0, 0, mode));
+            drawX, drawY, 0xDF, graphicIndex, 0, 0, drawMode));
         break;
     }
     case WindowElementType_Text:

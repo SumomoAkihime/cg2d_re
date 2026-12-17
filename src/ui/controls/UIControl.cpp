@@ -138,7 +138,7 @@ int RendererDrawPngClipped(const wchar_t* path, RECT16* rect, int x, int y, int 
     if (clip) target = {clip->left, clip->top, clip->right, clip->bottom};
     return render::DrawPngImage(path, rect ? &source : nullptr,
         x, y, w, h, color, static_cast<uint8_t>(layer), clip ? &target : nullptr,
-        std::max(0, loopTimes), standFrame, animStartTick);
+        nullptr, std::max(0, loopTimes), standFrame, animStartTick);
 }
 PngTexture* RendererCreateSurfaceTexture(int w, int h) { return render::CreatePixelImage(w, h); }
 bool RendererUpdateSurfaceTexture(PngTexture* texture, const uint32_t* pixels, int w, int h) { return render::UpdatePixelImage(texture, pixels, w, h); }

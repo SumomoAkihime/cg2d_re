@@ -133,6 +133,7 @@ struct WindowTextData {
     WindowTextLayout layout = WindowTextLayout::NativeAnchor; // Box以元素左上角和尺寸布局。
     WindowTextAlign align = WindowTextAlign::Left; // Box水平对齐，垂直方向保持顶对齐。
     bool itemNameColors = false; // 仅明确物品名入口开启，普通原生文字和Lua Box各保留原色码语义。
+    std::uint8_t alpha = 255; // 扩展：文字不透明度（0~255），供 Lua trans 淡入淡出。
 };
 
 // 原type4的12B鼠标载荷；滚动回调与元素命中共用，不含地址。

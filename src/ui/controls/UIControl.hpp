@@ -24,6 +24,7 @@ struct WindowAnimationOptions {
     int dir = 0;
     int revertPlay = 0;
     int actionAnimeNo = -1;
+    std::uint32_t color = 0xFFFFFFFFu; // 顶点色（0xAARRGGBB）：高字节为不透明度，供 Lua trans 使用。
 };
 // 仅需要自有输入上下文的元素分配；原生输入仍借用既有context。
 struct WindowTextInputState {

@@ -28,6 +28,7 @@ struct TextPendingRecord {
     std::uint8_t renderMode; // 原成员偏移：+0x06。
     std::uint8_t value7; // 原成员偏移：+0x07。
     std::uint8_t marker; // 原成员偏移：+0x08。
+    std::uint8_t alpha = 0xFF; // 扩展：整条文字的不透明度（0~255），默认完全不透明。
     std::wstring text; // 原+0x09的255B文本域；UTL02动态UTF-16，不保留旧字节容量。
     std::int32_t field108; // 原成员偏移：+0x108。
     std::uint32_t nextToken; // 原成员偏移：+0x10C。
@@ -69,7 +70,8 @@ void DrawColoredText(
     std::int16_t x, std::int16_t y, std::uint8_t renderMode,
     std::int8_t fontType, std::int8_t color, std::wstring_view text,
     std::int8_t value7, std::int8_t marker,
-    const std::array<std::int32_t, 4>* clipRectangle = nullptr);
+    const std::array<std::int32_t, 4>* clipRectangle = nullptr,
+    std::uint8_t alpha = 0xFFU);
 
 // 道具名专用路径：只解析$0～$9，保留原基色、字体、marker及逐段裁剪。
 // 返回最后一段的队列索引；没有可见文字时返回-1。
@@ -110,7 +112,8 @@ std::int32_t DrawText2_456670(
     std::int8_t color,
     std::wstring_view text,
     std::int8_t value7,
-    const std::array<std::int32_t, 4>* clipRectangle = nullptr); // 可选纹理裁剪，入队时复制。
+    const std::array<std::int32_t, 4>* clipRectangle = nullptr, // 可选纹理裁剪，入队时复制。
+    std::uint8_t alpha = 0xFFU); // 扩展：整条文字不透明度，默认完全不透明。
 
 // Renderer::DrawText@[0x456780,0x456891)。
 std::int32_t DrawText_456780(
@@ -121,7 +124,8 @@ std::int32_t DrawText_456780(
     std::int8_t color,
     std::wstring_view text,
     std::int8_t value7,
-    std::int8_t marker);
+    std::int8_t marker,
+    std::uint8_t alpha = 0xFFU);
 
 // 原 Renderer::DrawInputText@[0x4568A0,0x456D27)。
 void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* context);
