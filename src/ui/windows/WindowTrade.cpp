@@ -1013,9 +1013,11 @@ static std::int32_t WindowTrade_HandlePanel(
     if (callback != nullptr) {
         // 仅适配已证不消费该参数的-1哨兵；正索引仍借用同一W32，见窗口SPEC。
         auto* const valueSlotElement = window ? window->FindElementById(NativeElementKey(numericElement)) : nullptr;
-        if (valueSlotElement) {
-            std::uint32_t* const valueSlot =
-                numericElement == -1 ? nullptr : &valueSlotElement->state;
+        // 报价面板传入-1（本窗口没有金额输入框）时该元素通常不存在；
+        // 此时仍必须执行刷新回调，否则金额/宠物/道具列表全都不刷新，表现为交易内容看不到。
+        if (numericElement < 0 || valueSlotElement != nullptr) {
+            std::uint32_t* const valueSlot = (numericElement >= 0 && valueSlotElement != nullptr)
+                ? &valueSlotElement->state : nullptr;
             const std::int32_t scrollSnapshot = *scrollValue;
             const std::int32_t mouseY =
                 static_cast<std::int32_t>(window->ownerSession->UiFrame().mouse.state->mouseY);

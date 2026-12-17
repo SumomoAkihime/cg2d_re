@@ -1,4 +1,5 @@
 #include "cg/session/ClientSession.hpp"
+#include "cg/audio/LegacyAudio.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../script/BigMapSurface.hpp"
 #include "../../script/LuaUI.hpp"
@@ -986,6 +987,7 @@ struct BigMapWindowState final {
             if (!acceptsMouse || (window.state & WIN_STATE_CLOSE) || !(events & MouseFlag_Hover)) return 0;
             if (events & MouseFlag_LDownEvent) {
                 mapClickPending = false;
+                static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
                 switch (index) {
                 case CustomSource:
                 case CustomTextSource: {
@@ -1047,6 +1049,9 @@ struct BigMapWindowState final {
         }
         if (!acceptsMouse || (window.state & WIN_STATE_CLOSE) || !(events & MouseFlag_Hover)) return 0;
         if (index == ListScrollTrack) {
+            if ((events & MouseFlag_LDownEvent) && MaxListFirstRow() > 0) {
+                static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
+            }
             if ((events & MouseFlag_LHoldPhysical) && MaxListFirstRow() > 0) {
                 scrollingList = true;
                 mapClickPending = false;
@@ -1061,6 +1066,7 @@ struct BigMapWindowState final {
                 const int position = listFirstRow + index - ListRowFirst;
                 if (mapReady && position >= 0 && position < static_cast<int>(coordinateRows.size())
                     && (events & (MouseFlag_LDownEvent | MouseFlag_LDblClickEvent))) {
+                    static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
                     const auto& point = *coordinateRows[position];
                     if (customPointsMode) {
                         CloseCustomEditor();
@@ -1092,6 +1098,9 @@ struct BigMapWindowState final {
                 return 1;
             }
             if (index >= ListScrollUp && index <= ListNextPage) {
+                if (events & MouseFlag_LDownEvent) {
+                    static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
+                }
                 if (events & MouseFlag_LRepeatDown) {
                     if (index == ListScrollUp) SetListFirstRow(listFirstRow - 1);
                     else if (index == ListScrollDown) SetListFirstRow(listFirstRow + 1);
@@ -1103,7 +1112,10 @@ struct BigMapWindowState final {
             if (events & MouseFlag_LDownEvent) {
                 lastListClickX = lastListClickY = -1;
                 if (index < ButtonEnd) {
-                    switch (static_cast<BigMapButton>(index - ButtonFirst)) {
+                    const auto button = static_cast<BigMapButton>(index - ButtonFirst);
+                    static_cast<void>(audio::PlaySe_52C450(*window.ownerSession,
+                        button == BigMapButton::Close ? 57 : 52, 320));
+                    switch (button) {
                     case BigMapButton::Close: CloseCustomEditor(); window.state |= WIN_STATE_CLOSE; break;
                     case BigMapButton::Toggle:
                         CloseCustomEditor();
@@ -1118,10 +1130,13 @@ struct BigMapWindowState final {
                         break;
                     }
                 } else if (index >= CategoryFirst && index < CategoryEnd) {
+                    static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
                     categories[index - CategoryFirst] = !categories[index - CategoryFirst];
                     RebuildCoordinateList();
-                } else if (index == ListToggleTextArea) ToggleCoordinateList();
-                else if (index == TitleArea) {
+                } else if (index == ListToggleTextArea) {
+                    static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
+                    ToggleCoordinateList();
+                } else if (index == TitleArea) {
                     movingWindow = true;
                     dragging = false;
                     dragX = static_cast<int>(window.ownerSession->UiFrame().mouse.state->mouseX); dragY = static_cast<int>(window.ownerSession->UiFrame().mouse.state->mouseY);
@@ -1142,6 +1157,7 @@ struct BigMapWindowState final {
             mapClickPending = false;
             dragging = false;
             if (valid) {
+                static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
                 targetX = point.first; targetY = point.second;
                 startCopilot(*window.ownerSession, targetX, targetY);
             }
@@ -1153,6 +1169,7 @@ struct BigMapWindowState final {
             dragMapX = map.mapX; dragMapY = map.mapY;
         }
         if ((events & MouseFlag_RDownEvent) && valid) {
+            static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
             mapClickPending = false;
             const bool retarget = getAutoCopliotState(*window.ownerSession) && (targetX != point.first || targetY != point.second);
             targetX = point.first; targetY = point.second;

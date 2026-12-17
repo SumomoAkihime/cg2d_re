@@ -382,8 +382,15 @@ static void DrawMapMainGear406(YobiAction* const parent, const std::int32_t prim
             return;
         }
         syncSource = ride != nullptr ? ride : parent;
-        before = gear->direction >= YobiDirection_DownRight && gear->direction <= YobiDirection_DownLeft ? 0 : 1;
-        if (gear->characterAction == CharacterAnimation_Down) {
+        // 骑乘大图会遮住后景翅膀；同层before链逆序消费，保证在主图与骑宠之后绘制。
+        // 骑乘时朝向决定翅膀在人物前还是后：上方三向（左上/上/右上）背后朝镜头，翅膀在前；
+        // 其余朝向翅膀在人物之后。骑乘时一律置前会被骑宠大图与人物挡住或反遮。
+        const bool upFacing = gear->direction >= YobiDirection_UpLeft
+            && gear->direction <= YobiDirection_UpRight;
+        const bool downFacing = gear->direction >= YobiDirection_DownRight
+            && gear->direction <= YobiDirection_DownLeft;
+        before = ride == nullptr ? (downFacing ? 0 : 1) : (upFacing ? 1 : 0);
+        if (ride == nullptr && gear->characterAction == CharacterAnimation_Down) {
             layer = 9; // 4.06层5，对应本线普通地图层10的下一层。
         }
     } else if ((flags & (AnimeActionFlag_Field | AnimeActionFlag_Shield)) != 0) {
@@ -413,10 +420,11 @@ static void DrawMapMainGear406(YobiAction* const parent, const std::int32_t prim
             static_cast<std::int16_t>(titleX - graphicX), static_cast<std::int16_t>(titleY - graphicY), &gear->drawMode, 0);
         return;
     }
-    // 4.06@4365A6/43695F：WING共享关联主体的绘制基点，不叠加翅膀动画帧偏移。
-    YobiAction* const origin = (flags & AnimeActionFlag_Wing) != 0 ? (ride != nullptr ? ride : parent) : gear;
-    const std::int32_t x = origin->x + static_cast<std::int16_t>(offsetX) + GetYobiGraphicOriginOffset_5182B0(origin, YobiGraphicAxis_X);
-    const std::int32_t y = origin->y + static_cast<std::int16_t>(offsetY) + GetYobiGraphicOriginOffset_5182B0(origin, YobiGraphicAxis_Y);
+    // LOCKPOS只跳过人物Coordinate，绘制基点仍取父对象；骑宠的屏幕坐标未在此链同步。
+    // WING/LOCKPOS使用父对象帧原点，普通挂件保留自身帧偏移。
+    YobiAction* const origin = (flags & (AnimeActionFlag_Wing | AnimeActionFlag_LockPos)) != 0 ? parent : gear;
+    const std::int32_t x = parent->x + static_cast<std::int16_t>(offsetX) + GetYobiGraphicOriginOffset_5182B0(origin, YobiGraphicAxis_X);
+    const std::int32_t y = parent->y + static_cast<std::int16_t>(offsetY) + GetYobiGraphicOriginOffset_5182B0(origin, YobiGraphicAxis_Y);
     world::DrawGearNormal_46C060(primaryIndex, before, gear->graphicIndex,
         static_cast<std::int16_t>(x), static_cast<std::int16_t>(y), &gear->drawMode, 0, layer);
 }
@@ -720,8 +728,10 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
             const std::int32_t mapX = static_cast<std::int32_t>(action->mapX1E0);
             YobiAction* const child = CreateMapAttachmentAction_444000(action, statusImage, mapX, mapY, CharacterAnimation_Stand, 0, 10);
             payload->statusIcon4C = child;
-            child->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-            payload->statusIcon4C->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+            if (child != nullptr) {
+                child->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                child->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+            }
         }
         if (payload->statusIcon4C != nullptr) {
             payload->statusIcon4C->imageNo = statusImage;
@@ -742,22 +752,27 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
                 const std::int32_t mapY = static_cast<std::int32_t>(action->mapY1F0);
                 const std::int32_t mapX = static_cast<std::int32_t>(action->mapX1E0);
                 payload->statusIcon1AF4D_0C = CreateMapAttachmentAction_444000(action, 0x1AF4D, mapX, mapY, CharacterAnimation_Stand, 0, 10);
-                if ((state & MapActorActionFlag_StatusImage1AF4DSound) != 0) {
-                    clearActionState((action->flags & YobiActionFlag_FollowPetOverlay) != 0 ? static_cast<std::int32_t>(MapActorActionFlag_FollowPetStatusImage1AF4DSound) : static_cast<std::int32_t>(MapActorActionFlag_StatusImage1AF4DSound));
-                    static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 0x1B5, action->x));
+                if (payload->statusIcon1AF4D_0C != nullptr) {
+                    if ((state & MapActorActionFlag_StatusImage1AF4DSound) != 0) {
+                        clearActionState((action->flags & YobiActionFlag_FollowPetOverlay) != 0 ? static_cast<std::int32_t>(MapActorActionFlag_FollowPetStatusImage1AF4DSound) : static_cast<std::int32_t>(MapActorActionFlag_StatusImage1AF4DSound));
+                        static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 0x1B5, action->x));
+                    }
+                    payload->statusIcon1AF4D_0C->counter1DC = 0;
+                    payload->statusIcon1AF4D_0C->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                    payload->statusIcon1AF4D_0C->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
                 }
-                payload->statusIcon1AF4D_0C->counter1DC = 0;
-                payload->statusIcon1AF4D_0C->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-                payload->statusIcon1AF4D_0C->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
             }
             if (payload->statusIcon1AF4D_0C != nullptr) {
                 positionStatus(payload->statusIcon1AF4D_0C);
                 drawStatus(payload->statusIcon1AF4D_0C);
             }
         }
-        ++payload->statusIcon1AF4D_0C->counter1DC;
-        if (payload->statusIcon1AF4D_0C->counter1DC > 600) {
-            clearActionState((action->flags & YobiActionFlag_FollowPetOverlay) != 0 ? static_cast<std::int32_t>(MapActorActionFlag_FollowPetStatusImage1AF4D) : static_cast<std::int32_t>(MapActorActionFlag_StatusImage1AF4D));
+        // 主图标会阻止首次创建升级图标，已创建的升级图标被遮挡时仍要计时。
+        if (payload->statusIcon1AF4D_0C != nullptr) {
+            ++payload->statusIcon1AF4D_0C->counter1DC;
+            if (payload->statusIcon1AF4D_0C->counter1DC > 600) {
+                clearActionState((action->flags & YobiActionFlag_FollowPetOverlay) != 0 ? static_cast<std::int32_t>(MapActorActionFlag_FollowPetStatusImage1AF4D) : static_cast<std::int32_t>(MapActorActionFlag_StatusImage1AF4D));
+            }
         }
     } else if (payload->statusIcon1AF4D_0C != nullptr) {
         MarkDeath(payload->statusIcon1AF4D_0C);
@@ -770,8 +785,10 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
             const std::int32_t mapX = static_cast<std::int32_t>(action->mapX1E0);
             YobiAction* const child = CreateMapAttachmentAction_444000(action, 0x1AF4E, mapX, mapY, CharacterAnimation_Stand, 0, 10);
             payload->statusIcon1AF4E_10 = child;
-            child->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-            payload->statusIcon1AF4E_10->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+            if (child != nullptr) {
+                child->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                child->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+            }
         }
         if (payload->statusIcon1AF4E_10 != nullptr) {
             positionStatus(payload->statusIcon1AF4E_10);

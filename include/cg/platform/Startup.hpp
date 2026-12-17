@@ -22,6 +22,8 @@ extern std::int32_t gShowCommand;      // 原 0x9A6F28。
 extern wchar_t gWindowClassName[5];     // 原0x559384；直接供W窗口接口借用。
 extern std::int32_t gWindowWidth;      // 原 0x55CE74。
 extern std::int32_t gWindowHeight;     // 原 0x55CE78。
+extern bool gDpiScaling;               // 仅缩放游戏显示区域，逻辑宽高保持不变。
+extern bool gAnime4K;                   // DPI 放大时优先使用 DoG 2×。
 extern std::int32_t gWindowActiveState; // 原 0x55CE70，初值 2。
 extern std::int32_t gStartX;           // 原 0x9A7F50。
 extern std::int32_t gStartY;           // 原 0x9A7F54。
@@ -61,7 +63,7 @@ int PumpWindowMessages();                 // 原 0x466D50，WM_QUIT 返回 0，�
 
 // 原入口所用初始化与主循环接口已有本体；完整客户端仍受其他待决依赖及链接验收限制。
 // 原函数：0x00465F00。
-int ParseCommandOptions(network::CgConnection& connection); // 原 0x465F00；返回末次 0x507C80 的 0/sscanf 结果，入口忽略。
+int ParseCommandOptions(network::CgConnection& connection); // 原 0x465F00；SGC01 地址改由配置加载，入口忽略返回值。
 [[nodiscard]] bool ConsumeClientAutomationPipeName(std::wstring& name);
 // 原函数：0x00457020。
 int MainLoop(session::ClientSession& session, std::wstring_view automationPipeName = {}); // 原 0x457020；正常出口的 EAX 为 0。

@@ -525,7 +525,7 @@ cg::yobi::YobiAction* WindowShop_OpenRepair(session::ClientSession& session, con
 // 原函数：0x004BD540。
 cg::yobi::YobiAction* WindowPetSkillChoice_OpenLearn(session::ClientSession& session, const char* text); // 窗口54模式0，五行正文及八行说明。
 // 原函数：0x004BD680。
-cg::yobi::YobiAction* WindowPetSkillChoice_OpenForget(session::ClientSession& session, const char* text); // 窗口54模式1，固定十五项名称/双数值。
+cg::yobi::YobiAction* WindowPetSkillChoice_OpenForget(session::ClientSession& session, const char* text); // 窗口54模式1，每个玩家技能对应名称、等级和占用格数。
 // 原函数：0x004BD810。
 cg::yobi::YobiAction* WindowPetSkillChoice_OpenPetSkills(session::ClientSession& session, const char* text); // 窗口54模式2，技能报价及旧窗刷新。
 // 原函数：0x004BDAD0。

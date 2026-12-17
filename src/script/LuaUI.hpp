@@ -60,7 +60,7 @@ void RegUIConst(lua_State* L);
 void RegLuaIO(lua_State* L);
 void RegLuaAudio(lua_State* L); // LBG01：文件BGM及其userdata，不改旧编号接口。
 void ShutdownLuaUI(session::ClientSession& session);
-void LuaBridgeSetAutoBattleState(lua_State* L);
+bool LuaPushAutoBattleCallback(session::ClientSession& session, lua_State* L);
 void LuaProcessWinMgrKeyPress(session::ClientSession& session);
 void LuaProcessWinMgrSceneStateChanged(session::ClientSession& session, int type, int state);
 int LuaProcessWinMgrChatMessage(session::ClientSession& session, std::wstring_view text);

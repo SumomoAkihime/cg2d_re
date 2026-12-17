@@ -17,7 +17,6 @@ namespace cg::script {
 
 cg::network::CgConnection& GetLuaConnection(lua_State* state);
 lua_State* GetLuaState(session::ClientSession& session);
-lua_State* GetBattleLuaState(session::ClientSession& session);
 bool IsLuaShuttingDown(lua_State* state);
 void RegisterLuaData(lua_State* state);
 void PushPlayer(lua_State* state);

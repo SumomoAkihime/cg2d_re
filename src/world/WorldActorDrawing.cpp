@@ -342,12 +342,13 @@ std::uint16_t* MarkWorldActorAsPartyMember_442C40(cg::yobi::YobiAction* const ac
 }
 
 // 原函数：0x00442C70。
+// action 为空时先判空，避免场景门禁处解引用空指针（队长登出/离队时 slot.action 可能为空）。
 void ClearWorldActorPartyMembership_442C70(cg::yobi::YobiAction* const action)
 {
-    if (IsObservationSceneTransitionActive_440B50(*action->ownerSession) != 0) {
+    if (action == nullptr) {
         return;
     }
-    if (action == nullptr) {
+    if (IsObservationSceneTransitionActive_440B50(*action->ownerSession) != 0) {
         return;
     }
     const auto* const payload = static_cast<const cg::yobi::detail::MapActorPayload*>(action->payload.mapActor);

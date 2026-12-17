@@ -5521,6 +5521,11 @@ void WindowRuntime_DrawElement(WindowInstance& window, ElementId id, int ox, int
             } else if (data != nullptr) {
                 WindowChat_DrawFixedWidthInput(*window.ownerSession, data->context);
             }
+        } else if (data != nullptr && data->ownedInput != nullptr) {
+            // 自有输入失焦仍显示正文，沿用现有可视起点和光标位置。
+            render::ClearTextQueueTail_456D50(3);
+            render::DrawInputText_4568A0(*window.ownerSession, data->context);
+            render::ClearTextQueueTail_456D50(3);
         }
         break;
     }

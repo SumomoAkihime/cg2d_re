@@ -971,9 +971,10 @@ struct PetSkillChoiceWindowRuntimeState {
     std::int32_t secondCount = 0; // 原0xCB01E8。
     std::uint8_t mode = 0; // 原0xC8AF64。
     std::int32_t lifecycle = 0; // 原0xD67434。
-    std::array<detail::WindowDialogTextLine, 15> names {}; // 原0xC8AAA0。
-    std::array<std::int32_t, 15> firstValues {}; // 原0xCB01A4。
-    std::array<std::int32_t, 15> secondValues {}; // 原0xCB09D8。
+    static constexpr std::int32_t forgetNameLineOffset = 10;
+    std::array<detail::WindowDialogTextLine, world::kSkillSlotCount> names {}; // 原0xC8AAA0。
+    std::array<std::int32_t, world::kSkillSlotCount> firstValues {}; // 原0xCB01A4。
+    std::array<std::int32_t, world::kSkillSlotCount> secondValues {}; // 原0xCB09D8。
     std::array<detail::Window54SkillRecord, 16> skills {}; // 原0xD2EAB8。
     std::int32_t skillScroll = 0; // 原0xCC31F4。
     std::int32_t message = 0; // 原0xC9FCE0。
@@ -1429,7 +1430,7 @@ struct NativeWindowRuntimeState {
     BigMapWindowRuntimeState bigMap {};
     StallWindowRuntimeState stall {};
     std::array<std::uint8_t, 18> emoteSelection {}; // 原0xCF4FC4，商店-1映射仍借首字节。
-    std::array<detail::WindowDialogTextLine, 30> npcDialogLines {}; // 原0xCC24D4，首行标题与其余正文共用。
+    std::array<detail::WindowDialogTextLine, PetSkillChoiceWindowRuntimeState::forgetNameLineOffset + world::kSkillSlotCount> npcDialogLines {}; // 原0xCC24D4，标题、正文和遗忘技能名称共用。
     MessageDialogWindowRuntimeState dialog {};
     AppearanceWindowRuntimeState appearance {};
     ImageDialogRuntimeState imageDialog {};

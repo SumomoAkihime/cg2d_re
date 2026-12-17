@@ -881,10 +881,10 @@ void UpdateBattleActions172_173_4120F0(YobiAction* const action)
         SyncBattleAttachmentAlpha_420F10(action, 0, 0, 0, 0);
         if (render::HasLegacy3DDevice_44B610() == 0) {
             action->flags &= ~YobiActionFlag_SkipDrawWhenParityZero;
-            SyncBattleAttachmentAlpha_420F10(action, -1, 0, 0, static_cast<std::int32_t>(YobiActionFlag_SkipDrawWhenParityZero));
+            // 仅隔帧淡出分支保留挂件的跳帧位，供后续淡入收尾清除。
+            SyncBattleAttachmentAlpha_420F10(action, -1, 0, YobiActionFlag_SkipDrawWhenParityZero, 0);
         }
         action->flags |= YobiActionFlag_Hidden;
-        SyncBattleAttachmentAlpha_420F10(action, -1, 0, static_cast<std::int32_t>(YobiActionFlag_SkipDrawWhenParityZero), 0);
         AdvanceBattleCastState_439340(action);
     }
 }

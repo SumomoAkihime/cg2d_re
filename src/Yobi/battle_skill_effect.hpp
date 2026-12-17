@@ -4,7 +4,7 @@
 
 namespace cg::yobi::detail {
 
-// E02–E08：effectHook.yml 各类图号配置；匹配只使用原始 techId。
+// E02–E08：cgmsv.yml 的 EffectHook 图号配置；匹配只使用原始 techId。
 enum class SkillEffectKind {
     SpiracleShot, BlastWave, Magic, Heal, Recovery, StatusRecover, Revive,
     Bow, Knife, Boomerang, Count,

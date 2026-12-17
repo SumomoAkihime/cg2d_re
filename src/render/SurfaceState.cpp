@@ -693,7 +693,10 @@ bool CopyBackToTemp() noexcept
     const SDL_Rect rectangle {0, 0, source->w, source->h};
     if (!SynchronizeBackToCpu()) { return false; }
     const bool copied = BlitWithoutSourceColorKey(source, rectangle, destination, rectangle);
-    if (copied) { MarkTextureSurfaceModified(gCpuTempSurface); }
+    if (copied) {
+        MarkTextureSurfaceModified(gCpuTempSurface);
+        CaptureGpuDisplayTemp();
+    }
     return copied;
 }
 

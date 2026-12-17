@@ -65,40 +65,54 @@ BattleEffectsRuntimeState::BattleEffectsRuntimeState()
 
 BattleEffectsRuntimeState::~BattleEffectsRuntimeState() = default;
 
+static YAML::Node gEffectHook;
+
+void SetBattleEffectConfiguration(const YAML::Node& config)
+{
+    gEffectHook.reset();
+    if (!config.IsDefined() || config.IsNull()) return;
+    if (!config.IsMap()) {
+        m_log_iw(L"cgmsv.yml 的 EffectHook 必须是映射，使用原版特效。\n");
+        return;
+    }
+    gEffectHook.reset(YAML::Clone(config));
+}
+
 void InitializeBattleEffects(session::ClientSession& session)
 {
     auto& effects = *session.Yobi().battleEffects.data;
     effects.context = {};
     effects.contextActive = false;
     for (auto& entries : effects.images) entries.clear();
+    const auto& root = gEffectHook;
+    if (!root.IsMap()) return;
     try {
-        const YAML::Node root = YAML::LoadFile("effectHook.yml");
         constexpr std::array<const char*, 10> names{
-            "spiracleShot", "blastWave", "magicEffect", "healEffect", "recoveryEffect",
-            "statusRecoverEffect", "reviveEffect", "bow", "knife", "boomerang",
+            "SpiracleShot", "BlastWave", "MagicEffect", "HealEffect", "RecoveryEffect",
+            "StatusRecoverEffect", "ReviveEffect", "Bow", "Knife", "Boomerang",
         };
         for (std::size_t index = 0; index < names.size(); ++index) {
-            const YAML::Node parent = index < 7 ? root : root["rangeHit"];
+            const YAML::Node parent = index < 7 ? root : root["RangeHit"];
             if (!parent) continue;
             const YAML::Node section = parent[names[index]];
             if (!section) continue;
-            const YAML::Node effectNodes = section["effects"];
+            const YAML::Node effectNodes = section["Effects"];
             if (!effectNodes || !effectNodes.IsSequence()) continue;
             for (const auto& effect : effectNodes) {
                 const bool graphic = index == 7 || index == 8;
-                const auto skillId = effect["skillId"].as<std::int32_t>();
-                const auto techId = effect["techId"].as<std::int32_t>();
-                const auto imageNo = effect[graphic ? "graphicNo" : "animeNo"].as<std::int32_t>();
+                const auto skillId = effect["SkillId"].as<std::int32_t>();
+                const auto techId = effect["TechId"].as<std::int32_t>();
+                const auto imageNo = effect[graphic ? "GraphicNo" : "AnimeNo"].as<std::int32_t>();
                 std::optional<std::int32_t> casting;
-                if (index >= 3 && index <= 6 && effect["castingAnime"]) {
-                    casting = effect["castingAnime"].as<std::int32_t>();
+                if (index >= 3 && index <= 6 && effect["CastingAnime"]) {
+                    casting = effect["CastingAnime"].as<std::int32_t>();
                 }
                 effects.images[index].push_back({skillId, techId, imageNo, casting});
             }
         }
     } catch (const YAML::Exception& error) {
         static_cast<void>(error); // m_log 关闭时仍保留同一异常处理路径。
-        m_log_iw(L"effectHook.yml load failed: %hs\n", error.what());
+        m_log_iw(L"cgmsv.yml 的 EffectHook 读取失败：%hs\n", error.what());
     }
 }
 

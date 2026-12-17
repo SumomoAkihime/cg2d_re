@@ -1,4 +1,5 @@
 #include "cg/render/Font.hpp"
+#include "cg/audio/LegacyAudio.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
@@ -45,7 +46,10 @@ static std::int32_t WindowMiniMap_OpenBigMap(WindowInstance& callbackWindow, Ele
     auto* const graphic = element->data.graphic;
     graphic->imageNo = (events & MouseFlag_Hover) ? 0x3B53D : 0x3B53B;
     if (events & MouseFlag_Hover) uiFrame.hoverText = L"打开大地图";
-    if (events & MouseFlag_LDownEvent) WindowBigMap_Open(*callbackWindow.ownerSession);
+    if (events & MouseFlag_LDownEvent) {
+        static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
+        WindowBigMap_Open(*callbackWindow.ownerSession);
+    }
     return events != 0;
 }
 

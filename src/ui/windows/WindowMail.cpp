@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/scene/login/LoginRequest.hpp"
+#include "cg/scene/login/LoginScene.hpp"
 #include "../WindowRuntimeInternal.hpp"
 
 #include <cstring>
@@ -10,18 +11,6 @@
 namespace cg::ui {
 namespace detail {
 
-// 控件载荷、窗口状态、组件表与原型。
-
-struct MailStatusTextTable {
-    const wchar_t* prefixes[25];
-    const wchar_t* suffixes[20];
-
-    const wchar_t* Suffix(const std::int32_t status) const
-    {
-        return suffixes[status - 1]; // 原0x638 + status*8：有效在线状态从1开始。
-    }
-};
-
 // 回调与内部函数前置声明。
 
 // 原函数：0x004A3760。
@@ -29,72 +18,9 @@ static std::int32_t WindowMail_CancelDelete(WindowInstance& callbackWindow, Elem
 
 // 控件载荷、窗口状态、组件表与原型。
 
-static constexpr MailStatusTextTable kMailContactStatusText56E9BC { // 原常量参考：0x0056E9BC。
-    {
-        L"卡莲",
-        L"金牛座",
-        L"双子座",
-        L"双子",
-        L"狮子座",
-        L"处女座",
-        L"天秤座",
-        L"歌姬",
-        L"樱之舞",
-        L"摩羯座",
-        L"水瓶座",
-        L"歌姬",
-        L"香港",
-        L"测试",
-        L"测试",
-        L"卡莲",
-        L"金牛座",
-        L"露比",
-        L"香港",
-        L"狮子座",
-        L"处女座",
-        L"露比",
-        L"心美",
-        L"香港飞马座",
-        L"香港猎户座",
-    },
-    {
-        L"I", L"II", L"III", L"IV", L"V", L"VI", L"VII", L"VIII", L"IX", L"X",
-        L"11", L"12", L"13", L"14", L"15", L"16", L"17", L"18", L"19", L"20",
-    },
-};
-
-static constexpr MailStatusTextTable kMailGuildStatusText56F0AC { // 原常量参考：0x0056F0AC。
-    {
-        L"卡莲",
-        L"金牛座",
-        L"双子座",
-        L"香港",
-        L"狮子座",
-        L"处女座",
-        L"天秤座",
-        L"歌姬",
-        L"樱之舞",
-        L"摩羯座",
-        L"水瓶座",
-        L"双鱼座",
-        L"香港",
-        L"测试",
-        L"测试",
-        L"卡莲",
-        L"金牛座",
-        L"露比",
-        L"香港",
-        L"狮子座",
-        L"处女座",
-        L"露比",
-        L"心美",
-        L"香港飞马座",
-        L"香港猎户座",
-    },
-    {
-        L"I", L"II", L"III", L"IV", L"V", L"VI", L"VII", L"VIII", L"IX", L"X",
-        L"11", L"12", L"13", L"14", L"15", L"16", L"17", L"18", L"19", L"20",
-    },
+static constexpr std::array<std::wstring_view, login::ServersPerGroup> kLineNumbers {
+    L"I", L"II", L"III", L"IV", L"V", L"VI", L"VII", L"VIII", L"IX", L"X",
+    L"XI", L"XII", L"XIII", L"XIV", L"XV", L"XVI", L"XVII", L"XVIII", L"XIX", L"XX",
 };
 
 static constexpr std::array<std::uint8_t, 16> kMailStatusColors56F09C { // 原常量参考：0x0056F09C。
@@ -158,10 +84,40 @@ MailContactView WindowMail_MakeContactView(const cg::world::OrderedRecord1051B14
 MailContactView WindowMail_MakeContactView(const world::detail::MiniMailContactRecord& record)
 {
     return {
-        &record.used, reinterpret_cast<const std::int16_t*>(&record.sequence02),
+        &record.used, nullptr, // 迷你邮件的 sequence02 是排序序号，不是线路状态。
         &record.value08, &record.value0C,
         record.name10, record.text21, record.text32,
     };
+}
+
+static void WriteServerStatus(session::ClientSession& session, std::wstring& output,
+    std::int32_t status, bool guildHeader)
+{
+    // 详细布局已隐藏 -1，预览布局原 0x638 - 8 为零填充，仅保留星系名。
+    const bool groupOnly = guildHeader && status == -1;
+    if (!groupOnly && (status < 1 || status > login::ServersPerGroup)) {
+        output.clear();
+        return;
+    }
+    const auto id = session.Connection().LoginRequests().selectedLoginServerGroup;
+    const auto* group = login::FindLoginServerGroup(id);
+    if (!group) {
+        output = groupOnly ? L"" : L"在线";
+        return;
+    }
+    const auto& name = guildHeader && !group->guildStatusName.empty() ? group->guildStatusName : group->name;
+    if (groupOnly) {
+        output = name;
+        return;
+    }
+    // 对方线路未在本地开放时仍按协议状态命名，不改变可选线路。
+    const auto& line = login::gLoginServerRecords_D69798[id * login::ServersPerGroup + status - 1];
+    if (!line.name.empty()) {
+        output = line.name;
+    } else {
+        output = name;
+        output.append(L" ").append(kLineNumbers[status - 1]).append(L"线");
+    }
 }
 
 void WindowMail_WriteGuildStatus(session::ClientSession& session, WindowTextData* const data, const std::int32_t status)
@@ -172,11 +128,7 @@ void WindowMail_WriteGuildStatus(session::ClientSession& session, WindowTextData
         const std::int32_t currentStatus = cg::world::ReadGuildStatus10514AC(session);
         data->style.color = business.mailGuildColorsD6784C[currentStatus];
     } else {
-        std::int32_t server = session.Connection().LoginRequests().selectedLoginServerGroup;
-        if (server >= 25) {
-            server -= 25;
-        }
-        cg::text::FormatTo(data->text, L"{}{}" /* 原常量参考：0x005598F0。 */, kMailGuildStatusText56F0AC.prefixes[server], kMailGuildStatusText56F0AC.Suffix(status));
+        WriteServerStatus(session, data->text, status, true);
         data->style.color = business.mailGuildColorsD6784C[1];
     }
 }
@@ -192,15 +144,7 @@ void WindowMail_WriteContactStatus(session::ClientSession& session,
         const std::int16_t currentStatus = *record.status;
         data->style.color = kMailStatusColors56F09C[currentStatus];
     } else {
-        std::int32_t server = session.Connection().LoginRequests().selectedLoginServerGroup;
-        if (server >= 25) {
-            server -= 25;
-        }
-        const wchar_t* const prefix = kMailContactStatusText56E9BC.prefixes[server];
-        cg::text::FormatTo(data->text, L"{}{}" /* 原常量参考：0x005598F0。 */, prefix, kMailContactStatusText56E9BC.Suffix(status));
-        if (*record.status == 10) {
-            cg::text::FormatTo(data->text, L"逆-{}" /* 原常量参考：0x00587434。 */, prefix);
-        }
+        WriteServerStatus(session, data->text, status, false);
         data->style.color = kMailStatusColors56F09C[1];
     }
 }

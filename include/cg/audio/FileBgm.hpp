@@ -11,7 +11,6 @@ namespace cg::audio {
 // LBG01：replace/takeover共享前台，independent各自并行；详见文件BGM SPEC。
 enum class FileBgmMode { Replace, Takeover, Independent };
 enum class FileBgmState { Playing, Stopped, Finished, Replaced };
-enum class FileBgmOwner { Ui, Battle };
 
 // 单调递增身份兼作代次，不复用旧handle；0表示无播放。
 using FileBgmHandle = std::uint64_t;
@@ -22,7 +21,7 @@ struct FileBgmResult {
 
 // 只接受luaUI/audio根内相对路径；均在主线程调用。
 [[nodiscard]] FileBgmResult PlayFileBgm(session::ClientSession& session, std::wstring_view path, FileBgmMode mode,
-    bool loop, FileBgmOwner owner);
+    bool loop);
 void StopFileBgm(session::ClientSession& session, FileBgmHandle handle) noexcept;
 [[nodiscard]] FileBgmState GetFileBgmState(session::ClientSession& session, FileBgmHandle handle) noexcept;
 void ForgetFileBgm(session::ClientSession& session, FileBgmHandle handle) noexcept; // Lua GC：只清所属身份。

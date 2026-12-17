@@ -167,6 +167,17 @@ struct CgTransport::Impl {
     {
         bool peerClosing = false;
         int closeError = 0;
+        constexpr unsigned kReceiveRetryLimit = 3;
+        constexpr std::uint64_t kReceiveRetryDelayMs = 300;
+        unsigned receiveRetries = 0;
+        std::uint64_t receiveRetryTick = 0;
+        // 首次接收失败后额外尝试三次；只延后接收，发送与取消仍由原事件循环处理。
+        const auto retryReceive = [&]() {
+            if (receiveRetries == kReceiveRetryLimit) return false;
+            ++receiveRetries;
+            receiveRetryTick = ReadTickCount64() + kReceiveRetryDelayMs;
+            return true;
+        };
         const WSAEVENT events[] {control.value, event};
         for (;;) {
             if (Cancelled(request.id)) return;
@@ -175,16 +186,25 @@ struct CgTransport::Impl {
                 std::lock_guard lock(mutex);
                 if (stopping || cancelled || status.id != request.id) return;
                 if (!ioEnabled || receiveLength == receiveBytes.size()) break;
+                if (!peerClosing && receiveRetryTick != 0 && ReadTickCount64() < receiveRetryTick) break;
                 const auto capacity = (std::min)(budget, receiveBytes.size() - receiveLength);
                 const int count = recv(socket, reinterpret_cast<char*>(receiveBytes.data() + receiveLength),
                     static_cast<int>(capacity), 0);
                 if (count > 0) {
+                    receiveRetries = 0;
+                    receiveRetryTick = 0;
                     receiveLength += static_cast<std::size_t>(count);
                     budget -= static_cast<std::size_t>(count);
                     continue;
                 }
                 const int error = count == 0 ? closeError : WSAGetLastError();
-                if (count < 0 && error == WSAEWOULDBLOCK && !peerClosing) break;
+                if (count < 0 && error == WSAEWOULDBLOCK && !peerClosing) {
+                    // 暂无可读数据属于正常接收状态，不累计失败。
+                    receiveRetries = 0;
+                    receiveRetryTick = 0;
+                    break;
+                }
+                if (count < 0 && !peerClosing && error != WSAECONNRESET && retryReceive()) break;
                 status.error = error == WSAEWOULDBLOCK ? closeError : error;
                 status.phase = ConnectionPhase::Receive;
                 status.state = status.error ? ConnectionState::Failed : ConnectionState::Closed;
@@ -213,7 +233,17 @@ struct CgTransport::Impl {
                 sendLength = 0;
                 return;
             }
-            const DWORD waited = WSAWaitForMultipleEvents(2, events, FALSE, WSA_INFINITE, FALSE);
+            DWORD waitTimeout = WSA_INFINITE;
+            {
+                std::lock_guard lock(mutex);
+                // 没有新网络事件也必须按时重试；暂停收发或接收队列满时仍等待原唤醒。
+                if (ioEnabled && receiveLength < receiveBytes.size() && receiveRetryTick != 0) {
+                    const auto now = ReadTickCount64();
+                    waitTimeout = receiveRetryTick > now ? static_cast<DWORD>(receiveRetryTick - now) : 0;
+                }
+            }
+            const DWORD waited = WSAWaitForMultipleEvents(2, events, FALSE, waitTimeout, FALSE);
+            if (waited == WSA_WAIT_TIMEOUT) continue;
             if (waited == WSA_WAIT_FAILED) {
                 Publish(request.id, ConnectionState::Failed, ConnectionPhase::Receive, WSAGetLastError());
                 return;
@@ -230,13 +260,18 @@ struct CgTransport::Impl {
                     peerClosing = true;
                     closeError = networkEvents.iErrorCode[FD_CLOSE_BIT];
                 }
-                for (const auto bit : {FD_READ_BIT, FD_WRITE_BIT}) {
-                    if ((networkEvents.lNetworkEvents & (1L << bit)) && networkEvents.iErrorCode[bit]) {
-                        Publish(request.id, ConnectionState::Failed,
-                            bit == FD_READ_BIT ? ConnectionPhase::Receive : ConnectionPhase::Send,
-                            networkEvents.iErrorCode[bit]);
-                        return;
-                    }
+                if ((networkEvents.lNetworkEvents & FD_WRITE) && networkEvents.iErrorCode[FD_WRITE_BIT]) {
+                    Publish(request.id, ConnectionState::Failed, ConnectionPhase::Send,
+                        networkEvents.iErrorCode[FD_WRITE_BIT]);
+                    return;
+                }
+                if ((networkEvents.lNetworkEvents & FD_READ) && networkEvents.iErrorCode[FD_READ_BIT]) {
+                    const int error = networkEvents.iErrorCode[FD_READ_BIT];
+                    // 同一次接收失败可能同时带来FD_READ错误，已有待重试时不重复计数。
+                    if (!peerClosing && error != WSAECONNRESET
+                        && (receiveRetryTick != 0 || retryReceive())) continue;
+                    Publish(request.id, ConnectionState::Failed, ConnectionPhase::Receive, error);
+                    return;
                 }
             }
         }

@@ -580,11 +580,15 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
                 textData->text = record.text21;
             }
             auto* statusElementsWindow = currentWindow;
-            const std::int16_t status = *record.status;
+            const std::int16_t status = record.status ? *record.status : -1;
             auto* const statusDataElement = statusElementsWindow->FindElementById(NativeElementKey(textIndex + 4));
             if (statusDataElement) {
                 auto* const statusData = statusDataElement->data.text;
-                WindowMail_WriteContactStatus(*callbackWindow->ownerSession, record, statusData, status);
+                if (record.status) {
+                    WindowMail_WriteContactStatus(*callbackWindow->ownerSession, record, statusData, status);
+                } else {
+                    statusData->text.clear();
+                }
             }
             switch (business.valuesD67B40[6]) {
             case 0:
@@ -682,8 +686,11 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
         auto* const statusDataElement = currentWindow->FindElementById(NativeElementKey(textIndex + 1));
         if (statusDataElement) {
             auto* const statusData = statusDataElement->data.text;
-            const std::int16_t status = *record.status;
-            WindowMail_WriteContactStatus(*callbackWindow->ownerSession, record, statusData, status);
+            if (record.status) {
+                WindowMail_WriteContactStatus(*callbackWindow->ownerSession, record, statusData, *record.status);
+            } else {
+                statusData->text.clear();
+            }
         }
         switch (business.valuesD67B40[6]) {
         case 0:

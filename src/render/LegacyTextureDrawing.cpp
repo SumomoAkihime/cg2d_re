@@ -333,7 +333,7 @@ std::int32_t RenderLegacyImageTexture(
 std::int32_t RenderImageTexture(
     TextureSurface* const surface, const TextureRectangle& source,
     const TextureRectangle& destination, const std::uint8_t mixFlags, const std::uint32_t color,
-    const bool linearSampling)
+    const bool linearSampling, const TexturePass pass)
 {
     SDL_Surface* const input = GetTextureSdlSurface(surface);
     SDL_Surface* const back = GetCpuBackSdlSurface();
@@ -351,7 +351,7 @@ std::int32_t RenderImageTexture(
          static_cast<float>(destination[2]), static_cast<float>(destination[3])}, color,
         additive ? LegacyTextureBlend::One : LegacyTextureBlend::SourceAlpha,
         additive ? LegacyTextureBlend::One : LegacyTextureBlend::InverseSourceAlpha,
-        linearSampling) ? 0 : kNativeFailure;
+        linearSampling, pass) ? 0 : kNativeFailure;
 }
 
 // R08／GRT01：纯色三角形直接提交 GPU，保留调用方裁剪与顶点顺序。

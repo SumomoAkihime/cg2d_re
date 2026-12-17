@@ -53,7 +53,7 @@ void UpdateBattleAction170_412000(YobiAction* action); // 仅309=0后推进动�
 // 原函数：0x00412020。
 void UpdateBattleAction171_412020(YobiAction* action); // 自身及九附属槽淡入，完成后推进。
 // 原函数：0x004120F0。
-void UpdateBattleActions172_173_4120F0(YobiAction* action); // phase173减2，其余减3，完成尾保留附属8000位。
+void UpdateBattleActions172_173_4120F0(YobiAction* action); // phase173减2，其余减3，只有隔帧淡出分支保留挂件跳帧位。
 // 原函数：0x004121D0。
 void UpdateBattleAction174_4121D0(YobiAction* action); // 当前效果选择调色板，再推进效果/动作。
 // 原函数：0x00412210。

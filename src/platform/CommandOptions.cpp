@@ -238,6 +238,9 @@ void ConsumeAutoLoginCommandLine(network::CgConnection& connection, const std::u
         request.account = account;
         request.selectedServerIndex = std::bit_cast<std::int16_t>(
             static_cast<std::uint16_t>(serverIndex));
+        if (groupIndex != 0) {
+            login::SynchronizeLoginServerSelection(connection);
+        }
         request.autoLoginPending = true;
     }
     for (auto& value : values) {
@@ -272,6 +275,27 @@ bool ConsumeAutoLoginCharacterSlot(network::CgConnection& connection, const std:
     }
     VM_LIGHT_END
     return ret;
+}
+
+static void ParseWindowSizeOptions(const wchar_t* const commandLine)
+{
+    int width = 0;
+    int height = 0;
+    const wchar_t* option = std::wcsstr(commandLine, L"/width:");
+    if (option == nullptr) {
+        option = std::wcsstr(commandLine, L"/w:");
+    }
+    if (option != nullptr && std::swscanf(std::wcschr(option, L':') + 1, L"%d", &width) == 1) {
+        gWindowWidth = width;
+    }
+    option = std::wcsstr(commandLine, L"/height:");
+    if (option == nullptr) {
+        option = std::wcsstr(commandLine, L"/h:");
+    }
+    if (option != nullptr && std::swscanf(std::wcschr(option, L':') + 1, L"%d", &height) == 1) {
+        gWindowHeight = height;
+    }
+    m_log_iw(L"%d %d\n", width, height);
 }
 
 // 原 ParseCmdOpt@0x465F00；原参数见 doc/cg2d_command_options.md，A08扩展见ALM01 SPEC。
@@ -337,89 +361,10 @@ int ParseCommandOptions(network::CgConnection& connection)
         gRendererFlags |= 0x10;
     }
     connection.Owner().WorldScene().sceneType = 1;
-    const int result = ParseIpOptions_507C80(gCommandLine.c_str());
     ConsumeAutoLoginCommandLine(connection, 0);
+    // BinLoader 在创建窗口前按同一份启动尺寸选择资源组。
+    ParseWindowSizeOptions(gCommandLine.c_str());
     VM_LIGHT_END
-    return result;
-}
-
-// 原函数：0x00507C80。
-int ParseIpOptions_507C80(const wchar_t* const commandLine)
-{
-    login::gLoginServerRecords_D69798.fill({});
-
-    // 原 sscanf 的目标是入参栈槽；未匹配时保留其上一次 W32 内容。
-    int index = std::bit_cast<int>(
-        static_cast<std::uint32_t>(
-            reinterpret_cast<std::uintptr_t>(commandLine)));
-    const wchar_t* cursor = commandLine;
-    while (const wchar_t* const match = const_cast<wchar_t*>(std::wcsstr(cursor, L"IP:"))) {
-        const wchar_t* const number = match + 3;
-        const int parsed = std::swscanf(number, L"%d:", &index);
-        if (static_cast<std::uint32_t>(index)
-            >= login::gLoginServerRecords_D69798.size()) {
-            return parsed;
-        }
-
-        const wchar_t* address = number
-            + (index < 10 ? 2 : index <= 99 ? 3 : 4);
-        auto& record = login::gLoginServerRecords_D69798[static_cast<std::size_t>(index)];
-        // NTM01：IPv6必须使用[host%数字scope]:port；验证完成后才发布记录。
-        if (*address == L'[') {
-            const std::wstring_view token(address, std::wcscspn(address, L" \t"));
-            const auto close = token.find(L']');
-            if (close == token.npos || close <= 1 || close - 1 > 0x7F
-                || close + 2 >= token.size() || token[close + 1] != L':'
-                || token.substr(1, close - 1).find(L':') == token.npos
-                || token.substr(close + 2).find_first_not_of(L"0123456789") != token.npos
-                || token.size() - close - 2 > 0x3F) {
-                m_log_iw(L"[network] IPv6参数错误，格式应为IP:编号:[地址%%scope]:端口\n");
-                return -1;
-            }
-            std::uint32_t numericPort = 0;
-            for (const auto digit : token.substr(close + 2)) {
-                numericPort = numericPort * 10 + static_cast<std::uint32_t>(digit - L'0');
-                if (numericPort > 65535) {
-                    m_log_iw(L"[network] IPv6端口超出0..65535范围\n");
-                    return -1;
-                }
-            }
-            record.address.assign(token.substr(1, close - 1));
-            record.portText.assign(token.substr(close + 2));
-            record.available = 1;
-            ++login::gLoginServerGroupCounts_D9F2D4[static_cast<std::size_t>(index / 20)];
-            cursor = address + token.size();
-            continue;
-        }
-        const std::wstring_view token(address, std::wcscspn(address, L" \t"));
-        const auto separator = token.find(L':');
-        if (separator != token.npos && token.find(L':', separator + 1) != token.npos) {
-            m_log_iw(L"[network] IPv6地址必须用方括号包围\n");
-            return -1;
-        }
-        record.address.clear();
-        std::size_t addressLength = 0;
-        while (*address != '\0'
-            && *address != ':'
-            && addressLength < 0x7F) {
-            record.address.push_back(*address++);
-            ++addressLength;
-        }
-
-        const wchar_t* port = *address != L'\0' ? address + 1 : address;
-        record.portText.clear();
-        std::size_t portLength = 0;
-        while (*port != '\0'
-            && *port != ' '
-            && *port != '\t'
-            && portLength < 0x3F) {
-            record.portText.push_back(*port++);
-            ++portLength;
-        }
-        record.available = 1;
-        ++login::gLoginServerGroupCounts_D9F2D4[static_cast<std::size_t>(index / 20)];
-        cursor = port;
-    }
     return 0;
 }
 

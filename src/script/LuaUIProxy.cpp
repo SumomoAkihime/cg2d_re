@@ -1,4 +1,5 @@
 #include "cg/network/CgConnection.hpp"
+#include "cg/session/ClientHost.hpp"
 #include "LuaUI.hpp"
 #include <stdexcept>
 
@@ -142,6 +143,13 @@ bool LuaPushElementProperty(lua_State* L, ui::WindowElement& element, const char
     return PushProperty(L, element.properties, key);
 }
 bool LuaPushWindowProperty(lua_State* L, ui::WindowInstance& window, const char* key) {
+    if (!std::strcmp(key, "sessionId")) {
+        // 使用窗口 owner 的稳定身份，前台切换和列表前移不改变所属玩家。
+        for (const auto& entry : session::GetClientHost().Sessions()) {
+            if (&entry.session == window.ownerSession) { Push(L, entry.id); return true; }
+        }
+        lua_pushnil(L); return true;
+    }
     if (!std::strcmp(key, "category")) { Push(L, static_cast<int>(window.category)); return true; }
     if (auto* ref = WindowRef(window, key)) { if (*ref >= 0) EnsureLuaWindowBinding(L, window); PushRef(L, *ref); return true; }
     if (!std::strcmp(key, "elements")) { PushElements(L, window); return true; }
@@ -201,6 +209,7 @@ void LuaApplyWindowExtras(lua_State* L, int table, ui::WindowInstance& window) {
     while (lua_next(L, table)) {
         if (lua_type(L, -2) != LUA_TSTRING) throw std::runtime_error("property name must be a string");
         const auto* key = lua_tostring(L, -2);
+        if (!std::strcmp(key, "sessionId")) throw std::runtime_error("property is read-only");
         if (auto* ref = WindowRef(window, key)) {
             if (*ref >= 0 || !lua_isnil(L, -1)) EnsureLuaWindowBinding(L, window); SetRef(L, -1, *ref);
         } else if (!std::strcmp(key, "category")) {

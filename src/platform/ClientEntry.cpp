@@ -1,4 +1,7 @@
 #include "cg/session/ClientSession.hpp"
+#include "cg/network/CgConnection.hpp"
+#include "cg/scene/login/LoginRequest.hpp"
+#include "cg/scene/login/LoginScene.hpp"
 #include "../scene/login/LoginSavedState.hpp"
 #include "StartupNative.hpp"
 #include "cg/text/Encoding.hpp"
@@ -524,6 +527,16 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previousInstance, LPWSTR comma
         MessageBoxW(nullptr, L"MCP 管道参数无效。请仅提供一个 --mcp-pipe=NAME 独立参数。", L"确认", MB_OK | MB_ICONERROR);
         return 1;
     }
+    // SDL 包装现有 HWND 时再声明已晚；关闭游戏缩放时也要避免系统拉伸整窗。
+    const auto perMonitor = DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2;
+    const auto setProcessDpi = reinterpret_cast<decltype(&SetProcessDpiAwarenessContext)>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetProcessDpiAwarenessContext"));
+    if ((!setProcessDpi || !setProcessDpi(perMonitor))
+        && !AreDpiAwarenessContextsEqual(GetThreadDpiAwarenessContext(), perMonitor)
+        && !SetThreadDpiAwarenessContext(perMonitor)
+        && !SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE)) {
+        OutputDebugStringW(L"无法设置逐显示器 DPI 感知，沿用当前线程的 DPI 模式。\n");
+    }
     static_cast<void>(ReadTickCount64()); // CTM01：在入口建立统一启动计时基线。
 
     const ClientTimerResolution timerResolution;
@@ -577,6 +590,10 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE previousInstance, LPWSTR comma
         const ClientDiagnosticsConsole diagnosticsConsole(gCommandLine);
         if (cg::resource::BuildResourcePaths() != 0) {
             goto END;
+        }
+        // 首会话参数已消费，等 YAML 发布后再按保留的 W16 索引同步选服。
+        if (session.Connection().LoginRequests().autoLoginPending) {
+            cg::login::SynchronizeLoginServerSelection(session.Connection());
         }
         InitializeWindow(session);
         MainLoop(session, automationPipeName);

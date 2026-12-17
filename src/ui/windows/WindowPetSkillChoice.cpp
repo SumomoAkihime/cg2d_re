@@ -502,18 +502,14 @@ cg::yobi::YobiAction* WindowPetSkillChoice_OpenForget(session::ClientSession& se
     for (std::int32_t row = 0; row < 5; ++row) {
         static_cast<void>(input::ExtractGbkTextLine(npcLines[row + 1].text, buffer.data(), row, 21));
     }
-    for (std::int32_t row = 0; row < 15; ++row) {
+    for (std::int32_t row = 0; row < world::kSkillSlotCount; ++row) {
         const std::int32_t field = 4 + row * 3;
         char nameGbkBuffer[3072]{};
-    char* const name = nameGbkBuffer;
-        static_cast<void>(network::ExtractDelimitedField_52CED0(text, '|', field, 21, name));
-        input::UnescapeLegacyTextAndNotify_52D2F0(name);
-    npcLines[row + 10].text = cg::text::FromGbkWide(name);
-        std::wstring& destination = choice.names[row].text;
-        destination = cg::text::FromGbkWide(name);
-        const char first = name[0];
-        // 原分段字节复制已并入上面的UTF-16赋值。
-        if (first != '\0') {
+        static_cast<void>(network::ExtractDelimitedField_52CED0(text, '|', field, 21, nameGbkBuffer));
+        input::UnescapeLegacyTextAndNotify_52D2F0(nameGbkBuffer);
+        choice.names[row].text = cg::text::FromGbkWide(nameGbkBuffer);
+        npcLines[choice.forgetNameLineOffset + row].text = choice.names[row].text;
+        if (nameGbkBuffer[0] != '\0') {
             choice.firstValues[row] =
                 network::ParseDelimitedInteger_52CFA0(text, '|', field + 1);
             choice.secondValues[row] =
@@ -2003,6 +1999,9 @@ static std::int32_t WindowPetSkillChoice_Scroll(WindowInstance& callbackWindow, 
             if (indexedElement) {
                 choice.petScroll =
                     WindowScroll_ApplyWheel(indexedElement, position, count - 10, wheel);
+                if (choice.mode == 1 && choice.petScroll != position) {
+                    WindowPetSkillChoice_RefreshForgetRows(*callbackWindow.ownerSession, currentWindow, choice.petScroll, count);
+                }
             }
             break;
         }

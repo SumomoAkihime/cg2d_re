@@ -18,6 +18,11 @@ using TextureRectangle = std::array<std::int32_t, 4>;
 // 普通整图与索引图集共用同一套低 S16 坐标、翻转和屏幕裁剪规则。
 bool ClipIntegerTexture(std::int32_t x, std::int32_t y, TextureRectangle& source,
     std::uint8_t mixFlags, TextureRectangle& destination) noexcept;
+// 图像按原顺序合成；两套字形仅写各自的目标，避免重复叠字。
+enum class TexturePass { Scene, LogicalGlyph, DisplayGlyph };
+std::uint32_t BeginGpuText() noexcept;
+void DiscardGpuDisplayBack() noexcept;
+void CaptureGpuDisplayTemp() noexcept;
 
 // OPA01：原生贴图按设备门禁处理；模式1/2忽略整体Alpha、跳过加法效果，保留色键抠空。
 std::int32_t RenderLegacyImageTexture(
@@ -30,7 +35,7 @@ std::int32_t RenderLegacyImageTexture(
 std::int32_t RenderImageTexture(
     TextureSurface* surface, const TextureRectangle& source,
     const TextureRectangle& destination, std::uint8_t mixFlags, std::uint32_t color,
-    bool linearSampling = false);
+    bool linearSampling = false, TexturePass pass = TexturePass::Scene);
 
 // R08：纯色三角形的render私有顶点，同一三角形三点颜色相同。
 struct ColorVertex {
@@ -78,7 +83,7 @@ bool DrawGpuTexture(
     TextureSurface* surface, const std::array<float, 4>& source,
     const std::array<float, 4>& destination, std::uint32_t color,
     LegacyTextureBlend sourceBlend, LegacyTextureBlend destinationBlend,
-    bool linearSampling = false, double angle = 0.0, const TextureRectangle* clip = nullptr) noexcept;
+    bool linearSampling = false, TexturePass pass = TexturePass::Scene, double angle = 0.0, const TextureRectangle* clip = nullptr) noexcept;
 bool DrawGpuTriangles(std::span<const ColorVertex> vertices, const TextureRectangle& clip) noexcept;
 bool ClearGpuBack(std::uint32_t color) noexcept;
 bool SynchronizeBackToCpu() noexcept;

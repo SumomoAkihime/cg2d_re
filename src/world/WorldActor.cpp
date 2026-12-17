@@ -263,7 +263,8 @@ void ApplyWorldActorActionCommand_444410(
         return;
     case 70:
         if (option1 >= 0) {
-            if (payload->rideActor44 == nullptr) {
+            // 与本人上骑回包一致，不复用已标记死亡但尚未清槽的骑宠。
+            if (payload->rideActor44 == nullptr || payload->rideActor44->deathFlag != 0) {
                 cg::yobi::YobiAction* const ride = cg::yobi::NewYobiAction_404AE0(*action->ownerSession, 2, 0);
                 payload->rideActor44 = ride;
                 ride->callback = nullptr;

@@ -652,7 +652,7 @@ void DrawPngImageBatch(const PngImageBatch& batch)
             {static_cast<float>(batch.destination[0]), static_cast<float>(batch.destination[1]),
              static_cast<float>(batch.destination[2]), static_cast<float>(batch.destination[3])},
             batch.color, sourceBlend, destinationBlend,
-            true, batch.style.angle, batch.clipActive ? &batch.clip : nullptr));
+            true, TexturePass::Scene, batch.style.angle, batch.clipActive ? &batch.clip : nullptr));
         return;
     }
     static_cast<void>(RenderImageTexture(

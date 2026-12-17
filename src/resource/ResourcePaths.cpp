@@ -3,10 +3,13 @@
 #include "cg/resource/BinInput.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/resource/GraphicRead.hpp"
+#include "cg/render/Font.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/platform/LegacyWindow.hpp"
+#include "cg/scene/login/LoginScene.hpp"
 #include "cg/text/Encoding.hpp"
+#include "cg/Yobi/YobiRuntime.hpp"
 
 #include <yaml-cpp/yaml.h>
 
@@ -253,6 +256,10 @@ int BuildResourcePaths()
         if (BinPackStamp().empty()) {
             config = YAML::LoadFile("cgmsv.yml");
         }
+        const YAML::Node dpiScaling = config["DpiScaling"];
+        platform::gDpiScaling = !dpiScaling.IsDefined() || dpiScaling.as<bool>();
+        const YAML::Node anime4K = config["Anime4K"];
+        platform::gAnime4K = !anime4K.IsDefined() || anime4K.as<bool>();
         const YAML::Node sets = config["BinLoader"];
         if (!sets.IsSequence() || sets.size() == 0 || sets.size() > BinLoaderMaxGroups) {
             throw std::runtime_error("BinLoader requires 1-32 resource groups.");
@@ -291,6 +298,9 @@ int BuildResourcePaths()
                 set.coordinateInfo = text::FromUtf8Wide(entry["CoordinateInfo"].as<std::string>(""));
             }
         }
+        login::LoadLoginServerGroups(config);
+        render::SetFontConfiguration(config["Fonts"]);
+        yobi::SetBattleEffectConfiguration(config["EffectHook"]);
         for (std::size_t slot = 0; slot < BinLoaderMaxGroups; ++slot) {
             BinSet& set = gBinSets[slot];
             gGraphicPaths[slot] = set.graphic.data();
@@ -303,7 +313,7 @@ int BuildResourcePaths()
         gBinLoaderGroupCount = sets.size();
         VM_HARD2_END
     } catch (const std::exception& error) {
-        m_log_iw((L"cgmsv.yml 加载失败：" + text::FromLegacyDisplayWide(error.what())).c_str());
+        m_log_iw(L"cgmsv.yml 加载失败：%ls\n", text::FromLegacyDisplayWide(error.what()).c_str());
         return -1;
     }
     return 0;

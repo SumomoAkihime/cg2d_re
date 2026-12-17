@@ -4,7 +4,10 @@
 #include <string>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
+
+namespace YAML {
+class Node;
+}
 
 namespace cg::session {
 class ClientSession;
@@ -15,18 +18,39 @@ class CgConnection;
 
 namespace cg::login {
 
-// 原 0xD69798 的服务器记录；507C80生产，登录查询读取同一地址／端口文本。
-struct LoginServerRecord {
-    std::wstring address; // +00：最多127字节及NUL。
-    std::wstring portText; // +80：最多63字节及NUL，查询时由atoi解析。
-    std::uint8_t available; // +C0：地址及端口写完后发布。
+inline constexpr std::int32_t ServersPerPage = 10;
+inline constexpr std::int32_t ServersPerGroup = 2 * ServersPerPage;
+inline constexpr std::int32_t VisibleServerGroups = 25;
+
+struct ServerGraphic {
+    std::int32_t normal = 0;
+    std::int32_t hover = 0;
 };
 
+struct LoginServerGroup {
+    std::wstring name;
+    std::wstring guildStatusName;
+    ServerGraphic graphic;
+    bool hasSecondPage = false;
+};
 
-// 以下存储均被 LoginScene::Process 之外的原函数交叉引用，保持唯一公开定义。
-extern std::array<LoginServerRecord, 800> gLoginServerRecords_D69798; // 原 0xD69798，映像零填充。
-extern std::array<std::int32_t, 60> gLoginServerGroupCounts_D9F2D4;       // 原 0xD9F2D4，映像零填充。
+// 原 0xD69798 的服务器记录；SGC01 由工作目录配置一次发布。
+struct LoginServerRecord {
+    std::wstring address;
+    std::wstring portText;
+    std::uint8_t available = 0;
+    std::wstring name;
+    ServerGraphic graphic;
+};
+
+extern const std::array<LoginServerRecord, 800>& gLoginServerRecords_D69798;
+void LoadLoginServerGroups(const YAML::Node& config);
+const LoginServerGroup* FindLoginServerGroup(std::int32_t id) noexcept;
+bool IsLoginServerAvailable(std::int32_t index) noexcept;
 extern std::wstring gExecutableDigest;       // 原DA3A1C，可执行文件摘要／NLD01第1文本，映像零填充。
+
+// 自动登录按已发布的服务器索引补齐分类、分页、高亮及所属会话按钮图号。
+void SynchronizeLoginServerSelection(network::CgConnection& connection);
 
 // 原 LoginScene::Process@0x45FEA0。
 std::int32_t ProcessScene_45FEA0(session::ClientSession& session);

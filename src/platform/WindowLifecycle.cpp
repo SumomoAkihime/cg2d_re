@@ -1,5 +1,4 @@
 #include "cg/platform/Startup.hpp"
-#include "cg/core/m_log.hpp"
 #include "cg/ui/WindowRuntime.hpp"
 #include "cg/text/Encoding.hpp"
 #include "cg/platform/LegacyWindow.hpp"
@@ -21,7 +20,6 @@
 
 #include <algorithm>
 #include <cstring>
-#include <cwchar>
 #include <deque>
 #include <iterator>
 #include <string>
@@ -35,6 +33,17 @@ namespace cg::platform {
 // 消息分发只标脏，避免从窗口回调重入正在工作的 SDL 呈现器。
 static bool gWindowRepaintPending = false;
 static std::uint64_t gCaptionRevision = 1;
+static UINT gAppliedWindowDpi = 0;
+
+static RECT SessionOuterRect(const UINT dpi) noexcept
+{
+    const SIZE game = SessionGameSize(dpi);
+    RECT rectangle {0, 0, game.cx, game.cy};
+    AdjustSessionWindowRect(rectangle, dpi);
+    return rectangle;
+}
+
+static void ApplyWindowDpi(HWND window, UINT dpi, const RECT* suggested);
 
 // 原465A30：改变系统桌面背景色；原颜色由启动链保存，ShutdownClient_457A40末尾恢复。
 int SetWindowedDesktopColor()
@@ -47,37 +56,18 @@ int SetWindowedDesktopColor()
 // 原 WndInit@0x4669F0；WO01固定窗口模式，保留创建及已有窗口的处理。
 int InitializeWindow(session::ClientSession& session)
 {
-    // R02：首次 WndInit 前解析原进程参数；重建窗口复用已经发布的布局。
+    // 首次创建窗口时应用已解析的尺寸，重建窗口复用布局。
     static bool layoutInitialized = false;
     if (!layoutInitialized) {
-        const wchar_t* const commandLine = gCommandLine.c_str();
-        int width = 0;
-        int height = 0;
-        const wchar_t* option = std::wcsstr(commandLine, L"/width:");
-        if (option == nullptr) {
-            option = std::wcsstr(commandLine, L"/w:");
-        }
-        if (option != nullptr && std::swscanf(std::wcschr(option, L':') + 1, L"%d", &width) == 1) {
-            gWindowWidth = width;
-        }
-        option = std::wcsstr(commandLine, L"/height:");
-        if (option == nullptr) {
-            option = std::wcsstr(commandLine, L"/h:");
-        }
-        if (option != nullptr && std::swscanf(std::wcschr(option, L':') + 1, L"%d", &height) == 1) {
-            gWindowHeight = height;
-        }
         ui::InitializeWindowLayout(session);
-        m_log_iw(L"%d %d\n", width, height);
         layoutInitialized = true;
     }
     world::CenterBattleLayoutToWindow(session);
     const DWORD style = 0x00CA0000;
-    RECT rect;
     SetWindowedDesktopColor();
-    SetRect(&rect, 0, 0, gWindowWidth, gWindowHeight);
-    AdjustSessionWindowRect(rect, gLegacyWindow != 0
-        ? GetDpiForWindow(reinterpret_cast<HWND>(gLegacyWindow)) : GetDpiForSystem());
+    const UINT dpi = gLegacyWindow != 0
+        ? GetDpiForWindow(reinterpret_cast<HWND>(gLegacyWindow)) : GetDpiForSystem();
+    const RECT rect = SessionOuterRect(dpi);
 
     if (gLegacyWindow) {
         // GWL_STYLE 的值仍是 32 位 LONG，不是需要 Ptr 宽化的窗口指针字段。
@@ -93,6 +83,13 @@ int InitializeWindow(session::ClientSession& session)
             gStartX, gStartY, rect.right - rect.left, rect.bottom - rect.top,
             nullptr, nullptr, reinterpret_cast<HINSTANCE>(gInstance), nullptr);
         gLegacyWindow = reinterpret_cast<std::uintptr_t>(window);
+    }
+
+    const HWND created = reinterpret_cast<HWND>(gLegacyWindow);
+    if (created != nullptr) {
+        gAppliedWindowDpi = dpi;
+        const UINT actualDpi = GetDpiForWindow(created);
+        if (actualDpi != 0 && actualDpi != dpi) ApplyWindowDpi(created, actualDpi, nullptr);
     }
 
     // 原 0x466B56 的公共尾部；已有窗口也必须再次 ShowWindow。
@@ -115,6 +112,12 @@ int PumpWindowMessages()
             TranslateMessage(&message);
         }
         DispatchMessageW(&message);
+    }
+    // SDL 3.4.8 的外部窗口过程可能直接消费 WM_DPICHANGED。
+    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    if (window != nullptr && !IsIconic(window)) {
+        const UINT dpi = GetDpiForWindow(window);
+        if (dpi != 0 && dpi != gAppliedWindowDpi) ApplyWindowDpi(window, dpi, nullptr);
     }
     if (std::exchange(gWindowRepaintPending, false)) {
         render::RepaintSessionWindow();
@@ -421,12 +424,14 @@ static bool DrawCaption(HWND window, SDL_Renderer* renderer, SessionCaptionAsset
     return assets.DrawIconTexture(renderer, reinterpret_cast<HMODULE>(gInstance), layout.icon);
 }
 
-static void Queue(const Command command)
+static bool Queue(const Command command)
 {
     try {
         gCommands.push_back(command);
+        return true;
     } catch (...) {
         ShowWideMessage(L"无法提交会话操作。", L"确认", MB_OK | MB_ICONERROR);
+        return false;
     }
 }
 
@@ -608,6 +613,35 @@ static void ChangeTabPage(HWND window, const bool forward)
 
 } // namespace session_window_detail
 
+UINT SessionGameDpi(HWND window) noexcept
+{
+    return gDpiScaling ? session_window_detail::WindowDpi(window) : USER_DEFAULT_SCREEN_DPI;
+}
+
+SIZE SessionGameSize(const UINT windowDpi) noexcept
+{
+    if (!gDpiScaling) return {gWindowWidth, gWindowHeight};
+    return {session_window_detail::Scale(gWindowWidth, windowDpi),
+            session_window_detail::Scale(gWindowHeight, windowDpi)};
+}
+
+static void ApplyWindowDpi(HWND window, const UINT dpi, const RECT* suggested)
+{
+    using namespace session_window_detail;
+    HideTooltip();
+    const RECT rect = SessionOuterRect(dpi);
+    const UINT flags = SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED;
+    if (SetWindowPos(window, nullptr, suggested ? suggested->left : 0, suggested ? suggested->top : 0,
+            rect.right - rect.left, rect.bottom - rect.top, suggested ? flags : flags | SWP_NOMOVE)) {
+        gAppliedWindowDpi = dpi;
+        if (gDragging) {
+            GetWindowRect(window, &gDragWindow);
+            GetCursorPos(&gDragStart);
+        }
+        RefreshCaptionEntries(window, true);
+    }
+}
+
 void AdjustSessionWindowRect(RECT& rectangle, const UINT dpi) noexcept
 {
     const int border = std::max(1, session_window_detail::Scale(1, dpi));
@@ -711,24 +745,15 @@ bool HandleSessionWindowMessage(HWND window, const UINT message, const WPARAM wP
         return true;
     }
     case WM_GETMINMAXINFO: {
-        RECT rectangle {0, 0, gWindowWidth, gWindowHeight};
-        AdjustSessionWindowRect(rectangle, WindowDpi(window));
+        const RECT rectangle = SessionOuterRect(WindowDpi(window));
         auto& limits = *reinterpret_cast<MINMAXINFO*>(lParam);
         limits.ptMinTrackSize = {rectangle.right - rectangle.left, rectangle.bottom - rectangle.top};
         limits.ptMaxTrackSize = limits.ptMinTrackSize;
         return true;
     }
-    case WM_DPICHANGED: {
-        HideTooltip();
-        RECT rectangle {0, 0, gWindowWidth, gWindowHeight};
-        AdjustSessionWindowRect(rectangle, LOWORD(wParam));
-        const auto& suggested = *reinterpret_cast<const RECT*>(lParam);
-        SetWindowPos(window, nullptr, suggested.left, suggested.top,
-            rectangle.right - rectangle.left, rectangle.bottom - rectangle.top,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
-        RefreshCaptionEntries(window, true);
+    case WM_DPICHANGED:
+        ApplyWindowDpi(window, LOWORD(wParam), reinterpret_cast<const RECT*>(lParam));
         return true;
-    }
     case WM_ACTIVATE:
         if (LOWORD(wParam) == WA_INACTIVE) {
             HideTooltip();
@@ -897,12 +922,26 @@ bool HandleSessionWindowMessage(HWND window, const UINT message, const WPARAM wP
     }
 }
 
+bool RequestSessionActivation(const std::uint64_t sessionId)
+{
+    using namespace session_window_detail;
+    for (auto& entry : session::GetClientHost().Sessions()) {
+        if (entry.id != sessionId) continue;
+        if (!entry.initialized || entry.session.Lua().shuttingDown) return false;
+        // 不略过当前项：队列中先前的选择可能在本请求之前切往其他会话。
+        return Queue({CommandKind::Select, sessionId});
+    }
+    return false;
+}
+
 bool ProcessSessionWindowCommands()
 {
     using namespace session_window_detail;
     auto& host = session::GetClientHost();
     const bool hadCommands = !gCommands.empty();
-    while (!gCommands.empty()) {
+    // 激活事件回调可以再次请求切换；新请求留到下一帧，避免同帧反复派发。
+    const auto commandCount = gCommands.size();
+    for (std::size_t i = 0; i < commandCount && !gCommands.empty(); ++i) {
         const Command command = gCommands.front();
         gCommands.pop_front();
         if (command.kind == CommandKind::New) {

@@ -1,6 +1,9 @@
 #include "LuaInternal.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/session/ClientSession.hpp"
+#include "cg/session/ClientHost.hpp"
+#include "cg/scene/login/LoginRequest.hpp"
+#include "../platform/SessionWindow.hpp"
 #include "../Yobi/battle_base.hpp"
 #include "cg/world/SceneState.hpp"
 #include "../world/BattleState.hpp"
@@ -9,14 +12,21 @@
 
 namespace cg::script {
 
-// L01：固定业务槽引用，每次取字段重读owner；不保留已释放战斗对象地址。
+// L01：固定业务槽引用；跨会话只保存稳定ID，每次取字段重查owner。
 enum class DataKind { Player, Item, Pet, Skill, Technique, PetTechnique, Battle };
-struct DataRef { DataKind kind; int index; int subIndex; };
+struct DataRef {
+    DataKind kind;
+    int index;
+    int subIndex;
+    std::uint64_t sessionId; // 0仅供原回调使用，绑定当前VM所属会话。
+    bool allItems;
+};
 static const char* const dataNames[] = {"PlayerDataVal", "InvItemData", "PetData", "SkillData", "TechData", "PetTechData", "BattleEntry"};
-static void PushData(lua_State* L, DataKind kind, int index = 0, int subIndex = 0)
+static void PushData(lua_State* L, DataKind kind, int index = 0, int subIndex = 0,
+    std::uint64_t sessionId = 0, bool allItems = false)
 {
     auto* ref = static_cast<DataRef*>(lua_newuserdata(L, sizeof(DataRef)));
-    *ref = {kind, index, subIndex};
+    *ref = {kind, index, subIndex, sessionId, allItems};
     luaL_setmetatable(L, dataNames[static_cast<int>(kind)]);
 }
 void PushPlayer(lua_State* L) { PushData(L, DataKind::Player); }
@@ -25,9 +35,9 @@ void PushBattleEntry(lua_State* L, int slot)
     if (slot < 0 || slot >= 20 || !GetLuaConnection(L).Owner().WorldScene().battle.entries[slot]) { lua_pushnil(L); return; }
     PushData(L, DataKind::Battle, slot);
 }
-static int ReadItem(lua_State* L, int index, std::string_view key)
+static int ReadItem(lua_State* L, session::ClientSession& session, int index, std::string_view key)
 {
-    const auto& p = GetLuaConnection(L).Owner().WorldScene().playerItems[index];
+    const auto& p = session.WorldScene().playerItems[index];
     if (key == "use") { Push(L, (p.used != 0)); return 1; }
     if (key == "name") { Push(L, p.name); return 1; }
     if (key == "memo") { Push(L, p.memo); return 1; }
@@ -46,9 +56,30 @@ static int ReadItem(lua_State* L, int index, std::string_view key)
     if (key == "hasDesc") { Push(L, (p.hasDescription != 0)); return 1; }
     lua_pushnil(L); return 1;
 }
-static int ReadPlayer(lua_State* L, std::string_view key, bool allItems)
+static int ReadPlayer(lua_State* L, session::ClientSession& session, std::uint64_t sessionId, std::string_view key, bool allItems)
 {
-    auto& p = (*GetLuaConnection(L).Owner().WorldScene().player);
+    if (key == "isActive") { Push(L, session::GetClientHost().CurrentSession() == &session); return 1; }
+    if (key == "sessionId") {
+        // 自动战斗参数的内部 ID 为 0，公开字段始终取真实宿主身份。
+        for (const auto& entry : session::GetClientHost().Sessions()) {
+            if (&entry.session == &session) { Push(L, entry.id); return 1; }
+        }
+        lua_pushnil(L); return 1;
+    }
+    const auto& login = session.Connection().LoginRequests();
+    if (key == "account") { Push(L, login.account); return 1; }
+    if (key == "charSide") { Push(L, login.selectedCharacterIndex); return 1; }
+    if (key == "serverIndex") { Push(L, login.selectedServerIndex); return 1; }
+    if (key == "isLogin") {
+        // 9为地图、10为战斗；账号验证或旧登录回复不能代表角色仍在游戏内。
+        const auto sceneType = session.WorldScene().sceneType;
+        Push(L, (sceneType == 9 || sceneType == 10)
+            && session.Connection().IoEnabled() && !session.Disconnected());
+        return 1;
+    }
+    if (key == "sceneType") { Push(L, session.WorldScene().sceneType); return 1; }
+    if (key == "sceneState") { Push(L, session.WorldScene().sceneState); return 1; }
+    auto& p = (*session.WorldScene().player);
     if (key == "tribeType") { Push(L, p.value00); return 1; }
     if (key == "lv") { Push(L, p.level); return 1; }
     if (key == "rebirth") { Push(L, p.value08); return 1; }
@@ -93,12 +124,12 @@ static int ReadPlayer(lua_State* L, std::string_view key, bool allItems)
     if (key == "poolGoldLimit") { Push(L, p.values15BD0[1]); return 1; }
     if (key == "poolGoldLimit2") { Push(L, p.values15BD0[2]); return 1; }
     if (key == "isInjury") { Push(L, ((p.flags18C & 0x10000u) != 0)); return 1; }
-    if (key == "position") { Push(L, GetLuaConnection(L).Owner().WorldScene().battle.currentPosition); return 1; }
-    if (key == "surprisal") { Push(L, (GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 3u)); return 1; }
-    if (key == "mapX") { Push(L, GetLuaConnection(L).Owner().WorldScene().map.crypt->playerX); return 1; }
-    if (key == "mapY") { Push(L, GetLuaConnection(L).Owner().WorldScene().map.crypt->playerY); return 1; }
-    if (key == "mapId") { Push(L, GetLuaConnection(L).Owner().WorldScene().map.mapId); return 1; }
-    if (key == "floor") { Push(L, static_cast<int>(GetLuaConnection(L).Owner().WorldScene().map.floor)); return 1; }
+    if (key == "position") { Push(L, session.WorldScene().battle.currentPosition); return 1; }
+    if (key == "surprisal") { Push(L, (session.WorldScene().battle.playerFlags & 3u)); return 1; }
+    if (key == "mapX") { Push(L, session.WorldScene().map.crypt->playerX); return 1; }
+    if (key == "mapY") { Push(L, session.WorldScene().map.crypt->playerY); return 1; }
+    if (key == "mapId") { Push(L, session.WorldScene().map.mapId); return 1; }
+    if (key == "floor") { Push(L, static_cast<int>(session.WorldScene().map.floor)); return 1; }
     if (key == "vit") { Push(L, p.values78[0]); return 1; }
     if (key == "str") { Push(L, p.values78[1]); return 1; }
     if (key == "tough") { Push(L, p.values78[2]); return 1; }
@@ -123,21 +154,21 @@ static int ReadPlayer(lua_State* L, std::string_view key, bool allItems)
     if (key == "counter") { Push(L, p.valuesD4[1]); return 1; }
     if (key == "hitrate") { Push(L, p.valuesD4[2]); return 1; }
     if (key == "avoid") { Push(L, p.valuesD4[3]); return 1; }
-    if (key == "disableAct1") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 4u) != 0)); return 1; }
-    if (key == "disableAct2") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 16u) != 0)); return 1; }
-    if (key == "disablePetAct1") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 8u) != 0)); return 1; }
-    if (key == "disablePetAct2") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 131072u) != 0)); return 1; }
-    if (key == "hasPet") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 32u) != 0)); return 1; }
-    if (key == "weaponDirect") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 128u) != 0)); return 1; }
-    if (key == "weaponBow") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 256u) != 0)); return 1; }
-    if (key == "weaponBoomerang") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 512u) != 0)); return 1; }
-    if (key == "weaponKnife") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 1024u) != 0)); return 1; }
-    if (key == "petRide") { Push(L, ((GetLuaConnection(L).Owner().WorldScene().battle.playerFlags & 65536u) != 0)); return 1; }
+    if (key == "disableAct1") { Push(L, ((session.WorldScene().battle.playerFlags & 4u) != 0)); return 1; }
+    if (key == "disableAct2") { Push(L, ((session.WorldScene().battle.playerFlags & 16u) != 0)); return 1; }
+    if (key == "disablePetAct1") { Push(L, ((session.WorldScene().battle.playerFlags & 8u) != 0)); return 1; }
+    if (key == "disablePetAct2") { Push(L, ((session.WorldScene().battle.playerFlags & 131072u) != 0)); return 1; }
+    if (key == "hasPet") { Push(L, ((session.WorldScene().battle.playerFlags & 32u) != 0)); return 1; }
+    if (key == "weaponDirect") { Push(L, ((session.WorldScene().battle.playerFlags & 128u) != 0)); return 1; }
+    if (key == "weaponBow") { Push(L, ((session.WorldScene().battle.playerFlags & 256u) != 0)); return 1; }
+    if (key == "weaponBoomerang") { Push(L, ((session.WorldScene().battle.playerFlags & 512u) != 0)); return 1; }
+    if (key == "weaponKnife") { Push(L, ((session.WorldScene().battle.playerFlags & 1024u) != 0)); return 1; }
+    if (key == "petRide") { Push(L, ((session.WorldScene().battle.playerFlags & 65536u) != 0)); return 1; }
     if (key == "skillList") {
         lua_createtable(L, cg::world::kSkillSlotCount, 0);
         for (int i = 0; i < cg::world::kSkillSlotCount; ++i) {
-            const auto& pair = GetLuaConnection(L).Owner().WorldScene().playerSkills.pairs[i];
-            if (pair.used) PushData(L, DataKind::Skill, pair.index); else lua_pushnil(L);
+            const auto& pair = session.WorldScene().playerSkills.pairs[i];
+            if (pair.used) PushData(L, DataKind::Skill, pair.index, 0, sessionId); else lua_pushnil(L);
             lua_rawseti(L, -2, i + 1);
         }
         return 1;
@@ -145,7 +176,7 @@ static int ReadPlayer(lua_State* L, std::string_view key, bool allItems)
     if (key == "petList") {
         lua_createtable(L, 5, 0);
         for (int i = 0; i < 5; ++i) {
-            if ((*GetLuaConnection(L).Owner().WorldScene().petRecords)[i].used) PushData(L, DataKind::Pet, i); else lua_pushnil(L);
+            if ((*session.WorldScene().petRecords)[i].used) PushData(L, DataKind::Pet, i, 0, sessionId); else lua_pushnil(L);
             lua_rawseti(L, -2, i + 1);
         }
         return 1;
@@ -157,18 +188,18 @@ static int ReadPlayer(lua_State* L, std::string_view key, bool allItems)
                 // UI接口返回含空槽的值快照，战斗接口返回实时userdata。
                 lua_newtable(L);
                 for (const char* field : {"use","name","memo","desc","descLine","color","imageNo","lv","itemId","count","itemType","canUseInField","battleUseFlag","target","flag","hasDesc"}) {
-                    ReadItem(L, i, field); lua_setfield(L, -2, field);
+                    ReadItem(L, session, i, field); lua_setfield(L, -2, field);
                 }
-            } else if (GetLuaConnection(L).Owner().WorldScene().playerItems[i].used) PushData(L, DataKind::Item, i); else lua_pushnil(L);
+            } else if (session.WorldScene().playerItems[i].used) PushData(L, DataKind::Item, i, 0, sessionId); else lua_pushnil(L);
             lua_rawseti(L, -2, i + 1);
         }
         return 1;
     }
     lua_pushnil(L); return 1;
 }
-static int ReadPet(lua_State* L, int index, std::string_view key)
+static int ReadPet(lua_State* L, session::ClientSession& session, std::uint64_t sessionId, int index, std::string_view key)
 {
-    auto& p = (*GetLuaConnection(L).Owner().WorldScene().petRecords)[index];
+    auto& p = (*session.WorldScene().petRecords)[index];
     if (key == "use") { Push(L, (p.used != 0)); return 1; }
     if (key == "lv") { Push(L, p.value08); return 1; }
     if (key == "name") { Push(L, p.name6AC); return 1; }
@@ -189,16 +220,16 @@ static int ReadPet(lua_State* L, int index, std::string_view key)
         lua_createtable(L, cg::world::kPetTechniqueSlotCount, 0);
         for (int i = 0; i < cg::world::kPetTechniqueSlotCount; ++i) {
             const auto& pair = p.techniquePairs650[i];
-            if (pair.used) PushData(L, DataKind::PetTechnique, index, pair.index); else lua_pushnil(L);
+            if (pair.used) PushData(L, DataKind::PetTechnique, index, pair.index, sessionId); else lua_pushnil(L);
             lua_rawseti(L, -2, i + 1);
         }
         return 1;
     }
     lua_pushnil(L); return 1;
 }
-static int ReadSkill(lua_State* L, int index, std::string_view key)
+static int ReadSkill(lua_State* L, session::ClientSession& session, std::uint64_t sessionId, int index, std::string_view key)
 {
-    const auto& p = GetLuaConnection(L).Owner().WorldScene().playerSkills.skills[index];
+    const auto& p = session.WorldScene().playerSkills.skills[index];
     if (key == "lv") { Push(L, p.level); return 1; }
     if (key == "name") { Push(L, p.name); return 1; }
     if (key == "exp") { Push(L, p.experience); return 1; }
@@ -211,22 +242,22 @@ static int ReadSkill(lua_State* L, int index, std::string_view key)
     if (key == "index") { Push(L, index); return 1; }
     if (key == "canUse") {
         bool used = false;
-        for (const auto& pair : GetLuaConnection(L).Owner().WorldScene().playerSkills.pairs) if (pair.used && pair.index == index) used = true;
-        Push(L, used && (GetLuaConnection(L).Owner().WorldScene().battle.skillFlags & (1u << index)) != 0); return 1;
+        for (const auto& pair : session.WorldScene().playerSkills.pairs) if (pair.used && pair.index == index) used = true;
+        Push(L, used && (session.WorldScene().battle.skillFlags & (1u << index)) != 0); return 1;
     }
     if (key == "techList") {
         lua_createtable(L, cg::world::kTechniqueSlotCount, 0);
         for (int i = 0; i < cg::world::kTechniqueSlotCount; ++i) {
-            if (p.techniques3C[i].used88) PushData(L, DataKind::Technique, index, i); else lua_pushnil(L);
+            if (p.techniques3C[i].used88) PushData(L, DataKind::Technique, index, i, sessionId); else lua_pushnil(L);
             lua_rawseti(L, -2, i + 1);
         }
         return 1;
     }
     lua_pushnil(L); return 1;
 }
-static int ReadTechnique(lua_State* L, int index, int sub, std::string_view key)
+static int ReadTechnique(lua_State* L, session::ClientSession& session, int index, int sub, std::string_view key)
 {
-    const auto& p = GetLuaConnection(L).Owner().WorldScene().playerSkills.skills[index].techniques3C[sub];
+    const auto& p = session.WorldScene().playerSkills.skills[index].techniques3C[sub];
     if (key == "reqLv") { Push(L, p.value90); return 1; }
     if (key == "field") { Push(L, p.value80); return 1; }
     if (key == "name") { Push(L, p.name); return 1; }
@@ -237,9 +268,9 @@ static int ReadTechnique(lua_State* L, int index, int sub, std::string_view key)
     if (key == "fp") { Push(L, p.value7C); return 1; }
     lua_pushnil(L); return 1;
 }
-static int ReadPetTechnique(lua_State* L, int index, int sub, std::string_view key)
+static int ReadPetTechnique(lua_State* L, session::ClientSession& session, int index, int sub, std::string_view key)
 {
-    const auto& pet = (*GetLuaConnection(L).Owner().WorldScene().petRecords)[index];
+    const auto& pet = (*session.WorldScene().petRecords)[index];
     const auto& p = pet.techniquesD8[sub];
     if (key == "use") { Push(L, (p.used != 0)); return 1; }
     if (key == "name") { Push(L, p.name); return 1; }
@@ -249,13 +280,13 @@ static int ReadPetTechnique(lua_State* L, int index, int sub, std::string_view k
     if (key == "seqNo") { Push(L, p.sequence); return 1; }
     if (key == "field") { Push(L, p.field); return 1; }
     if (key == "target") { Push(L, p.target); return 1; }
-    if (key == "canUse") { Push(L, (pet.used && (GetLuaConnection(L).Owner().WorldScene().battle.petSkillFlags & (1u << sub)) != 0)); return 1; }
+    if (key == "canUse") { Push(L, (pet.used && (session.WorldScene().battle.petSkillFlags & (1u << sub)) != 0)); return 1; }
     if (key == "index") { Push(L, (pet.used ? sub : -1)); return 1; }
     lua_pushnil(L); return 1;
 }
-static int ReadBattle(lua_State* L, int index, std::string_view key)
+static int ReadBattle(lua_State* L, session::ClientSession& session, int index, std::string_view key)
 {
-    auto* p = GetLuaConnection(L).Owner().WorldScene().battle.entries[index];
+    auto* p = session.WorldScene().battle.entries[index];
     if (!p) { lua_pushnil(L); return 1; }
     if (key == "battlePos") { Push(L, p->value1D4); return 1; }
     if (key == "lv") { Push(L, p->field1D0); return 1; }
@@ -279,28 +310,100 @@ static int ReadBattle(lua_State* L, int index, std::string_view key)
     if (key == "isForget") { Push(L, ((payload->flagsFDC & cg::yobi::detail::BattleActorFlag_Forget) != 0)); return 1; }
     lua_pushnil(L); return 1;
 }
+static bool CanReadPlayer(session::ClientSession& session)
+{
+    const auto& world = session.WorldScene();
+    return !session.Lua().shuttingDown && world.player && world.petRecords && world.map.crypt;
+}
+static int PlayerActiveSession(lua_State* L)
+{
+    const auto* ref = static_cast<DataRef*>(luaL_checkudata(L, 1, dataNames[static_cast<int>(DataKind::Player)]));
+    auto id = ref->sessionId;
+    if (id == 0) {
+        // 自动战斗参数绑定调用 VM 的连接，不以当前前台会话替代。
+        const auto& owner = GetLuaConnection(L).Owner();
+        for (const auto& entry : session::GetClientHost().Sessions()) {
+            if (&entry.session == &owner) { id = entry.id; break; }
+        }
+    }
+    lua_pushboolean(L, platform::RequestSessionActivation(id));
+    return 1;
+}
 static int DataIndex(lua_State* L)
 {
     const auto kind = static_cast<DataKind>(lua_tointeger(L, lua_upvalueindex(1)));
     const auto* ref = static_cast<DataRef*>(luaL_checkudata(L, 1, dataNames[static_cast<int>(kind)]));
     const char* name = lua_tostring(L, 2);
     if (!name) { lua_pushnil(L); return 1; }
+    // 方法不依赖玩家数据就绪；已关闭对象仍可调用并得到false。
+    if (kind == DataKind::Player && std::string_view(name) == "ActiveSession") {
+        lua_pushcfunction(L, SafeLuaCall<PlayerActiveSession>); return 1;
+    }
+    auto* owner = ref->sessionId == 0 ? &GetLuaConnection(L).Owner()
+        : session::GetClientHost().FindSession(ref->sessionId);
+    if (!owner || !CanReadPlayer(*owner)) { lua_pushnil(L); return 1; }
     switch (kind) {
-    case DataKind::Player: return ReadPlayer(L, name, false);
-    case DataKind::Item: return ReadItem(L, ref->index, name);
-    case DataKind::Pet: return ReadPet(L, ref->index, name);
-    case DataKind::Skill: return ReadSkill(L, ref->index, name);
-    case DataKind::Technique: return ReadTechnique(L, ref->index, ref->subIndex, name);
-    case DataKind::PetTechnique: return ReadPetTechnique(L, ref->index, ref->subIndex, name);
-    case DataKind::Battle: return ReadBattle(L, ref->index, name);
+    case DataKind::Player: return ReadPlayer(L, *owner, ref->sessionId, name, ref->allItems);
+    case DataKind::Item: return ReadItem(L, *owner, ref->index, name);
+    case DataKind::Pet: return ReadPet(L, *owner, ref->sessionId, ref->index, name);
+    case DataKind::Skill: return ReadSkill(L, *owner, ref->sessionId, ref->index, name);
+    case DataKind::Technique: return ReadTechnique(L, *owner, ref->index, ref->subIndex, name);
+    case DataKind::PetTechnique: return ReadPetTechnique(L, *owner, ref->index, ref->subIndex, name);
+    case DataKind::Battle: return ReadBattle(L, *owner, ref->index, name);
+    }
+    lua_pushnil(L); return 1;
+}
+static int PlayerGetByIndex(lua_State* L)
+{
+    const lua_Number index = luaL_checknumber(L, 1);
+    auto& host = session::GetClientHost();
+    if (!(index >= 1 && index <= static_cast<lua_Number>(host.SessionCount()))) {
+        lua_pushnil(L); return 1;
+    }
+    const auto ordinal = static_cast<std::size_t>(index);
+    if (static_cast<lua_Number>(ordinal) != index) { lua_pushnil(L); return 1; }
+    std::size_t current = 0;
+    for (auto& entry : host.Sessions()) {
+        if (++current != ordinal) continue;
+        if (CanReadPlayer(entry.session)) PushData(L, DataKind::Player, 0, 0, entry.id, true);
+        else lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnil(L); return 1;
+}
+static int PlayerGetBySessionId(lua_State* L)
+{
+    const lua_Number id = luaL_checknumber(L, 1);
+    for (auto& entry : session::GetClientHost().Sessions()) {
+        if (static_cast<lua_Number>(entry.id) != id) continue;
+        if (CanReadPlayer(entry.session)) PushData(L, DataKind::Player, 0, 0, entry.id, true);
+        else lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnil(L); return 1;
+}
+static int PlayerGetByAccount(lua_State* L)
+{
+    std::size_t length = 0;
+    const char* bytes = luaL_checklstring(L, 1, &length);
+    const auto account = text::FromGbkWide(std::string_view(bytes, length));
+    if (!account.empty()) {
+        for (auto& entry : session::GetClientHost().Sessions()) {
+            if (CanReadPlayer(entry.session) && entry.session.Connection().LoginRequests().account == account) {
+                PushData(L, DataKind::Player, 0, 0, entry.id, true);
+                return 1;
+            }
+        }
     }
     lua_pushnil(L); return 1;
 }
 static int PlayerIndex(lua_State* L)
 {
     const char* key = lua_tostring(L, 2);
-    if (!key) { lua_pushnil(L); return 1; }
-    return ReadPlayer(L, key, true);
+    if (key && std::string_view(key) == "SessionCount") {
+        Push(L, session::GetClientHost().SessionCount()); return 1;
+    }
+    lua_pushnil(L); return 1;
 }
 static int DataToString(lua_State* L)
 {
@@ -317,7 +420,11 @@ void RegisterLuaData(lua_State* L)
         lua_pushinteger(L, i); lua_pushcclosure(L, DataToString, 1); lua_setfield(L, -2, "__tostring");
         lua_pop(L, 1);
     }
-    lua_newtable(L); lua_newtable(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, SafeLuaCall<PlayerGetByAccount>); lua_setfield(L, -2, "GetByAccount");
+    lua_pushcfunction(L, SafeLuaCall<PlayerGetByIndex>); lua_setfield(L, -2, "GetByIndex");
+    lua_pushcfunction(L, SafeLuaCall<PlayerGetBySessionId>); lua_setfield(L, -2, "GetBySessionId");
+    lua_newtable(L);
     lua_pushcfunction(L, SafeLuaCall<PlayerIndex>); lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2); lua_setglobal(L, "Player");
 }

@@ -1434,10 +1434,13 @@ bool ClientHost::SelectSession(const std::uint64_t id) noexcept
         if (it->id != id) continue;
         if (it == current_) return true;
         if (!platform::AssociateSessionIme(it->session)) return false;
+        auto* previous = CurrentSession();
         current_ = it;
         render::InvalidatePalettePresentation();
         world::InvalidateSessionBackground();
         audio::SelectFileBgmOutput();
+        if (previous != nullptr) script::LuaProcessWinMgrSessionActiveStateChange(*previous, false);
+        script::LuaProcessWinMgrSessionActiveStateChange(it->session, true);
         return true;
     }
     return false;

@@ -36,10 +36,6 @@ std::int8_t ReadBgmFrequencySelectionByte(std::uint8_t id) noexcept;
 extern std::int32_t gRendererModeStorage; // 原 [0x62A640,0x62A644)，由本项定义。
 extern std::uint8_t& gRendererMode;       // 原 0x62A640，与 MainLoop.hpp 的引用声明一致。
 
-// 原 sub_507C80：一个只读命令文本参数，原 x86 为 cdecl；调用方清理 4 字节。
-// 会清理并解析 IP: 表及修改相关计数；返回 0 或越界退出时的 sscanf 返回值。
-extern int ParseIpOptions_507C80(const wchar_t* commandLine);
-
 // A08：选人入口在状态11且角色存在时调用；仅目标槽成功消费一次标记。
 bool ConsumeAutoLoginCharacterSlot(network::CgConnection& connection, std::uint32_t slot) noexcept;
 

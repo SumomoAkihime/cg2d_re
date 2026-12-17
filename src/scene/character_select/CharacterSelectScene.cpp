@@ -639,7 +639,8 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
         }
     }
     cg::render::DrawGraphic(518, 275, 1, 245044, 0, nullptr);
-    cg::render::DrawGraphic(320, 240, 1, 245040, 0, nullptr);
+    cg::render::StretchGraphicToScreen(
+        cg::render::DrawGraphic(320, 240, 1, 245040, 0, nullptr));
     return result;
 }
 
@@ -1112,7 +1113,8 @@ std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& con
     cg::text::FormatTo(buffer, L"{:02}", static_cast<std::int32_t>(static_cast<std::int8_t>(draft.remainingElementPoints9A50C8)));
     render::DrawText_456780(518, 293, 0, 13, color, buffer, 0, 0);
     cg::render::DrawGraphic(442, 241, 10, 245051, 0, nullptr);
-    cg::render::DrawGraphic(320, 240, 3, 245050, 0, nullptr);
+    cg::render::StretchGraphicToScreen(
+        cg::render::DrawGraphic(320, 240, 3, 245050, 0, nullptr));
     return result;
 }
 

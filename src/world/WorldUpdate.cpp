@@ -7,6 +7,7 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "cg/world/SceneState.hpp"
+#include "cg/script/LuaRuntime.hpp"
 #include "cg/text/Encoding.hpp"
 
 #include "../scene/character_select/CharacterSelectSceneDependencies.hpp"
@@ -154,7 +155,8 @@ void Update(session::ClientSession& session)
         detail::RenderChara_521F20(session);
         return;
     }
-    case 4:
+    case 4: {
+        const ui::LegacyUiLayoutScope layout;
         session.WorldScene().frameBackgroundMode = 0;
         input::ProcessKeyInput_4596D0(session);
         character_select::detail::ProcessCreationScene_4626A0(session.Connection(), 1);
@@ -163,6 +165,7 @@ void Update(session::ClientSession& session)
         detail::RenderInput_4590E0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
         return;
+    }
     case 5:
         session.WorldScene().frameBackgroundMode = 0;
         if (login::detail::BindSessionSavedAccount(session)) {
@@ -211,12 +214,15 @@ void Update(session::ClientSession& session)
     case 8:
         return;
     case 9:
+        // 网络/待应用场景留下的入口状态先通知，不能被同帧转场覆盖。
+        script::UpdateLuaScene(session);
         if (tactical::DrawTacticalBattle(session)) { return; }
         detail::DrawNormalScene_51C7D0(session);
         tactical::DrawTacticalReturnOverlay(session);
         tactical::DrawWorldRecoveryVisual(session);
         return;
     case 10:
+        script::UpdateLuaScene(session);
         detail::DrawBattleScene_43CBB0(session);
         return;
     case 11: {

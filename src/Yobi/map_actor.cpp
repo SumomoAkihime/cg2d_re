@@ -11,6 +11,7 @@
 #include "cg/text/Encoding.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/network/NetworkRuntime.hpp"
+#include "cg/script/LuaRuntime.hpp"
 #include "cg/platform/MainLoop.hpp"
 #include "cg/world/SceneState.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
@@ -446,7 +447,8 @@ std::int32_t ParseMapActorAttachments_43DD00(
                         (*action->ownerSession->WorldScene().objects)[payload->index].imageNo);
                 action->imageNo = world::ResolveRidingCharacterImage_51C0D0(original);
             };
-            if (payload->rideActor44 != nullptr) {
+            // MarkDeath只置死亡标志，尚未清槽的旧骑宠不能作为新骑乘复用。
+            if (payload->rideActor44 != nullptr && payload->rideActor44->deathFlag == 0) {
                 payload->rideActor44->imageNo = imageNo;
                 mapMainImage();
             } else {
@@ -1166,8 +1168,11 @@ void ApplyPlayerRideReply(
 {
     YobiAction* const action = session.WorldScene().player->action;
     if (imageNo >= 0) {
+        // 本人上骑回包只有图号，同图号也可能换了骑宠。
+        script::ResetAutoBattleActionRecord(session);
         auto* const payload = action->payload.mapActor;
-        if (payload->rideActor44 == nullptr) {
+        // 下骑后的死亡对象仍等待调度器回收，重新上骑必须创建新对象。
+        if (payload->rideActor44 == nullptr || payload->rideActor44->deathFlag != 0) {
             YobiAction* const ride = NewYobiAction_404AE0(*action->ownerSession, 2, 0);
             payload->rideActor44 = ride;
             ride->callback = nullptr;
@@ -1198,6 +1203,7 @@ void ApplyPlayerRideReply(
     YobiAction* const ride = payload->rideActor44;
     payload->transitionProgress48 = 0;
     if (ride != nullptr) {
+        script::ResetAutoBattleActionRecord(session);
         ride->characterAction = CharacterAnimation_Stand;
         if (session.WorldScene().player->action->characterAction == CharacterAnimation_Walk) {
             payload->rideActor44->characterAction = CharacterAnimation_Walk;

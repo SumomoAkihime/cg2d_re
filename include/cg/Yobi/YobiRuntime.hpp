@@ -5,6 +5,10 @@
 #include <string>
 #include <string_view>
 
+namespace YAML {
+class Node;
+}
+
 namespace cg::platform {
 class LegacyCryptInt;
 }
@@ -20,7 +24,8 @@ struct GraphicCacheItem32;
 
 namespace cg::yobi {
 
-// 脚本运行时启动／关闭原生战斗特效配置。
+// 启动时保留 EffectHook 配置，脚本运行时按会话初始化／释放特效表。
+void SetBattleEffectConfiguration(const YAML::Node& config);
 void InitializeBattleEffects(session::ClientSession& session);
 void ShutdownBattleEffects(session::ClientSession& session);
 

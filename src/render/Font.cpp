@@ -18,7 +18,6 @@
 #include <cstring>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -79,7 +78,7 @@ static const TextPendingRecord* FindTextPendingRecord(const std::uint32_t token)
     return token == 0 ? nullptr : &cg::render::gTextQueue.records[token - 1];
 }
 
-// FC02：原字体表仍在font.yml；0号兜底恢复迁移前布局与字形度量。
+// FC02：0号兜底保留迁移前布局与字形度量。
 static constexpr FontMetrics kFallbackFontMetrics {9, 17, 17, 17, 0, 0, 0, 0};
 
 // FC01：会话先于所有GDI+资源创建，并在它们释放后关闭。
@@ -248,33 +247,33 @@ static std::wstring DecodeFontUtf8(const std::string& value)
 static std::unique_ptr<FontResource> LoadConfiguredFont(
     const YAML::Node& entry, const std::filesystem::path& directory)
 {
-    const std::wstring familyName = DecodeFontUtf8(entry["family"].as<std::string>());
-    const int width = entry["width"].as<int>();
-    const int height = entry["height"].as<int>();
-    const std::string styleName = entry["style"].as<std::string>();
-    const int weight = entry["weight"].as<int>();
+    const std::wstring familyName = DecodeFontUtf8(entry["Family"].as<std::string>());
+    const int width = entry["Width"].as<int>();
+    const int height = entry["Height"].as<int>();
+    const std::string styleName = entry["Style"].as<std::string>();
+    const int weight = entry["Weight"].as<int>();
     if (width < 1 || width > 255 || height < 1 || height > 255) {
-        throw std::runtime_error("width和height必须在1到255之间");
+        throw std::runtime_error("Width和Height必须在1到255之间");
     }
-    const int fullWidth = entry["full_width"] ? entry["full_width"].as<int>() : width * 2;
-    const int glyphHeight = entry["glyph_height"] ? entry["glyph_height"].as<int>() : height;
-    const int rasterWidth = entry["raster_width"] ? entry["raster_width"].as<int>() : 0;
-    const int rasterHeight = entry["raster_height"] ? entry["raster_height"].as<int>() : height;
+    const int fullWidth = entry["FullWidth"] ? entry["FullWidth"].as<int>() : width * 2;
+    const int glyphHeight = entry["GlyphHeight"] ? entry["GlyphHeight"].as<int>() : height;
+    const int rasterWidth = entry["RasterWidth"] ? entry["RasterWidth"].as<int>() : 0;
+    const int rasterHeight = entry["RasterHeight"] ? entry["RasterHeight"].as<int>() : height;
     if ((fullWidth != width * 2 && fullWidth != width * 2 - 1)
         || glyphHeight < 0 || glyphHeight > 255 || rasterWidth < 0 || rasterWidth > 255
         || rasterHeight < 1 || rasterHeight > 255) {
         throw std::runtime_error("字体布局或栅格尺寸配置无效");
     }
     if (styleName != "normal" && styleName != "italic") {
-        throw std::runtime_error("style只支持normal或italic");
+        throw std::runtime_error("Style只支持normal或italic");
     }
-    if (weight != 400 && weight != 700) { throw std::runtime_error("weight只支持400或700"); }
+    if (weight != 400 && weight != 700) { throw std::runtime_error("Weight只支持400或700"); }
     const int style = (weight == 700 ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular)
         | (styleName == "italic" ? Gdiplus::FontStyleItalic : Gdiplus::FontStyleRegular);
     auto resource = std::make_unique<FontResource>();
-    if (entry["file"]) {
-        if (rasterWidth != 0) { throw std::runtime_error("私有字体文件不支持非零raster_width"); }
-        const auto file = directory / std::filesystem::path(DecodeFontUtf8(entry["file"].as<std::string>()));
+    if (entry["File"]) {
+        if (rasterWidth != 0) { throw std::runtime_error("私有字体文件不支持非零RasterWidth"); }
+        const auto file = directory / std::filesystem::path(DecodeFontUtf8(entry["File"].as<std::string>()));
         resource->collection = std::make_shared<Gdiplus::PrivateFontCollection>();
         if (resource->collection->AddFontFile(file.c_str()) != Gdiplus::Ok) {
             throw std::runtime_error("字体文件无法加载或格式不受GDI+支持");
@@ -297,40 +296,49 @@ static std::unique_ptr<FontResource> LoadConfiguredFont(
     return resource;
 }
 
+// FC03：启动配置先于窗口加载，只保留字体列表和当时的目录，供字体重建复用。
+static YAML::Node gFontEntries;
+static std::filesystem::path gFontDirectory;
+
+void SetFontConfiguration(const YAML::Node& entries)
+{
+    gFontEntries.reset();
+    if (!entries.IsDefined()) return;
+    if (!entries.IsSequence()) {
+        m_log_iw(L"cgmsv.yml 的 Fonts 必须是列表，使用0号默认字体。\n");
+        return;
+    }
+    gFontDirectory = std::filesystem::current_path();
+    gFontEntries.reset(YAML::Clone(entries));
+}
+
 static void LoadFontConfiguration()
 {
+    const auto& entries = gFontEntries;
+    if (!entries.IsSequence()) return;
     try {
-        const auto path = std::filesystem::absolute(L"font.yml");
-        if (!std::filesystem::exists(path)) { return; }
-        std::ifstream stream(path, std::ios::binary);
-        if (!stream) { throw std::runtime_error("无法打开font.yml"); }
-        const YAML::Node root = YAML::Load(stream);
-        if (!root.IsMap() || !root["fonts"].IsSequence()) {
-            throw std::runtime_error("font.yml根节点必须包含fonts列表");
-        }
-        const YAML::Node entries = root["fonts"];
         std::set<int> ids;
         // 先完整核对ID，防止重复/越界配置只发布了前半部分。
         for (const auto& entry : entries) {
-            const int id = entry["id"].as<int>();
+            const int id = entry["Id"].as<int>();
             if (id < 0 || id > kMaxFontId || !ids.insert(id).second) {
-                throw std::runtime_error("字体id必须在0到32之间且不能重复");
+                throw std::runtime_error("字体Id必须在0到32之间且不能重复");
             }
         }
         for (const auto& entry : entries) {
-            const int id = entry["id"].as<int>();
+            const int id = entry["Id"].as<int>();
             try {
-                auto font = LoadConfiguredFont(entry, path.parent_path());
+                auto font = LoadConfiguredFont(entry, gFontDirectory);
                 gFonts.insert_or_assign(id, std::move(font));
             } catch (const std::exception& error) {
                 if (id != 0) { gFonts.erase(id); }
                 static_cast<void>(error);
-                m_log_iw(L"font.yml 字体%d加载失败，使用0号字体：%hs\n", id, error.what());
+                m_log_iw(L"cgmsv.yml Fonts 字体%d加载失败，使用0号字体：%hs\n", id, error.what());
             }
         }
     } catch (const std::exception& error) {
         static_cast<void>(error);
-        m_log_iw(L"font.yml读取失败，使用0号默认字体：%hs\n", error.what());
+        m_log_iw(L"cgmsv.yml Fonts 读取失败，使用0号默认字体：%hs\n", error.what());
     }
 }
 
@@ -347,6 +355,14 @@ static SIZE MeasureGlyphSize(const std::wstring_view character, const std::int32
 // R06：图集独立持有纹理；字符键包含字体类型及最多两个UTF-16码元。
 class FontGlyphCache final {
 public:
+    explicit FontGlyphCache(const UINT dpi) : dpi_(dpi) {}
+    UINT Dpi() const noexcept { return dpi_; }
+    int Pixel(const int logical) const noexcept
+    {
+        return dpi_ == USER_DEFAULT_SCREEN_DPI ? logical
+            : MulDiv(logical, static_cast<int>(dpi_), USER_DEFAULT_SCREEN_DPI);
+    }
+
     struct Glyph {
         TextureSurface* surface; // 借用本缓存Atlas拥有的纹理。
         TextureRectangle source; // 图集中的实际字形矩形，不含两像素间隔。
@@ -362,7 +378,8 @@ public:
         const std::uint64_t key = (static_cast<std::uint64_t>(fontId) << 32U) | units;
         const auto found = glyphs_.find(key);
         if (found != glyphs_.end()) { return &found->second; }
-        const SIZE size = MeasureGlyphSize(character, fontId);
+        const SIZE logical = MeasureGlyphSize(character, fontId);
+        const SIZE size {Pixel(logical.cx), Pixel(logical.cy)};
         Gdiplus::Bitmap bitmap(size.cx, size.cy, PixelFormat32bppARGB);
         if (bitmap.GetLastStatus() != Gdiplus::Ok) { return nullptr; }
         bool rendered;
@@ -375,28 +392,40 @@ public:
             format.SetLineAlignment(Gdiplus::StringAlignmentNear);
             format.SetTrimming(Gdiplus::StringTrimmingNone);
             graphics.SetSmoothingMode(Gdiplus::SmoothingModeNone);
-            graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintSingleBitPerPixelGridFit);
+            if (dpi_ == USER_DEFAULT_SCREEN_DPI) {
+                graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintSingleBitPerPixelGridFit);
+            } else {
+                // 在栅格化之前缩放字体轮廓，系统字体与私有字体共用原来的度量。
+                const auto scale = static_cast<Gdiplus::REAL>(dpi_) / USER_DEFAULT_SCREEN_DPI;
+                if (graphics.ScaleTransform(scale, scale) != Gdiplus::Ok
+                    || graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit) != Gdiplus::Ok) {
+                    return nullptr;
+                }
+            }
             graphics.SetCompositingQuality(Gdiplus::CompositingQualityAssumeLinear);
             rendered = font.GetLastStatus() == Gdiplus::Ok
                 && graphics.Clear(Gdiplus::Color(0, 0, 0, 0)) == Gdiplus::Ok
                 && graphics.DrawString(character.data(), static_cast<int>(character.size()), &font,
-                    Gdiplus::PointF(static_cast<Gdiplus::REAL>(size.cx / 2), 0), &format, &brush) == Gdiplus::Ok;
+                    Gdiplus::PointF(static_cast<Gdiplus::REAL>(logical.cx / 2), 0), &format, &brush) == Gdiplus::Ok;
         }
         if (!rendered) { return nullptr; }
 
         Atlas* atlas = nullptr;
         for (const auto& candidate : atlases_) {
             if (candidate->rowHeight != size.cy + 2) { continue; }
-            const std::int32_t y = candidate->x + size.cx + 2 <= kAtlasSize
+            const std::int32_t y = candidate->x + size.cx + 2 <= candidate->width
                 ? candidate->y : candidate->y + candidate->rowHeight;
-            if (size.cx + 2 <= kAtlasSize && y + size.cy + 2 <= kAtlasSize) {
+            if (size.cx + 2 <= candidate->width && y + size.cy + 2 <= candidate->height) {
                 atlas = candidate.get();
                 break;
             }
         }
         if (atlas == nullptr) {
             auto pending = std::make_unique<Atlas>();
-            TextureSurface* const surface = CreatePlainTextureSurface_44C8B0(kAtlasSize, kAtlasSize, 0, 0x4000);
+            pending->width = std::max<int>(kAtlasSize, size.cx + 2);
+            pending->height = std::max<int>(kAtlasSize, size.cy + 2);
+            TextureSurface* const surface = CreatePlainTextureSurface_44C8B0(
+                static_cast<std::int16_t>(pending->width), static_cast<std::int16_t>(pending->height), 0, 0x4000);
             if (surface == nullptr) { return nullptr; }
             pending->surface.Bind(surface);
             ReleaseTextureSurface(surface);
@@ -406,10 +435,10 @@ public:
             atlases_.push_back(std::move(pending));
         }
 
-        const bool newRow = atlas->x + size.cx + 2 > kAtlasSize;
+        const bool newRow = atlas->x + size.cx + 2 > atlas->width;
         const std::int32_t x = newRow ? 0 : atlas->x;
         const std::int32_t y = newRow ? atlas->y + atlas->rowHeight : atlas->y;
-        if (x + size.cx + 2 > kAtlasSize || y + size.cy + 2 > kAtlasSize) { return nullptr; }
+        if (x + size.cx + 2 > atlas->width || y + size.cy + 2 > atlas->height) { return nullptr; }
         Gdiplus::BitmapData pixels {};
         const Gdiplus::Rect source(0, 0, size.cx, size.cy);
         if (bitmap.LockBits(&source, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &pixels) != Gdiplus::Ok) {
@@ -440,22 +469,27 @@ private:
     static constexpr std::int16_t kAtlasSize = 512;
     struct Atlas {
         TextureSurfaceBinding surface;
+        std::int32_t width = 0;
+        std::int32_t height = 0;
         std::int32_t x = 0;
         std::int32_t y = 0;
         std::int32_t rowHeight = 0;
     };
+    UINT dpi_;
     std::vector<std::unique_ptr<Atlas>> atlases_;
     std::map<std::uint64_t, Glyph> glyphs_;
 };
 
 static std::unique_ptr<FontGlyphCache> gFontGlyphCache;
+static std::unique_ptr<FontGlyphCache> gDisplayGlyphCache;
 
 void ResetFontGlyphCache() noexcept
 {
+    gDisplayGlyphCache.reset();
     gFontGlyphCache.reset();
 }
 
-// 原[456190,456528)；FC01先保证0号兜底，再从font.yml注册所有字体。
+// 原[456190,456528)；先保证0号兜底，再按 cgmsv.yml 的 Fonts 注册字体。
 std::int32_t InitializeFont_456190(const std::int32_t)
 {
     static_cast<void>(ReleaseFont_456530());
@@ -494,39 +528,46 @@ std::int32_t ReleaseFont_456530()
     return 0;
 }
 
-// 原函数：0x00456D70。R06：按链顺序与每条文字的纹理批次提交缓存字形。
-void RenderTextToSurface_456D70(const std::uint32_t headToken)
+static bool RenderGlyphChain(const std::uint32_t headToken, FontGlyphCache& cache, const TexturePass pass)
 {
-    if (gFontGlyphCache == nullptr) { gFontGlyphCache = std::make_unique<FontGlyphCache>(); }
+    bool complete = true;
     struct GlyphDraw {
         const FontGlyphCache::Glyph* glyph;
-        std::int32_t x;
+        int pixelX;
     };
     for (const TextPendingRecord* record = FindTextPendingRecord(headToken);
          record != nullptr; record = FindTextPendingRecord(record->nextToken)) {
         std::int32_t x = record->x;
         const std::uint32_t color = kTextColors[record->color & 0x7FU];
-        const bool shadow = (record->color & 0x80U) == 0 && record->color != 127;
+        const int shadowPixels = (record->color & 0x80U) == 0 && record->color != 127 ? 1 : 0;
+        const int pixelY = cache.Pixel(record->y);
+        auto pixelClip = record->clipRectangle;
+        if (pixelClip) {
+            for (auto& edge : *pixelClip) edge = cache.Pixel(edge);
+        }
         std::map<TextureSurface*, std::vector<GlyphDraw>> batches;
         for (std::size_t offset = 0; offset < record->text.size();) {
             const std::size_t next = cg::text::Next(record->text, offset);
             const auto character = std::wstring_view(record->text).substr(offset, next - offset);
             offset = next;
-            if (record->clipRectangle) {
-                const auto& clip = *record->clipRectangle;
-                const SIZE size = MeasureGlyphSize(character, record->fontType);
-                const int shadowOffset = shadow ? 1 : 0;
-                // 先用完整字形（含阴影）范围剔除，边界相交才查询/生成纹理并精确裁剪。
-                if (x + size.cx + shadowOffset <= clip[0] || x >= clip[2]
-                    || record->y + size.cy + shadowOffset <= clip[1] || record->y >= clip[3]) {
+            const SIZE size = MeasureGlyphSize(character, record->fontType);
+            const int pixelX = cache.Pixel(x);
+            if (pixelClip) {
+                const auto& clip = *pixelClip;
+                // 与图集一致，分别取整原点和尺寸，再计入固定的阴影像素。
+                if (pixelX + cache.Pixel(size.cx) + shadowPixels <= clip[0] || pixelX >= clip[2]
+                    || pixelY + cache.Pixel(size.cy) + shadowPixels <= clip[1] || pixelY >= clip[3]) {
                     x += size.cx;
                     continue;
                 }
             }
-            const auto* glyph = gFontGlyphCache->FindOrCreate(character, record->fontType);
-            if (glyph == nullptr) { continue; }
-            batches[glyph->surface].push_back({glyph, x});
-            x += glyph->source[2] - glyph->source[0];
+            const auto* glyph = cache.FindOrCreate(character, record->fontType);
+            if (glyph == nullptr) {
+                if (pass == TexturePass::DisplayGlyph) return false;
+                continue;
+            }
+            batches[glyph->surface].push_back({glyph, pixelX});
+            x += size.cx; // 始终累加逻辑字宽，不累加逐字取整后的物理宽度。
         }
         for (const auto& [surface, draws] : batches) {
             for (const GlyphDraw& draw : draws) {
@@ -535,10 +576,11 @@ void RenderTextToSurface_456D70(const std::uint32_t headToken)
                 const std::int32_t height = source[3] - source[1];
                 const auto drawTexture = [&](const int offset, const std::uint32_t tint) {
                     auto clippedSource = source;
-                    TextureRectangle destination {draw.x + offset, record->y + offset,
-                        draw.x + width + offset, record->y + height + offset};
-                    if (record->clipRectangle) {
-                        const auto& clip = *record->clipRectangle;
+                    const int left = draw.pixelX + offset;
+                    const int top = pixelY + offset;
+                    TextureRectangle destination {left, top, left + width, top + height};
+                    if (pixelClip) {
+                        const auto& clip = *pixelClip;
                         const TextureRectangle visible {
                             std::max(destination[0], clip[0]), std::max(destination[1], clip[1]),
                             std::min(destination[2], clip[2]), std::min(destination[3], clip[3])};
@@ -550,11 +592,31 @@ void RenderTextToSurface_456D70(const std::uint32_t headToken)
                         clippedSource[3] -= destination[3] - visible[3];
                         destination = visible;
                     }
-                    static_cast<void>(RenderImageTexture(surface, clippedSource, destination, 0, tint));
+                    if (RenderImageTexture(surface, clippedSource, destination, 0, tint, false, pass) != 0) {
+                        complete = false;
+                    }
                 };
-                if (shadow) drawTexture(1, 0x9F000000U);
+                if (shadowPixels) drawTexture(shadowPixels, 0x9F000000U);
                 drawTexture(0, color);
             }
+        }
+    }
+    return complete;
+}
+
+// 原函数：0x00456D70。每条链在原队列位置绘制，避免后续弹窗被高清文字穿透。
+void RenderTextToSurface_456D70(const std::uint32_t headToken)
+{
+    if (!gFontGlyphCache) gFontGlyphCache = std::make_unique<FontGlyphCache>(USER_DEFAULT_SCREEN_DPI);
+    const UINT dpi = BeginGpuText();
+    if (gDisplayGlyphCache && gDisplayGlyphCache->Dpi() != dpi) gDisplayGlyphCache.reset();
+    static_cast<void>(RenderGlyphChain(headToken, *gFontGlyphCache, TexturePass::LogicalGlyph));
+    if (dpi != USER_DEFAULT_SCREEN_DPI) {
+        if (!gDisplayGlyphCache) gDisplayGlyphCache = std::make_unique<FontGlyphCache>(dpi);
+        if (!RenderGlyphChain(headToken, *gDisplayGlyphCache, TexturePass::DisplayGlyph)) {
+            // 逻辑帧已经包含本链，不能发布缺字或部分叠字的显示目标。
+            DiscardGpuDisplayBack();
+            m_log_iw(L"[render] 高清字形绘制失败，改用已绘制的逻辑画面。\n");
         }
     }
 }

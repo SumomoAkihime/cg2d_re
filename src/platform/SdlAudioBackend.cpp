@@ -208,11 +208,18 @@ struct SdlAudioBackend::Impl {
         const auto* source = reinterpret_cast<const float*>(sample.pcmStereo);
         const std::size_t end = channel.loopEnd;
 
-        while (additionalAmount > 0 && channel.playing) {
-            const std::size_t requested = static_cast<std::size_t>(
-                additionalAmount / kFrameBytes
-                + (additionalAmount % kFrameBytes != 0));
-            const std::size_t limit = (std::min)(requested, kBatchFrames);
+        std::size_t remainingFrames = static_cast<std::size_t>(
+            additionalAmount / kFrameBytes
+            + (additionalAmount % kFrameBytes != 0));
+        if (channel.sampleIndex < kSampleSlots) {
+            // ASN01：本地SDL 3.4.8重采样最多保留7个源帧，另留1帧取整余量。
+            // 普通音效从空队列起播，按请求量恰好供数会短读并留下静音间隙；
+            // 追加真实采样，到尾部仍沿原Flush，不逐块Flush或补零。
+            constexpr std::size_t kResampleLookaheadFrames = 8;
+            remainingFrames += kResampleLookaheadFrames;
+        }
+        while (remainingFrames > 0 && channel.playing) {
+            const std::size_t limit = (std::min)(remainingFrames, kBatchFrames);
             std::size_t count = 0;
             for (; !channel.drainingReverb && count < limit; ++count) {
                 if (channel.cursor == end) {
@@ -251,7 +258,7 @@ struct SdlAudioBackend::Impl {
                 }
                 return;
             }
-            additionalAmount -= static_cast<int>(count) * kFrameBytes;
+            remainingFrames -= count;
             if (channel.drainingReverb) {
                 if (!channel.reverbHasTail) {
                     channel.playing = false;

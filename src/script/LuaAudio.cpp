@@ -70,8 +70,7 @@ static int PlayBgmFile(lua_State* L)
     lua_setmetatable(L, -2);
     audio::FileBgmResult result;
     try {
-        result = audio::PlayFileBgm(GetLuaConnection(L).Owner(), text::FromGbkWide(std::string_view(path, length)), mode, loop,
-            L == GetLuaState(GetLuaConnection(L).Owner()) ? audio::FileBgmOwner::Ui : audio::FileBgmOwner::Battle);
+        result = audio::PlayFileBgm(GetLuaConnection(L).Owner(), text::FromGbkWide(std::string_view(path, length)), mode, loop);
     } catch (const std::exception&) {
         result.error = "Cannot prepare BGM file (path conversion or allocation failed)";
     }

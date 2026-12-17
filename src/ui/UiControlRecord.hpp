@@ -8,7 +8,7 @@ namespace cg::session { class ClientSession; }
 
 namespace cg::ui {
 
-// LUR01：仅由登录／服务器／角色选择入口持有，退出时平移该场景新增的绘制记录。
+// LUR01：由登录／服务器／角色选择／角色创建入口持有，退出时平移该场景新增的绘制记录。
 class LegacyUiLayoutScope {
 public:
     LegacyUiLayoutScope();

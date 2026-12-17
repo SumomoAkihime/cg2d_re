@@ -6,6 +6,10 @@
 #include <string_view>
 #include <vector>
 
+namespace YAML {
+class Node;
+}
+
 namespace cg::render {
 
 // 原 gFontList@0x558F68 每项去除首个原生 HFONT W32 后的固定度量与配置。
@@ -31,6 +35,9 @@ inline constexpr std::int32_t kMaxFontId = 32;
 [[nodiscard]] std::int32_t ResolvePresentationFont(std::int32_t pixelHeight) noexcept;
 // BMUI01：图形标记与文字共用现有128色表，返回0xAARRGGBB。
 [[nodiscard]] std::uint32_t GetTextColor(std::uint8_t color) noexcept;
+
+// FC03：只保存启动配置，字体资源仍在 GDI+ 初始化后创建。
+void SetFontConfiguration(const YAML::Node& entries);
 
 // 原456190/456530；FC01统一管理字体、私有集合和GDI+会话，支持重复初始化/释放。
 std::int32_t InitializeFont_456190(std::int32_t family);

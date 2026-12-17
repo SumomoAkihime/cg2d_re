@@ -11,8 +11,7 @@ namespace cg::script {
 
 static std::uint8_t connectionRegistryKey;
 
-lua_State* GetLuaState(session::ClientSession& session) { return session.Lua().uiState; }
-lua_State* GetBattleLuaState(session::ClientSession& session) { return session.Lua().battleState; }
+lua_State* GetLuaState(session::ClientSession& session) { return session.Lua().state; }
 bool IsLuaShuttingDown(lua_State* L) { return GetLuaConnection(L).Owner().Lua().shuttingDown; }
 
 network::CgConnection& GetLuaConnection(lua_State* L)
@@ -48,15 +47,13 @@ static lua_State* CreateState(session::ClientSession& session)
 bool InitializeLua(session::ClientSession& session)
 {
     auto& runtime = session.Lua();
-    if (runtime.uiState && runtime.battleState) { return true; }
+    if (runtime.state) { return true; }
     runtime.shuttingDown = false;
     LUAJIT_VERSION_SYM();
-    runtime.uiState = CreateState(session);
-    runtime.battleState = CreateState(session);
-    if (!runtime.uiState || !runtime.battleState) { ShutdownLua(session); return false; }
+    runtime.state = CreateState(session);
+    if (!runtime.state) { ShutdownLua(session); return false; }
     yobi::InitializeBattleEffects(session);
-    RegisterLuaUI(runtime.uiState);
-    RegisterLuaUI(runtime.battleState);
+    RegisterLuaUI(runtime.state);
     InitializeAutoBattle(session);
     LoadLuaUIEntry(session);
     return true;
@@ -72,8 +69,7 @@ void ShutdownLua(session::ClientSession& session)
     ShutdownAutoBattle(session);
     ShutdownLuaUI(session);
     session.UiFrame().lastScene = session.UiFrame().lastSceneState = -1;
-    if (runtime.battleState) { lua_close(runtime.battleState); runtime.battleState = nullptr; }
-    if (runtime.uiState) { lua_close(runtime.uiState); runtime.uiState = nullptr; }
+    if (runtime.state) { lua_close(runtime.state); runtime.state = nullptr; }
 }
 
 } // namespace cg::script

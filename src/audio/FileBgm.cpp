@@ -14,7 +14,6 @@ namespace cg::audio {
 struct FileBgmRecord {
     session::ClientSession* session; // 实际track的稳定owner；移除会话前须释放。
     FileBgmMode mode;
-    FileBgmOwner owner;
     FileBgmState state {FileBgmState::Playing};
     float gain = 0.0f;
 };
@@ -89,7 +88,7 @@ static bool ResolveAudioPath(const std::wstring_view path, std::filesystem::path
 }
 
 FileBgmResult PlayFileBgm(session::ClientSession& session, const std::wstring_view path, const FileBgmMode mode,
-    const bool loop, const FileBgmOwner owner)
+    const bool loop)
 {
     FileBgmResult result;
     if (!IsFileBgmAudioAvailable()) { result.error = "Audio device is not ready"; return result; }
@@ -103,7 +102,7 @@ FileBgmResult PlayFileBgm(session::ClientSession& session, const std::wstring_vi
     const bool audible = cg::session::GetClientHost().CurrentSession() == &session;
     const auto gain = audible ? GetFileBgmGain() : 0.0f;
     try {
-        gFileBgms.emplace(id, FileBgmRecord {&session, mode, owner, FileBgmState::Playing, gain});
+        gFileBgms.emplace(id, FileBgmRecord {&session, mode, FileBgmState::Playing, gain});
         if (!gFileBgmBackend.Start(id, resolved.c_str(), loop, result.error)) {
             gFileBgmBackend.Release(id);
             gFileBgms.erase(id);
