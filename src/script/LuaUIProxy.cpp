@@ -258,7 +258,7 @@ int CallLuaElementEvent(lua_State* L, ui::WindowInstance& window, ui::WindowElem
         lua_rawgeti(L, LUA_REGISTRYINDEX, callback);
         PushLuaElement(L, window, element); lua_pushinteger(L, flags);
         int result = 0;
-        if (lua_pcall(L, 2, 1, 0)) m_log_iw(L"[LUA] element event: %hs", lua_tostring(L, -1));
+        if (LuaProtectedCall(L, 2, 1, 0)) LuaLogError("element event", lua_tostring(L, -1));
         else result = lua_toboolean(L, -1) ? 1 : 0;
         lua_settop(L, top); return result;
     };
@@ -276,7 +276,7 @@ static void CallElementFrame(lua_State* L, ui::WindowInstance& window, ui::Windo
     if (callback < 0 || (window.state & WIN_STATE_CLOSE)) return;
     const int top = lua_gettop(L);
     lua_rawgeti(L, LUA_REGISTRYINDEX, callback); PushLuaElement(L, window, element);
-    if (lua_pcall(L, 1, 0, 0)) m_log_iw(L"[LUA] element frame: %hs", lua_tostring(L, -1));
+    if (LuaProtectedCall(L, 1, 0, 0)) LuaLogError("element frame", lua_tostring(L, -1));
     lua_settop(L, top);
 }
 void LuaWindowBinding::elementUpdate(ui::WindowElement& element) { CallElementFrame(owner, window, element, element.refUpdate); }
@@ -290,7 +290,7 @@ int LuaWindowBinding::event(int index, int flags) {
     *ref = this->ref(); luaL_setmetatable(owner, "LuaWindowRef");
     lua_pushinteger(owner, static_cast<ui::ElementId>(index)); lua_pushinteger(owner, flags);
     int result = 0;
-    if (lua_pcall(owner, 3, 1, 0)) m_log_iw(L"[LUA] window event: %hs", lua_tostring(owner, -1));
+    if (LuaProtectedCall(owner, 3, 1, 0)) LuaLogError("window event", lua_tostring(owner, -1));
     else result = lua_toboolean(owner, -1) ? 1 : 0;
     lua_settop(owner, top); return result;
 }

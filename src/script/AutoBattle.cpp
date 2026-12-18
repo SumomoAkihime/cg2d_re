@@ -440,8 +440,8 @@ static bool EmitAutoBattle(session::ClientSession& session) {
     bool accepted = false;
     if (lua_isfunction(L, -1)) {
         PushBattleInfo(session, L); PushPlayer(L);
-        if (lua_pcall(L, 2, 1, 0) == 0) accepted = lua_isnumber(L, -1) && lua_tointeger(L, -1) != 0;
-        else m_log_iw(L"[Lua] WinMgr.OnAutoBattleEvent failed: %hs\n", lua_tostring(L, -1));
+        if (LuaProtectedCall(L, 2, 1, 0) == 0) accepted = lua_isnumber(L, -1) && lua_tointeger(L, -1) != 0;
+        else LuaLogError("WinMgr.OnAutoBattleEvent", lua_tostring(L, -1));
     }
     lua_settop(L, top);
     return accepted;
@@ -642,7 +642,7 @@ void InitializeAutoBattle(session::ClientSession& session) {
     lua_pushcfunction(L, SafeLuaCall<autobattle_detail::LuaCheckedTarget>); lua_setglobal(L, "CheckAndGetTarget");
     lua_getglobal(L, "math"); lua_getfield(L, -1, "randomseed");
     Push(L, (platform::ReadTickCount64() * 5137) ^ static_cast<std::uint64_t>(_getpid()));
-    if (lua_pcall(L, 1, 0, 0) != 0) m_log_iw(L"[Lua] randomseed failed: %hs\n", lua_tostring(L, -1));
+    if (LuaProtectedCall(L, 1, 0, 0) != 0) LuaLogError("randomseed", lua_tostring(L, -1));
     lua_settop(L, top);
     // 默认策略由 luaUI 的 autobattle 模块加载和托管，重载模块不重置随机种子。
 }

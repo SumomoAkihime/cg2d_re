@@ -13,7 +13,7 @@
 namespace cg::script {
 
 // L01：固定业务槽引用；跨会话只保存稳定ID，每次取字段重查owner。
-enum class DataKind { Player, Item, Pet, Skill, Technique, PetTechnique, Battle };
+enum class DataKind { Player, Item, Pet, Skill, Technique, PetTechnique, Battle, Party };
 struct DataRef {
     DataKind kind;
     int index;
@@ -21,7 +21,7 @@ struct DataRef {
     std::uint64_t sessionId; // 0仅供原回调使用，绑定当前VM所属会话。
     bool allItems;
 };
-static const char* const dataNames[] = {"PlayerDataVal", "InvItemData", "PetData", "SkillData", "TechData", "PetTechData", "BattleEntry"};
+static const char* const dataNames[] = {"PlayerDataVal", "InvItemData", "PetData", "SkillData", "TechData", "PetTechData", "BattleEntry", "PartyMemberData"};
 static void PushData(lua_State* L, DataKind kind, int index = 0, int subIndex = 0,
     std::uint64_t sessionId = 0, bool allItems = false)
 {
@@ -213,6 +213,11 @@ static int ReadPet(lua_State* L, session::ClientSession& session, std::uint64_t 
     if (key == "maxHp") { Push(L, p.values0C[1]); return 1; }
     if (key == "fp") { Push(L, p.values0C[2]); return 1; }
     if (key == "maxFp") { Push(L, p.values0C[3]); return 1; }
+    // 宠物四属性（地/水/火/风）：宠物主属性包写入 values70[21..24]，与宠物详情属性条同源。
+    if (key == "earth") { Push(L, p.values70[21]); return 1; }
+    if (key == "water") { Push(L, p.values70[22]); return 1; }
+    if (key == "fire") { Push(L, p.values70[23]); return 1; }
+    if (key == "wind") { Push(L, p.values70[24]); return 1; }
     if (key == "loyalty") { Push(L, p.values70[10]); return 1; }
     if (key == "seqNo") { Push(L, p.value6D0); return 1; }
     if (key == "tribe") { Push(L, p.value04); return 1; }
@@ -310,6 +315,48 @@ static int ReadBattle(lua_State* L, session::ClientSession& session, int index, 
     if (key == "isForget") { Push(L, ((payload->flagsFDC & cg::yobi::detail::BattleActorFlag_Forget) != 0)); return 1; }
     lua_pushnil(L); return 1;
 }
+// 队伍成员槽位（0=队长）：对象编号/名字/等级来自 JJQj，血魔来自 TNT 写入 action 的值。
+static int ReadParty(lua_State* L, session::ClientSession& session, const int slot, std::string_view key)
+{
+    if (slot < 0 || slot >= 5) { lua_pushnil(L); return 1; }
+    auto& world = session.WorldScene();
+    auto& s = world.petMapSlots[static_cast<std::size_t>(slot)];
+    if (key == "slot") { Push(L, slot); return 1; }
+    const bool valid = s.flags != 0;
+    if (key == "valid") { Push(L, valid); return 1; }
+    if (!valid) {
+        if (key == "name") { Push(L, std::wstring()); return 1; }
+        if (key == "lv" || key == "hp" || key == "maxHp" || key == "fp" || key == "maxFp"
+            || key == "imageNo" || key == "objectIndex") { Push(L, 0); return 1; }
+        if (key == "isLeader" || key == "isSelf") { Push(L, false); return 1; }
+        lua_pushnil(L); return 1;
+    }
+    const bool isSelf = world.player != nullptr && s.objectIndex == world.player->objectIndex;
+    if (key == "isLeader") { Push(L, slot == 0); return 1; }
+    if (key == "isSelf") { Push(L, isSelf); return 1; }
+    if (key == "objectIndex") { Push(L, static_cast<std::int32_t>(s.objectIndex)); return 1; }
+    if (key == "name") { Push(L, s.name18); return 1; }
+    if (key == "lv") { Push(L, s.level08); return 1; }
+    if (key == "imageNo") {
+        Push(L, isSelf ? world.player->imageNo : (s.action ? s.action->imageNo : 0));
+        return 1;
+    }
+    if (isSelf && world.player) {
+        if (key == "hp") { Push(L, static_cast<std::int32_t>(world.player->hp)); return 1; }
+        if (key == "maxHp") { Push(L, static_cast<std::int32_t>(world.player->maxHp)); return 1; }
+        if (key == "fp") { Push(L, static_cast<std::int32_t>(world.player->fp)); return 1; }
+        if (key == "maxFp") { Push(L, static_cast<std::int32_t>(world.player->maxFp)); return 1; }
+    }
+    if (s.action == nullptr) {
+        if (key == "hp" || key == "maxHp" || key == "fp" || key == "maxFp") { Push(L, 0); return 1; }
+        lua_pushnil(L); return 1;
+    }
+    if (key == "hp") { Push(L, s.action->readiness); return 1; }
+    if (key == "maxHp") { Push(L, s.action->maxHp); return 1; }
+    if (key == "fp") { Push(L, s.action->barValue1B0); return 1; }
+    if (key == "maxFp") { Push(L, s.action->barMaximum1C0); return 1; }
+    lua_pushnil(L); return 1;
+}
 static bool CanReadPlayer(session::ClientSession& session)
 {
     const auto& world = session.WorldScene();
@@ -350,6 +397,7 @@ static int DataIndex(lua_State* L)
     case DataKind::Technique: return ReadTechnique(L, *owner, ref->index, ref->subIndex, name);
     case DataKind::PetTechnique: return ReadPetTechnique(L, *owner, ref->index, ref->subIndex, name);
     case DataKind::Battle: return ReadBattle(L, *owner, ref->index, name);
+    case DataKind::Party: return ReadParty(L, *owner, ref->index, name);
     }
     lua_pushnil(L); return 1;
 }
@@ -405,6 +453,23 @@ static int PlayerIndex(lua_State* L)
     }
     lua_pushnil(L); return 1;
 }
+// 全局 PartyMember[slot]：有效槽返回 PartyMemberData，空槽或无队伍返回 false。
+static int PartyMemberIndex(lua_State* L)
+{
+    const auto slot = lua_tonumber(L, 2);
+    if (!lua_isnumber(L, 2) || !(slot >= 0 && slot < 5) || slot != static_cast<int>(slot)) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    auto& owner = GetLuaConnection(L).Owner();
+    if (!CanReadPlayer(owner)
+        || owner.WorldScene().petMapSlots[static_cast<std::size_t>(slot)].flags == 0) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    PushData(L, DataKind::Party, static_cast<int>(slot), 0, 0);
+    return 1;
+}
 static int DataToString(lua_State* L)
 {
     const int kind = static_cast<int>(lua_tointeger(L, lua_upvalueindex(1)));
@@ -414,7 +479,7 @@ static int DataToString(lua_State* L)
 }
 void RegisterLuaData(lua_State* L)
 {
-    for (int i = 0; i < 7; ++i) {
+    for (int i = 0; i < 8; ++i) {
         luaL_newmetatable(L, dataNames[i]);
         lua_pushinteger(L, i); lua_pushcclosure(L, SafeLuaCall<DataIndex>, 1); lua_setfield(L, -2, "__index");
         lua_pushinteger(L, i); lua_pushcclosure(L, DataToString, 1); lua_setfield(L, -2, "__tostring");
@@ -427,5 +492,10 @@ void RegisterLuaData(lua_State* L)
     lua_newtable(L);
     lua_pushcfunction(L, SafeLuaCall<PlayerIndex>); lua_setfield(L, -2, "__index");
     lua_setmetatable(L, -2); lua_setglobal(L, "Player");
+    lua_newtable(L);
+    lua_newtable(L);
+    lua_pushcfunction(L, SafeLuaCall<PartyMemberIndex>); lua_setfield(L, -2, "__index");
+    lua_setmetatable(L, -2);
+    lua_setglobal(L, "PartyMember");
 }
 } // namespace cg::script
