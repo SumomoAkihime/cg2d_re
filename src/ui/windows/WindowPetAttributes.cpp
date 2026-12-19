@@ -80,9 +80,11 @@ static WindowGraphicData gWindowGraphic565680 {0x3BAF0, 0, 0, 0, 0, 0xFFFFFFFFu}
 
 static WindowGraphicData gWindowGraphic5658D8 {0x3B53B, 0, 0, 0, 0, 0xFFFFFFFFu}; // 原全局：0x005658D8。
 
-static std::array<CombatAttributeValue,6> PetCombatAttributes(session::ClientSession& session) {
-    std::array<CombatAttributeValue,6> values{{{L"攻击",{}},{L"魔攻",{}},{L"防御",{}},{L"魔防",{}},
-        {L"敏捷",{}},{L"魅力",{}}}};
+// 战斗数值中列的最后两行，沿用魔攻、魔防的列宽和 15 px 行距。
+constexpr int kDistanceLeft = 88, kDistanceTop = 234, kDistanceWidth = 66, kAttributePitch = 15;
+static std::array<CombatAttributeValue,7> PetCombatAttributes(session::ClientSession& session) {
+    std::array<CombatAttributeValue,7> values{{{L"攻击",{}},{L"魔攻",{}},{L"防御",{}},{L"魔防",{}},
+        {L"敏捷",{}},{L"移动",{}},{L"射程",{}}}};
     const int displayed=session.UiFrame().native.business.selectedPetCC3E5C;
     if(displayed<0 || displayed>=5 || !session.WorldScene().petRecords)return values;
     const int slot=std::bit_cast<std::int16_t>(session.WorldScene().petPairs[displayed].index);
@@ -90,9 +92,14 @@ static std::array<CombatAttributeValue,6> PetCombatAttributes(session::ClientSes
     const auto& pet=(*session.WorldScene().petRecords)[slot];
     if(pet.used==0)return values;
     values[0].value=pet.values70[5];values[2].value=pet.values70[6];
-    values[4].value=pet.values70[7];values[5].value=pet.values70[10];
-    const auto& magic=session.TacticalProtocol().statusResistances.attributes[static_cast<std::size_t>(slot+1)];
+    values[4].value=pet.values70[7];
+    const auto& status=session.TacticalProtocol().statusResistances;
+    const auto& magic=status.attributes[static_cast<std::size_t>(slot+1)];
     if(magic){values[1].value=magic->magicAttack;values[3].value=magic->magicDefense;}
+    if(const auto& distances=status.distances[static_cast<std::size_t>(slot+1)]) {
+        values[5].value=distances->movement;
+        values[6].value=distances->range;
+    }
     return values;
 }
 static std::int32_t PetCombatHover(WindowInstance& window,ElementId,std::int32_t state) {
@@ -159,8 +166,35 @@ static WindowElementPrototype gWindowElements566200[50] { // 原全局：0x00566
     {WindowElementType_EventArea, 250, 0, 20, 130, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowPetAttributesElementId::HandleSideArea)},
     {WindowElementType_EventArea, 18, 189, 130, 60, 1, {.unusedValue = 0}, &PetCombatHover, -1, 700},
     {WindowElementType_EventArea, 121, 81, 104, 90, 1, {.unusedValue = 0}, &PetResistanceHover, -1, 701},
-    {WindowElementType_EventArea, 81, 253, 92, 16, 1, {.unusedValue = 0}, &CombatDistanceHover, -1, 702},
+    {WindowElementType_EventArea, kDistanceLeft, kDistanceTop, kDistanceWidth, 2*kAttributePitch, 1, {.unusedValue = 0}, &CombatDistanceHover, -1, 702},
 };
+
+static bool DrawPetAttributeLabels(const WindowInstance& window) {
+    // 只替换中列末格，保留原图的敏捷、闪躲及其余所有分隔线。
+    constexpr int left=18, top=32, splitX=kDistanceLeft-left, splitY=kDistanceTop-top;
+    const auto draw=[&](int x,int y,int right,int bottom) {
+        const render::PngRectangle source{x,y,right,bottom};
+        return render::DrawPngImage(L"effects/arcane-ui/status-pet-labels.png",&source,
+            window.x+left+x,window.y+top+y,right-x,bottom-y,0xFFFFFFFFu,0xDF)>=0;
+    };
+    if(!draw(0,0,208,splitY))return false;
+    draw(0,splitY,splitX,217);
+    draw(splitX+kDistanceWidth,splitY,208,217);
+    const int x=window.x+kDistanceLeft, y=window.y+kDistanceTop;
+    if(render::DrawPngImage(L"effects/arcane-ui/status-pet-distances.png",nullptr,
+            x,y,kDistanceWidth,2*kAttributePitch,0xFFFFFFFFu,0xDF)<0) {
+        // 旧资源目录缺少新标签时，使用客户端原生文字和同列的点线。
+        const render::PngRectangle line{splitX,216,splitX+kDistanceWidth,217};
+        for(int i=0;i<2;++i) {
+            const int row=y+i*kAttributePitch;
+            render::DrawText2_456670(static_cast<std::int16_t>(x),static_cast<std::int16_t>(row+1),
+                3,12,100,i==0?L"移动":L"射程",0);
+            render::DrawPngImage(L"effects/arcane-ui/status-pet-labels.png",&line,
+                x,row+kAttributePitch-1,kDistanceWidth,1,0xFFFFFFFFu,0xDF);
+        }
+    }
+    return true;
+}
 
 // 原型：窗口17；原全局：0x0054E5A0。
 static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value) {
@@ -179,8 +213,7 @@ static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value
         }
     }
     // 同层按入队逆序绘制。先登记透明标签和数值，原生底色、外框及按钮仍交给窗口绘制。
-    const bool labels = render::DrawPngImage(L"effects/arcane-ui/status-pet-labels.png", nullptr,
-        window.x + 18, window.y + 32, 208, 217, 0xFFFFFFFFu, 0xDF) >= 0;
+    const bool labels = DrawPetAttributeLabels(window);
     if (auto* original = window.FindElementById(WindowPetAttributesElementId::Element43))
         original->visible = labels ? 0 : 1;
     const bool noLegacyResistance = !labels && tactical::UnifiedAilmentsActive(*window.ownerSession);
@@ -207,9 +240,10 @@ static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value
         }
     }
     DrawResistanceNumbers(session, subject, window.x + 170, window.y + 97, 53, 15, 21);
-    DrawCombatDistances(session, subject, window.x + 82, window.y + 255, 46, 42);
     DrawAttributeNumber(window.x + 223, window.y + 173, 34, loyalty[0].value);
-    DrawCombatNumbers(PetCombatAttributes(session), window.x + 82, window.y + 205, 70, 15);
+    const auto combat=PetCombatAttributes(session);
+    DrawCombatNumbers(std::span{combat}.first<6>(), window.x + 82, window.y + 205, 70, kAttributePitch);
+    DrawAttributeNumber(window.x + 152, window.y + kDistanceTop + kAttributePitch + 1, 34, combat[6].value);
     for (int row = 0; row < 3; ++row)
         DrawAttributeNumber(window.x + 222, window.y + 205 + row * 15, 34, modifiers[row].value);
     render::ClearTextQueueTail_456D50(3);
