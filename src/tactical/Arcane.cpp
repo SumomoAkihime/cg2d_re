@@ -150,6 +150,30 @@ bool RepairMatches(const Snapshot& snapshot,std::string_view identity,std::strin
     }
     return false;
 }
+bool WorkshopPreviewMatches(const State& state,const Snapshot& snapshot,std::string_view request) {
+    if(!state.workshop||state.workshopPreviewRequested||!snapshot.workshopAvailable||
+        !snapshot.initialized||snapshot.pending||!snapshot.preview||!snapshot.error.empty())return false;
+    const auto& preview=*snapshot.preview;
+    if(state.tab==4) {
+        return state.confirmCommand=="ArRepair"&&RepairMatches(snapshot,state.selectedCrystal,request);
+    }
+    if(state.tab==2) {
+        if(state.confirmCommand!="ArBuy"||preview.kind!="buy"||preview.target!=state.selectedTemplate)return false;
+        return std::any_of(snapshot.exchange.begin(),snapshot.exchange.end(),[&](const auto& item) {
+            return item.itemTemplate==preview.target&&item.matchesCraftFilter(state.school)&&
+                item.minimumGrade==preview.grade&&item.cost==preview.cost;
+        });
+    }
+    if(state.tab!=3||state.socket<0||state.socket>=7||preview.socket!=state.socket||
+        preview.target!=state.socket)return false;
+    const auto& socket=snapshot.sockets[state.socket];
+    if(snapshot.openMask&(1<<state.socket)) {
+        return state.confirmCommand=="ArUpgrade"&&preview.kind=="upgrade"&&preview.grade==socket.grade+1&&
+            preview.grade<=snapshot.maxSocketGrade&&preview.cost==socket.upgradeCost;
+    }
+    return state.socket>0&&state.confirmCommand=="ArUnlock"&&preview.kind=="open"&&
+        preview.grade==socket.grade&&preview.cost==socket.openCost;
+}
 }
 bool AcceptState(session::ClientSession& session,std::string_view bytes) {
     try {
@@ -282,16 +306,25 @@ bool AcceptState(session::ClientSession& session,std::string_view bytes) {
         if(announce)value.lastAwardRevision=value.revision;
         if(!sameSession || recovered)state.revisionRead=RevisionRead::none;
         if(failed || (state.revisionRead!=RevisionRead::none && !reading))state.revisionRead=RevisionRead::needed;
+        const bool workshopReply=value.preview&&value.preview->kind!="equip";
+        if(workshopReply&&(!state.waitingPreview||previewRequest!=state.request))return false;
         const bool confirmed=state.waitingPreview&&!state.request.empty()&&previewRequest==state.request&&value.preview&&
-            state.snapshot&&state.snapshot->session==value.session&&state.snapshot->revision==value.revision&&
-            (value.preview->kind=="repair" ? state.confirmCommand=="ArRepair" && state.workshop &&
-                state.tab==4 && value.workshopAvailable && RepairMatches(value,state.selectedCrystal,previewRequest) :
-                state.confirmCommand!="ArRepair" && (value.preview->kind=="buy"||value.preview->socket==state.socket)) &&
-            value.error.empty()&&!value.pending;
+            sameSession&&state.snapshot->revision==value.revision&&state.snapshot->catalog==value.catalog&&
+            (workshopReply?WorkshopPreviewMatches(state,value,previewRequest):
+                state.confirmCommand=="ArApply"&&value.preview->socket==state.socket)&&value.error.empty()&&!value.pending;
+        // 选中项有变化时仍接收资源状态，但丢弃旧报价，不能让它重新点亮按钮。
+        if(workshopReply&&!confirmed)value.preview.reset();
+        const bool replacedSelection=state.waitingPreview&&state.workshopPreviewRequested;
+        // 提交时已清空旧报价。工房结算推进账本版本后，为当前选择重新询价一次。
+        // 若先收到 pending 状态，保留请求到结算完成；只有再次点击才会提交操作。
+        const bool refreshWorkshop=state.workshop&&sameSession&&!openWorkshop&&!workshopReply&&!value.preview&&
+            value.error.empty()&&(value.revision>state.snapshot->revision||justActivated||
+                !state.confirmPayload.empty()||state.waitingPreview||(readReply&&state.forceFullSync));
+        if(refreshWorkshop)state.workshopPreviewRequested=true;
         state.confirmPayload=confirmed?state.request:"";
         state.busy=value.pending;state.waitingPreview=false;
         if(value.pending)state.requestedAt=platform::ReadTickCount64(); // 连续入账可能由服务端主动推送。
-        state.feedback=ErrorText(value.error);
+        state.feedback=replacedSelection?std::wstring{}:ErrorText(value.error);
         const bool repeatedError=state.snapshot&&state.snapshot->session==value.session&&state.snapshot->error==value.error;
         if(!value.pending&&!state.feedback.empty()&&!repeatedError)
             world::AppendChatMessage_44B050(session,state.feedback,4,3);
@@ -320,7 +353,7 @@ bool AcceptState(session::ClientSession& session,std::string_view bytes) {
         } else if(std::none_of(state.snapshot->bag.begin(),state.snapshot->bag.end(),
             [&](const auto& item){return item.id==state.selectedCrystal;}))state.selectedCrystal.clear();
         if(std::none_of(state.snapshot->exchange.begin(),state.snapshot->exchange.end(),
-            [&](const auto& item){return item.enabled&&item.craftable&&item.itemTemplate==state.selectedTemplate;}))state.selectedTemplate=-1;
+            [&](const auto& item){return item.itemTemplate==state.selectedTemplate&&item.matchesCraftFilter(state.school);}))state.selectedTemplate=-1;
         if(announce) {
             constexpr wchar_t schools[]=L"地水火风时空幻";
             std::wstring message;
@@ -350,6 +383,11 @@ bool CanOperate(session::ClientSession& session) {
 }
 void MarkInventoryDirty(session::ClientSession& session) {
     auto& state=session.TacticalProtocol().arcane;
+    if(state.workshop&&(state.waitingPreview||!state.confirmPayload.empty())) {
+        state.workshopPreviewRequested=true;
+        state.confirmPayload.clear();
+        if(state.snapshot)state.snapshot->preview.reset();
+    }
     state.inventoryDirty=true;state.inventoryChangedAt=platform::ReadTickCount64();
 }
 void AcceptWear(session::ClientSession& session,std::string_view bytes) {
@@ -387,6 +425,7 @@ void AcceptWear(session::ClientSession& session,std::string_view bytes) {
         if(revision==snapshot.revision && !changed)return;
         snapshot.sockets=std::move(sockets);snapshot.revision=revision;
         snapshot.preview.reset();state.confirmPayload.clear();
+        if(state.workshop)state.workshopPreviewRequested=true;
     } catch(const std::exception&) {
         // 仅读取当前状态，不重发未知结果的制作、修复或装卸请求。
         MarkInventoryDirty(session);
@@ -543,7 +582,9 @@ bool PreviewBuy(session::ClientSession& session) {
     if(!CanOperate(session)||state.busy||!state.snapshot||state.snapshot->crystalRules<2||!state.snapshot->initialized||
         !state.snapshot->error.empty()||!state.workshop||!state.snapshot->workshopAvailable||state.selectedTemplate<0)return false;
     const auto& snapshot=*state.snapshot;
-    if(std::none_of(snapshot.exchange.begin(),snapshot.exchange.end(),[&](const auto& item){return item.enabled&&item.craftable&&item.itemTemplate==state.selectedTemplate;}))return false;
+    if(std::none_of(snapshot.exchange.begin(),snapshot.exchange.end(),[&](const auto& item){
+        return item.itemTemplate==state.selectedTemplate&&item.matchesCraftFilter(state.school);
+    }))return false;
     const auto payload=std::to_string(snapshot.session)+'|'+std::to_string(snapshot.catalog)+'|'+std::to_string(snapshot.revision)+'|'+
         std::to_string(state.selectedTemplate)+"|0";
     return send(session,"ArBuyPreview",payload,true,"ArBuy");
@@ -591,15 +632,14 @@ std::wstring ModifiersText(const Modifiers& value) {
         append(resistanceNames[index],value.statusResistances[index],false);
     return result.empty()?L"无额外面板属性":result;
 }
+bool CanConfirmWorkshop(const State& state) {
+    return !state.busy&&!state.inventoryDirty&&!state.forceFullSync&&state.revisionRead==State::RevisionRead::none&&
+        state.snapshot&&!state.confirmPayload.empty()&&state.confirmPayload==state.request&&
+        WorkshopPreviewMatches(state,*state.snapshot,state.confirmPayload);
+}
 bool ConfirmChange(session::ClientSession& session) {
     auto& state=session.TacticalProtocol().arcane;
-    if(!CanOperate(session)||state.busy||state.confirmPayload.empty()||!state.snapshot||!state.snapshot->error.empty())return false;
-    if(state.confirmCommand=="ArRepair" && (!state.workshop || state.tab!=4 || !state.snapshot->workshopAvailable ||
-        state.inventoryDirty || !RepairMatches(*state.snapshot,state.selectedCrystal,state.confirmPayload)))return false;
-    if(state.confirmCommand=="ArBuy" && (!state.snapshot->preview || state.snapshot->preview->kind!="buy" ||
-        std::none_of(state.snapshot->exchange.begin(),state.snapshot->exchange.end(),[&](const auto& item){
-            return item.enabled&&item.craftable&&item.itemTemplate==state.snapshot->preview->target;
-        })))return false;
+    if(!CanOperate(session)||!CanConfirmWorkshop(state))return false;
     const auto payload=state.confirmPayload;const auto command=state.confirmCommand;return send(session,command,payload);
 }
 } // namespace cg::arcane

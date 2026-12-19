@@ -1,8 +1,12 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../WindowComponents.hpp"
+#include "../NativeMenuSkin.hpp"
+#include "../ArcaneDialSkin.hpp"
 #include "cg/tactical/Arcane.hpp"
+#include "cg/render/Canvas.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/Palette.hpp"
 #include "cg/render/PngImage.hpp"
 #include <yaml-cpp/yaml.h>
 #include <algorithm>
@@ -10,13 +14,49 @@
 #include <cstdlib>
 #include <fstream>
 #include <map>
+#include <optional>
 
 namespace cg::ui::detail {
 namespace {
-constexpr ElementId Close=1,Equip=3,Remove=4,Confirm=5,Previous=6,Next=7;
+constexpr ElementId Close=1,WorkshopClose=3,Remove=4,Confirm=5,Previous=6,Next=7;
 constexpr ElementId BagTab=8,SpellTab=9,ExchangeTab=10,School=11,Modifiers=13,Detail=14,WorkshopTab=15,Scroll=16,RepairTab=17;
-constexpr ElementId GuideTab=18,ChainSurface=19,SocketFirst=20,FragmentFirst=30,RowFirst=40;
+constexpr ElementId GuideTab=18,ChainSurface=19,SocketFirst=20,GuideSchool=27,GuideStatus=28,FragmentFirst=30,RowFirst=40;
 constexpr int MaximumRows=26;
+constexpr int TabY=31, TabHeight=20, TabGap=4;
+constexpr int WorkshopListTop=82, WorkshopButtonGap=8;
+constexpr int WorkshopHeaderTop=TabY+TabHeight+6;
+constexpr int WorkshopNameInset=26, WorkshopValueInset=8, RepairLocationInset=110;
+constexpr int RepairDurabilityInset=54; // 200/200 加右侧留白。
+constexpr int PersonalSpellListWidth=200, PersonalListGap=3;
+constexpr int PersonalTabWidth=(PersonalSpellListWidth-TabGap)/2;
+constexpr int GuideFilterY=TabY+TabHeight+PersonalListGap;
+constexpr int PagerArrowSize=18, PersonalPagerNumberWidth=36, PersonalPagerGap=4;
+constexpr int PersonalPagerWidth=2*(PagerArrowSize+PersonalPagerGap)+PersonalPagerNumberWidth;
+constexpr int SpellNameInset=26, SpellStatusInset=49, PersonalColumnInsets=78;
+constexpr int CompactViewportWidth=640, CompactWindowHeight=438;
+constexpr int SpellIconCell=16, SpellIconSize=13; // 图集每格右、下各有 3 px 透明留白。
+constexpr int PersonalSpellDetailHeight=70;
+constexpr int NativeSpellDescriptionLineHeight=12;
+constexpr int FragmentLabelInset=89, FragmentRowHeight=21, FragmentRowPitch=24;
+constexpr int FragmentGap=4, FragmentValueInset=8, FragmentIconSpace=19;
+constexpr int NativeItemCountFont=1, NativeItemCountHeight=15, NativeItemDigitWidth=8;
+constexpr int CenterSocketDiameter=64, OuterSocketDiameter=53;
+constexpr std::uint32_t GuideDetailBackground=0xFF85735Au;
+constexpr std::uint32_t PersonalLightFill=0xFFF0E1C4u;
+constexpr std::uint32_t PersonalShadeFill=0xFFE8D5B3u;
+constexpr std::uint32_t PersonalGridBorder=0xFFC0A778u;
+constexpr std::uint32_t SpellListBorder=0xFF9A7E50u;
+constexpr std::uint32_t SpellRowDivider=0xFFAD936Au;
+constexpr std::uint32_t SpellRowHoverFill=0xFFE3C99Cu;
+constexpr std::uint32_t GuideUnlockedFill=0xFFCFDDBFu;
+constexpr std::uint32_t GuideUnlockedHoverFill=0xFFC3D4ADu;
+constexpr std::uint32_t SpellRowSelectedFill=0xFFD1A96Du;
+constexpr std::uint32_t SpellRowSelectedHoverFill=0xFFD9B680u;
+constexpr std::uint32_t SpellRowSelectedFrame=254; // 背包选中格的青色调色板索引。
+constexpr int NoTextShadow=0x80;
+constexpr int PersonalTextColor=NoTextShadow|12, PersonalRowTextColor=NoTextShadow|123;
+constexpr int PersonalMutedTextColor=NoTextShadow|124;
+constexpr int PersonalUnlockedTextColor=NoTextShadow|19;
 constexpr const wchar_t* Schools[]{L"地",L"水",L"火",L"风",L"时",L"空",L"幻"};
 using Points=std::array<std::array<int,2>,7>;
 constexpr Points DefaultPoints{{{208,280},{208,159},{313,220},{313,340},{208,401},{103,340},{103,220}}};
@@ -52,34 +92,73 @@ const Layouts& layouts() {
 }
 struct Layout {
     int width,height,leftWidth,right,rightWidth,cx,cy,radius,rows;
-    int listTop=126,rowHeight=28;
-    int pager() const {return listTop+rows*rowHeight+8;}
-    int detail() const {return pager()+36;}
-    int buttons() const {return height-78;}
-    int spellTabWidth() const {return rightWidth>=245?62:40;}
-    int fragmentWidth() const {return (leftWidth-4)/4;}
-    int fragmentX(int school) const {return 22+school%4*fragmentWidth()+(school>=4?fragmentWidth()/2:0);}
-    int fragmentY(int school) const {return height-66+school/4*24;}
-};
-Layout layout(int width,int height,bool workshop) {
-    const int left=(width-60)/2;
-    if(!workshop) {
-        // 个人页两个栏头共用一条基线；每行留出原尺寸属性图标和虚线。
-        constexpr int top=60, pitch=20;
-        return {width,height,left,left+46,width-left-78,24+left/2,
-            height/2-16,left/2-24,std::min(MaximumRows,(height-top-16)/pitch),top,pitch};
+    int listTop=WorkshopListTop;
+    static constexpr int rowHeight=23;
+    int socketSize,plateSize;
+    int socketVisualSize(int index) const {
+        return index==0?socketSize:(socketSize*OuterSocketDiameter+CenterSocketDiameter/2)/CenterSocketDiameter;
     }
-    return {width,height,left,left+46,width-left-72,24+left/2,
-        height>=580?278:height>=500?238:214,height>=580?133:height>=500?100:86,
-        height>=580?7:height>=500?5:3};
+    int buttons() const {return height-40;}
+    int pager(bool workshop) const {return workshop?buttons()-26:height-30;}
+    // 只微调个人星盘的箭头和页码，保留总数文字及说明区的原位置。
+    int pagerControlsY(bool workshop) const {return pager(workshop)-(workshop?0:1);}
+    int pagerLeft() const {return right+(rightWidth-PersonalPagerWidth)/2;}
+    int detailTop(bool workshop) const {
+        return workshop?listTop+rows*rowHeight+6:pager(false)-PersonalSpellDetailHeight-5;
+    }
+    int detailHeight(bool workshop) const {
+        return pager(workshop)-5-detailTop(workshop);
+    }
+    int fragmentWidth() const {return (leftWidth-FragmentGap)/4;}
+    int fragmentX(int school) const {
+        return 22+school%4*fragmentWidth()+(school>=4?fragmentWidth()/2:0);
+    }
+    int fragmentY(int school) const {
+        return height-66+school/4*FragmentRowPitch;
+    }
+};
+int arcaneWindowWidth(int standardWidth,int viewportWidth) {
+    const int leftWidth=(standardWidth-60)/2+(standardWidth>=620?20:12);
+    const int minimum=leftWidth+PersonalColumnInsets+PersonalSpellListWidth;
+    return std::min(minimum+70,std::max(minimum,viewportWidth-24));
+}
+Layout layout(int width,int height,const arcane::State& state) {
+    // 个人星盘与工房的盘面、孔位和碎片格共用同一套尺寸。
+    constexpr int plateLeft=22,plateTop=55,platePadding=7;
+    const int leftWidth=width-PersonalColumnInsets-PersonalSpellListWidth;
+    const int plateHeight=height-FragmentLabelInset-plateTop;
+    const int plateSize=std::min({leftWidth,plateHeight-2*platePadding,height>=500?350:280})/2*2;
+    const int socketSize=std::clamp((plateSize-28)/3,40,CenterSocketDiameter);
+    Layout box{width,height,leftWidth,leftWidth+46,PersonalSpellListWidth,plateLeft+leftWidth/2,
+        plateTop+plateHeight/2,(plateSize-socketSize)/2,0,WorkshopListTop,socketSize,plateSize};
+    if(state.workshop) {
+        box.rows=std::clamp(7+(height-CompactWindowHeight)/box.rowHeight,7,MaximumRows);
+    } else {
+        box.listTop=GuideFilterY+(state.showGuide?TabHeight+PersonalListGap:0);
+        box.rows=std::min(MaximumRows,(box.detailTop(false)-PersonalListGap-box.listTop)/box.rowHeight);
+    }
+    return box;
+}
+void placeArcaneVertical(WindowInstance& window,int viewportHeight,int standardWidth) {
+    window.height=standardWidth==860?582:standardWidth==720?508:CompactWindowHeight;
+    window.y=std::max(0,(viewportHeight-window.height)/2);
 }
 Points positions(const arcane::State& state,const Layout& box) {
     const auto& config=layouts();
     const auto found=config.profiles.find(state.snapshot?state.snapshot->profile:"");
     const auto& original=found==config.profiles.end()?config.defaults:found->second;
     Points points{};
-    for(int i=0;i<7;++i)points[i]={box.cx+(original[i][0]-208)*box.radius/121,
-        box.cy+(original[i][1]-280)*box.radius/121};
+    if(original==DefaultPoints) {
+        // 上下两点共用一条轴，左右四孔共用同一组偏移。
+        const int dx=static_cast<int>(std::lround(box.radius*std::sqrt(3.0)/2));
+        const int dy=(box.radius+1)/2;
+        points={{{box.cx,box.cy},{box.cx,box.cy-box.radius},
+            {box.cx+dx,box.cy-dy},{box.cx+dx,box.cy+dy},{box.cx,box.cy+box.radius},
+            {box.cx-dx,box.cy+dy},{box.cx-dx,box.cy-dy}}};
+    } else {
+        for(int i=0;i<7;++i)points[i]={box.cx+(original[i][0]-208)*box.radius/121,
+            box.cy+(original[i][1]-280)*box.radius/121};
+    }
     // 老角色已开孔排在各链前段后，逻辑孔号不一定仍沿圆周连续。按实际链序排布，
     // 绘制、点击及拖放共用此映射，避免连线穿过中枢或彼此交叉。
     if(state.snapshot && state.snapshot->activationRules && state.snapshot->initialized && !state.snapshot->chains.empty()) {
@@ -91,26 +170,53 @@ Points positions(const arcane::State& state,const Layout& box) {
     return points;
 }
 constexpr int bodyFont() {return 12;} // 原物品栏、人物和宠物状态使用的宋体。
-constexpr int lineHeight() {return 16;}
+static_assert(PersonalSpellListWidth-SpellNameInset-SpellStatusInset>=10*bodyFont());
+static_assert((280-FragmentGap)/4-FragmentIconSpace-FragmentValueInset>=5*NativeItemDigitWidth);
 void rect(int x,int y,int w,int h,std::uint32_t color,std::uint8_t layer=222) {
     render::DrawRectangle(static_cast<std::int16_t>(x),static_cast<std::int16_t>(y),
         static_cast<std::int16_t>(w),static_cast<std::int16_t>(h),layer,color);
 }
-void text(int x,int y,std::wstring_view value,bool enabled=true,int right=0,int font=-1,int color=0) {
-    if(font<0)font=bodyFont();
-    const std::array<std::int32_t,4> clip{x,y,right,y+32};
-    render::DrawText2_456670(static_cast<std::int16_t>(x),static_cast<std::int16_t>(y),3,
-        static_cast<std::int8_t>(font),static_cast<std::int8_t>(enabled?color:7),value,0,right>x?&clip:nullptr);
+void rowOutline(int x,int y,int width,int height,std::uint8_t paletteIndex) {
+    const auto color=0xFF000000u|render::gPaletteAutoMap[paletteIndex];
+    rect(x+1,y,width-2,1,color,223);
+    rect(x+1,y+height-1,width-2,1,color,223);
+    rect(x,y+1,1,height-2,color,223);
+    rect(x+width-1,y+1,1,height-2,color,223);
 }
-void centered(int x,int y,int width,std::wstring_view value,bool enabled=true) {
-    text(x+std::max(0,(width-render::TextMeasure(value,bodyFont()))/2),y,value,enabled,x+width);
+void drawListRow(const WindowInstance& window,const Layout& box,int row,bool selected,bool unlocked=false) {
+    const auto* areaRow=window.FindElementById(RowFirst+row);
+    const bool hovered=areaRow&&areaRow->mouseState!=WindowMouseState_None;
+    const int x=window.x+box.right,y=window.y+box.listTop+row*box.rowHeight;
+    const auto idle=unlocked?GuideUnlockedFill:(row%2?PersonalShadeFill:0xFFEBD9B9u);
+    const auto hoverFill=unlocked?GuideUnlockedHoverFill:SpellRowHoverFill;
+    const auto fill=selected?(hovered?SpellRowSelectedHoverFill:SpellRowSelectedFill):
+        hovered?hoverFill:idle;
+    // 列表均复用背包的调色板，先入队的 1 px 描边覆盖同层底色。
+    if(selected||hovered) {
+        const auto frame=selected?SpellRowSelectedFrame:window.ownerSession->UiFrame().hoverFramePaletteIndex;
+        rowOutline(x+1,y+1,box.rightWidth-2,box.rowHeight-2,static_cast<std::uint8_t>(frame));
+    }
+    if(row>0)rect(x+1,y,box.rightWidth-2,1,SpellRowDivider,223);
+    rect(x+1,y+1,box.rightWidth-2,box.rowHeight-1,fill,223);
+}
+void text(int x,int y,std::wstring_view value,bool enabled=true,std::optional<int> right=std::nullopt,int font=-1,int color=0) {
+    if(font<0)font=bodyFont();
+    const int viewportWidth=render::GetRendererLogicalWidth();
+    const std::array<std::int32_t,4> clip{std::max(0,x),std::max(0,y),
+        std::min(viewportWidth,right.value_or(viewportWidth)),std::min(y+32,render::GetRendererLogicalHeight())};
+    if(clip[0]>=clip[2]||clip[1]>=clip[3])return;
+    render::DrawText2_456670(static_cast<std::int16_t>(x),static_cast<std::int16_t>(y),3,
+        static_cast<std::int8_t>(font),static_cast<std::int8_t>(enabled?color:7),value,0,&clip);
+}
+void centered(int x,int y,int width,std::wstring_view value,bool enabled=true,int color=0) {
+    text(x+std::max(0,(width-render::TextMeasure(value,bodyFont()))/2),y,value,enabled,x+width,bodyFont(),color);
 }
 // 取自人物状态页的实线、点线和原版窗口拆分包的竖向分割线，均按原像素裁切。
-void rule(int x,int y,int width,bool dotted=false) {
+void rule(int x,int y,int width,bool dotted=false,std::uint32_t color=0xFFE8DCB2u) {
     const int top=dotted?0:2;
     const render::PngRectangle source{0,top,width,top+1};
     render::DrawPngImage(L"effects/arcane-ui/astrolabe-rules.png",&source,x,y,width,1,
-        dotted?0x997F7459u:0xFFE8DCB2u,222);
+        dotted?0x997F7459u:color,222);
 }
 void pageArrow(WindowInstance& window,ElementId id,bool enabled) {
     const auto* element=window.FindElementById(id);
@@ -125,33 +231,94 @@ void pageArrow(WindowInstance& window,ElementId id,bool enabled) {
 }
 void sprite(int column,int row,int x,int y,int size,std::uint32_t color=0xFFFFFFFFu,std::uint8_t layer=223) {
     const render::PngRectangle source{column*64,row*64,column*64+64,row*64+64};
-    render::DrawPngImage(L"effects/arcane-ui/astrolabe-parts-v2.png",&source,x,y,size,size,color,layer);
+    constexpr render::PngImageStyle smooth{};
+    render::DrawPngImage(L"effects/arcane-ui/astrolabe-parts-v2.png",&source,x,y,size,size,color,layer,nullptr,&smooth);
 }
-void channel(int x1,int y1,int x2,int y2,bool active,bool focus) {
-    const int distance=static_cast<int>(std::lround(std::hypot(x2-x1,y2-y1)));
-    if(!distance)return;
-    const render::PngRectangle source{0,192,64,200};
-    render::PngImageStyle style;
-    style.angle=std::atan2(y2-y1,x2-x1)*180.0/3.14159265358979323846;
-    // 保留原纹理的细边，在星空底纹上叠加一条明芯。未接通段用冷色区分。
-    const auto stroke=[&](int width,std::uint32_t tint) {
-        render::DrawPngImage(L"effects/arcane-ui/astrolabe-parts-v2.png",&source,
-            (x1+x2-distance)/2,(y1+y2-width)/2,distance,width,tint,222,nullptr,&style);
+constexpr std::uint32_t ChannelLockedBlue=0xFF527EADu;
+constexpr std::uint32_t ChannelOpenBlue=0xFF255D91u;
+constexpr std::uint32_t ChannelFocusBlue=0xFF187DC8u;
+constexpr std::uint32_t ChannelSocketHighlight=0xFF75C1EFu;
+
+struct ChannelSegment {float x,y,dx,dy,first,last;};
+
+std::optional<ChannelSegment> channelSegment(const Points& points,const Layout& box,int from,int to)
+{
+    const float x=static_cast<float>(points[from][0]),y=static_cast<float>(points[from][1]);
+    const float dx=points[to][0]-x,dy=points[to][1]-y;
+    const float length=std::hypot(dx,dy);
+    const float start=box.socketVisualSize(from)*0.5f-2.0f;
+    const float stop=length-box.socketVisualSize(to)*0.5f+2.0f;
+    if(stop<=start||length==0)return std::nullopt;
+    return ChannelSegment{x,y,dx/length,dy/length,start,stop};
+}
+
+void appendChannel(std::vector<render::CanvasShape>& shapes,const Points& points,const Layout& box,
+    int from,int to,bool connected,bool focused)
+{
+    const auto segment=channelSegment(points,box,from,to);
+    if(!segment)return;
+    const auto [x,y,dx,dy,start,stop]=*segment;
+    const float visible=stop-start;
+
+    render::CanvasShape stroke;
+    stroke.type=render::CanvasShapeType::Line;
+    stroke.thickness=focused?3:2;
+    stroke.color=focused?ChannelFocusBlue:connected?ChannelOpenBlue:ChannelLockedBlue;
+    const auto append=[&](float first,float last) {
+        stroke.x1=x+dx*first;
+        stroke.y1=y+dy*first;
+        stroke.x2=x+dx*last;
+        stroke.y2=y+dy*last;
+        shapes.push_back(stroke);
     };
-    stroke(focus?14:10,active?0xFFFFDC94u:0xFFBCD7FFu);
-    style.blend=render::PngImageBlend::Additive;
-    stroke(focus?8:4,focus?(active?0xFFFFF5C0u:0xFFC2E9FFu):(active?0xCEFFD687u:0x909CD8FFu));
-    if(focus)stroke(4,0xE0FFFFFFu);
+    if(connected) {
+        append(start,stop);
+        return;
+    }
+    // 只在孔框之间排虚线，缩小窗口时也保留可见的断点。
+    constexpr float gap=3.0f,targetDash=5.0f;
+    const int dashCount=std::max(1,static_cast<int>((visible+gap)/(targetDash+gap)));
+    const float dashLength=(visible-(dashCount-1)*gap)/dashCount;
+    for(int dash=0;dash<dashCount;++dash) {
+        const float first=start+dash*(dashLength+gap);
+        append(first,first+dashLength);
+    }
 }
-void button(WindowInstance& window,ElementId id,std::wstring_view label,bool enabled,bool selected=false) {
+void button(WindowInstance& window,ElementId id,std::wstring_view label,bool enabled,bool selected=false,
+            std::wstring_view filterValue={}) {
     const auto* element=window.FindElementById(id);
     if(!element||!element->visible)return;
-    const bool hover=element->mouseState!=WindowMouseState_None;
+    const bool hover=element->mouseState==WindowMouseState_Hover;
+    const bool pressed=element->mouseState==WindowMouseState_Press;
     const int x=window.x+element->x,y=window.y+element->y;
-    const render::PngRectangle source{64,192,192,220};
-    render::DrawPngImage(L"effects/arcane-ui/astrolabe-parts-v2.png",&source,x,y,element->width,element->height,
-        enabled?(selected||hover?0xFFFFE4A0u:0xFFDBC89Au):0xFF6B685Bu,223);
-    centered(x,y+(element->height-lineHeight()+3)/2,element->width,label,enabled);
+    const int labelY=y+(element->height-bodyFont())/2;
+    // 与原版对话框一致，按住优先于悬停。页签用按下帧表示当前页。
+    const bool down=enabled&&(selected||pressed);
+    const int image=down?243049:hover?243050:243048;
+    const int color=!enabled?PersonalMutedTextColor:pressed?79:0;
+    if(filterValue.empty()) {
+        const int inset=down?1:0;
+        centered(x+inset,labelY+inset,element->width,label,true,color);
+    } else {
+        // 工房与图鉴的筛选分三列排字，切换、按下及等待回包时都保持起点不变。
+        const int titleX=x+8,valueX=x+42,arrowX=x+element->width-14;
+        text(titleX,labelY,label,true,valueX,bodyFont(),color);
+        text(valueX,labelY,filterValue,true,arrowX,bodyFont(),color);
+        text(arrowX,labelY,L"›",true,x+element->width-2,bodyFont(),color);
+    }
+    if(enabled)nativeMenuSkin::DrawDialogButton(x,y,element->width,image);
+    else nativeMenuSkin::Panel(x,y,element->width,element->height,PersonalGridBorder,PersonalShadeFill,222);
+}
+void schoolFilterButton(WindowInstance& window,ElementId id,int school,bool enabled=true) {
+    button(window,id,L"属性",enabled,false,school<0?L"全部":Schools[school]);
+}
+std::int8_t nextSchoolFilter(int school,int step) {
+    constexpr int count=static_cast<int>(std::size(Schools))+1;
+    return static_cast<std::int8_t>((school+1+step+count)%count-1);
+}
+bool canFilterCrafts(const arcane::State& state) {
+    return state.workshop&&state.tab==2&&(!state.busy||state.waitingPreview)&&
+        state.snapshot&&state.snapshot->initialized&&state.snapshot->error.empty();
 }
 std::wstring pointsText(const std::array<int,7>& points) {
     std::wstring result;
@@ -172,14 +339,28 @@ std::wstring spellNames(const arcane::Snapshot& snapshot,const std::vector<int>&
 }
 std::vector<const arcane::Crystal*> offers(const arcane::State& state) {
     std::vector<const arcane::Crystal*> result;
-    if(state.snapshot)for(const auto& item:state.snapshot->exchange)if(item.enabled&&item.craftable&&item.school==state.school)result.push_back(&item);
+    if(state.snapshot)for(const auto& item:state.snapshot->exchange)
+        if(item.matchesCraftFilter(state.school))result.push_back(&item);
     return result;
+}
+using UnlockStatus=arcane::SpellGuideFilter::Status;
+constexpr const wchar_t* GuideStatusNames[]{L"全部",L"已解锁",L"未解锁"};
+bool spellVisible(const arcane::State& state,const arcane::Spell& spell) {
+    if(!state.showGuide)return spell.available;
+    const auto& filter=state.guideFilter;
+    if(filter.school>=0&&spell.school!=filter.school)return false;
+    return filter.status==UnlockStatus::All||spell.available==(filter.status==UnlockStatus::Unlocked);
 }
 std::vector<const arcane::Spell*> listedSpells(const arcane::State& state) {
     std::vector<const arcane::Spell*> result;
     if (state.snapshot) for (const auto& spell : state.snapshot->spells)
-        if (state.showGuide || spell.available) result.push_back(&spell);
+        if (spellVisible(state,spell)) result.push_back(&spell);
     return result;
+}
+void resetSpellPage(arcane::State& state) {
+    state.bagPage=0;
+    state.selectedSpell=-1;
+    state.detailScroll=0;
 }
 // 中枢每条链只计一次。遇到闭孔即断路，失效魔晶本身不贡献点数。
 std::array<int,7> chainTotal(const arcane::Snapshot& snapshot,int index) {
@@ -208,27 +389,28 @@ int closestChain(const arcane::Snapshot& snapshot,const arcane::Spell& spell) {
     }
     return best;
 }
-int hoveredChain(const WindowInstance& window,const arcane::Snapshot& snapshot,const Points& points) {
+int hoveredChain(const WindowInstance& window,const arcane::Snapshot& snapshot,const Points& points,const Layout& box) {
     const auto* surface=window.FindElementById(ChainSurface);
     if(!surface||!surface->visible||surface->mouseState!=WindowMouseState_Hover)return -1;
     const int x=surface->x+surface->data.mouse->deltaX,y=surface->y+surface->data.mouse->deltaY;
     // 与晶孔点击区及外框让开，斜线按到线段的距离命中，不用外接矩形。
-    for(const auto& point:points) {
+    for(std::size_t i=0;i<points.size();++i) {
+        const auto& point=points[i];
+        const int radius=box.socketVisualSize(static_cast<int>(i))/2, hitRadius=radius-3;
         const int dx=x-point[0],dy=y-point[1];
-        if((std::abs(dx)<=27&&std::abs(dy)<=27)||dx*dx+dy*dy<=30*30)return -1;
+        if((std::abs(dx)<=hitRadius&&std::abs(dy)<=hitRadius)||dx*dx+dy*dy<=radius*radius)return -1;
     }
     int best=-1;
     double nearest=9.0*9.0;
     for(int line=0;line<static_cast<int>(snapshot.chains.size());++line) {
         int previous=0;
         for(const int slot:snapshot.chains[line]) {
-            const auto& a=points[previous];
-            const auto& b=points[slot];
+            const auto segment=channelSegment(points,box,previous,slot);
             previous=slot;
-            const double dx=b[0]-a[0],dy=b[1]-a[1],length2=dx*dx+dy*dy;
-            if(length2==0)continue;
-            const double t=std::clamp(((x-a[0])*dx+(y-a[1])*dy)/length2,0.0,1.0);
-            const double u=x-a[0]-t*dx,v=y-a[1]-t*dy;
+            if(!segment)continue;
+            const auto [sx,sy,dx,dy,start,stop]=*segment;
+            const float t=std::clamp((x-sx)*dx+(y-sy)*dy,start,stop);
+            const float u=x-sx-t*dx,v=y-sy-t*dy;
             if(u*u+v*v<=nearest){nearest=u*u+v*v;best=line;}
         }
     }
@@ -246,9 +428,9 @@ std::wstring spellHint(const arcane::Spell& spell) {
     if(!spell.available)result+=L" 需求"+pointsText(spell.required);
     return result;
 }
-std::wstring fragmentAmount(int amount,int width) {
+std::wstring fragmentAmount(int amount,int width,int font) {
     auto label=std::to_wstring(amount);
-    if(render::TextMeasure(label,12)<=width)return label;
+    if(render::TextMeasure(label,font)<=width)return label;
     if(amount<10000)return label;
     const int scale=amount>=100000000?100000000:10000;
     const auto unit=scale==100000000?L"亿":L"万";
@@ -256,7 +438,7 @@ std::wstring fragmentAmount(int amount,int width) {
     const int tenth=amount/(scale/10)%10;
     if(tenth) {
         label=integer+L"."+std::to_wstring(tenth)+unit;
-        if(render::TextMeasure(label,12)<=width)return label;
+        if(render::TextMeasure(label,font)<=width)return label;
     }
     return integer+unit;
 }
@@ -272,7 +454,8 @@ std::wstring fragmentHint(const arcane::Snapshot& snapshot,int school) {
 }
 std::size_t rowCount(const arcane::State& state) {
     if(!state.snapshot)return 0;
-    if(state.tab==1)return listedSpells(state).size();
+    if(state.tab==1)return std::count_if(state.snapshot->spells.begin(),state.snapshot->spells.end(),
+        [&](const auto& spell){return spellVisible(state,spell);});
     if(state.tab==2)return offers(state).size();
     if(state.tab==3)return 7;
     if(state.tab==4)return arcane::RepairItems(*state.snapshot).size();
@@ -296,6 +479,11 @@ const arcane::Crystal* selected(const arcane::State& state) {
     return socket.crystal?&*socket.crystal:nullptr;
 }
 std::wstring socketName(int socket) {return socket==0?std::wstring(L"中枢"):L"晶孔 "+std::to_wstring(socket);}
+std::wstring_view workshopAction(const arcane::State& state) {
+    if(state.tab==2)return L"制作";
+    if(state.tab==4)return L"修复";
+    return state.snapshot&&(state.snapshot->openMask&(1<<state.socket))?L"升级":L"开孔";
+}
 std::wstring repairLocation(const arcane::RepairTarget& row) {
     if(row.socket>=0)return socketName(row.socket);
     const int index=row.item->slot-8;
@@ -318,25 +506,49 @@ std::wstring socketStatus(const arcane::Snapshot& snapshot,int index) {
     constexpr const wchar_t* names[]{L"未开放",L"空孔",L"生效",L"装配失配",L"未连通",L"模板缺失"};
     return socket.status>=0&&socket.status<6?names[socket.status]:L"状态待确认";
 }
-std::vector<std::wstring> details(const arcane::State& state) {
+std::wstring workshopPoints(std::wstring label,const std::array<int,7>& points,int width) {
+    // 属性名和数量作为一组换行，避免把单项的数字拆到下一行。
+    std::wstring line=std::move(label),result;
+    bool hasAmount=false;
+    for(std::size_t i=0;i<points.size();++i) {
+        if(!points[i])continue;
+        const auto amount=Schools[i]+std::to_wstring(points[i]);
+        if(width>0&&render::TextMeasure(line+L"  "+amount,bodyFont())>width) {
+            result+=line+L"\n";
+            line.clear();
+        }
+        if(!line.empty())line+=L"  ";
+        line+=amount;
+        hasAmount=true;
+    }
+    if(!hasAmount)line+=L"  无";
+    return result+line;
+}
+std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0) {
     std::vector<std::wstring> result;
     if(!state.snapshot){result.push_back(L"正在同步星盘…");return result;}
     const auto& snapshot=*state.snapshot;
     if(state.tab==1) {
-        const auto spell=std::find_if(snapshot.spells.begin(),snapshot.spells.end(),[&](const auto& item){return item.tech==state.selectedSpell;});
-        if(spell==snapshot.spells.end()){result.push_back(L"选择魔法查看属性需求");return result;}
+        const auto spell=std::find_if(snapshot.spells.begin(),snapshot.spells.end(),[&](const auto& item){
+            return item.tech==state.selectedSpell&&spellVisible(state,item);
+        });
+        if(spell==snapshot.spells.end()) {
+            if(rowCount(state)==0)return {};
+            result.push_back(snapshot.spells.empty()?L"暂无魔法资料。":L"选择魔法查看说明和属性需求。");
+            return result;
+        }
         result={spellHint(*spell)};
         return result;
     }
+    const auto* quote=arcane::CanConfirmWorkshop(state)?&*snapshot.preview:nullptr;
     if(state.tab==4) {
         const auto rows=arcane::RepairItems(snapshot);
         if(rows.empty())return {L"耐久已满的魔晶无需修复。",L"暂停使用的魔晶暂不提供修复。"};
         for(const auto& row:rows)if(row.item->id==state.selectedCrystal) {
             const auto& item=*row.item;
-            const bool preview=snapshot.preview && snapshot.preview->kind=="repair" && !state.confirmPayload.empty();
             result.push_back(item.name+L"　"+repairLocation(row));
             result.push_back(arcane::DurabilityText(item));
-            result.push_back(std::wstring(preview?L"本次费用  ":L"修复费用  ")+pointsText(preview?snapshot.preview->cost:item.repairCost));
+            result.push_back(workshopPoints(L"修复费用",quote?quote->cost:item.repairCost,lineWidth));
             if(item.school>=0 && item.school<7)result.push_back(std::wstring(L"持有  ")+Schools[item.school]+L"碎片 "+std::to_wstring(snapshot.materials[item.school]));
             result.push_back(L"修复后耐久恢复至 "+std::to_wstring(item.maxDurability)+L"。");
             if(!snapshot.workshopAvailable)result.push_back(L"请重新与导力工房师交谈。");
@@ -348,19 +560,27 @@ std::vector<std::wstring> details(const arcane::State& state) {
         const auto& socket=snapshot.sockets[state.socket];
         const bool open=(snapshot.openMask&(1<<state.socket))!=0;
         result.push_back(socketName(state.socket)+L"  Lv"+std::to_wstring(socket.grade)+L"  "+socketStatus(snapshot,state.socket));
-        if(!open&&std::none_of(socket.openCost.begin(),socket.openCost.end(),[](int value){return value>0;}))
+        if(open&&socket.grade>=snapshot.maxSocketGrade)
+            result.push_back(socket.grade>=3?L"该晶孔已达到最高等级。":L"当前职业阶段无法继续升级。");
+        else if(!open&&std::none_of(socket.openCost.begin(),socket.openCost.end(),[](int value){return value>0;}))
             result.push_back(L"请先开放同链前置晶孔。");
-        else result.push_back(open?L"升级费用  "+pointsText(socket.upgradeCost):L"开孔费用  "+pointsText(socket.openCost));
-        result.push_back(L"持有碎片  "+pointsText(snapshot.materials));
-        result.push_back(L"王宫可升Lv2，大师可升Lv3。同链晶孔依次开放。");
+        else {
+            const auto& cost=quote?quote->cost:(open?socket.upgradeCost:socket.openCost);
+            result.push_back(workshopPoints(open?L"升级费用":L"开孔费用",cost,lineWidth));
+        }
+        result.push_back(workshopPoints(L"持有碎片",snapshot.materials,lineWidth));
+        result.push_back(L"王宫可升Lv2，大师可升Lv3。");
+        result.push_back(L"同链晶孔依次开放。");
         if(!snapshot.workshopAvailable)result.push_back(L"请重新与导力工房师交谈。");
     } else if(const auto* item=selected(state)) {
         result.push_back(item->name+L"  "+std::to_wstring(item->itemLevel)+L"级魔晶");
         result.push_back(item->description);
-        result.push_back(L"属性值  "+pointsText(item->points));
+        result.push_back(workshopPoints(L"属性值",item->points,lineWidth));
         result.push_back(L"需要Lv"+std::to_wstring(item->minimumGrade)+L"晶孔，职业可装备至"+std::to_wstring(snapshot.maxItemLevel)+L"级。");
-        if(state.tab==2)result.push_back(L"制作费用  "+pointsText(item->cost));
+        if(state.tab==2)result.push_back(workshopPoints(L"制作费用",quote?quote->cost:item->cost,lineWidth));
         else if(const auto reason=arcane::EquipRestriction(snapshot,*item,state.socket);!reason.empty())result.push_back(reason);
+    } else if(state.tab==2) {
+        if(!offers(state).empty())result.push_back(L"选择魔晶查看属性和制作费用。");
     } else {
         result.push_back(socketName(state.socket)+L"  "+socketStatus(snapshot,state.socket));
         result.push_back(snapshot.required[state.socket]>=0?
@@ -368,32 +588,77 @@ std::vector<std::wstring> details(const arcane::State& state) {
         result.push_back((snapshot.openMask&(1<<state.socket))==0?
             L"请与法兰城教官旁的导力工房师交谈开孔。":L"选择魔晶查看属性，或从背包拖入孔位。");
     }
-    if(snapshot.preview) {
+    if(snapshot.preview&&snapshot.preview->kind=="equip") {
         const auto& preview=*snapshot.preview;
-        if(preview.kind=="equip") {
-            result.push_back(L"装配后  "+arcane::ModifiersText(preview.modifiers));
-            result.push_back(L"新增魔法  "+spellNames(snapshot,preview.unlocks));
-            result.push_back(L"失去魔法  "+spellNames(snapshot,preview.loses));
-        } else result.push_back(L"本次费用  "+pointsText(preview.cost));
+        result.push_back(L"装配后  "+arcane::ModifiersText(preview.modifiers));
+        result.push_back(L"新增魔法  "+spellNames(snapshot,preview.unlocks));
+        result.push_back(L"失去魔法  "+spellNames(snapshot,preview.loses));
     }
     return result;
 }
 void invalidatePreview(arcane::State& state) {
     state.confirmPayload.clear();state.detailScroll=0;
+    state.workshopPreviewRequested=state.workshop;
+    if(state.workshop)state.feedback.clear();
     if(state.snapshot)state.snapshot->preview.reset();
+}
+void releaseArcaneWindow(WindowInstance& window) {
+    auto& state=window.ownerSession->TacticalProtocol().arcane;
+    state.openRequested=false;
+    state.workshop=false;
+    invalidatePreview(state);
+    WindowRuntime_ReleaseDefault(window);
+}
+void previewSelection(session::ClientSession& session,arcane::State& state) {
+    if(!state.workshopPreviewRequested||!state.workshop||state.busy||!state.snapshot||
+        state.inventoryDirty||state.forceFullSync||state.revisionRead!=arcane::State::RevisionRead::none)return;
+    // 选项或账本变化后只询价一次。校验失败时不能按帧重复发包。
+    state.workshopPreviewRequested=false;
+    const auto& snapshot=*state.snapshot;
+    if(!snapshot.initialized||!snapshot.workshopAvailable||!snapshot.error.empty())return;
+    if(state.tab==2) {
+        if(state.selectedTemplate>=0)(void)arcane::PreviewBuy(session);
+    } else if(state.tab==4) {
+        if(!state.selectedCrystal.empty())(void)arcane::PreviewRepair(session);
+    } else if(state.tab==3) {
+        const auto& socket=snapshot.sockets[state.socket];
+        if(snapshot.openMask&(1<<state.socket)) {
+            if(socket.grade<snapshot.maxSocketGrade)(void)arcane::PreviewUpgrade(session);
+        } else if(state.socket>0&&std::any_of(socket.openCost.begin(),socket.openCost.end(),[](int amount){return amount>0;})) {
+            (void)arcane::PreviewUnlock(session);
+        }
+    }
+}
+void changePage(arcane::State& state,const Layout& box,int direction) {
+    const int lastPage=static_cast<int>(std::max(std::size_t{1},rowCount(state))-1)/box.rows;
+    const int next=std::clamp(state.bagPage+direction,0,lastPage);
+    if(next==state.bagPage)return;
+    state.bagPage=next;
+    state.detailScroll=0;
+    if(state.tab==1)state.selectedSpell=-1;
+    if(state.tab==2||state.tab==4) {
+        invalidatePreview(state);
+        if(state.tab==2)state.selectedTemplate=-1;
+        else state.selectedCrystal.clear();
+    }
 }
 std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
     auto& session=*window.ownerSession;auto& state=session.TacticalProtocol().arcane;
-    const auto box=layout(window.width,window.height,state.workshop);
+    const auto box=layout(window.width,window.height,state);
     if(id==ChainSurface)return 0; // 只观察悬停，不截获晶孔点击和拖放。
     if(id>=SocketFirst&&id<SocketFirst+7&&(mouse&(MouseFlag_Dragging|MouseFlag_DragFinish))!=0) {
         const int socket=static_cast<int>(id-SocketFirst);
         session.UiFrame().hoverText=L"将魔晶装入"+socketName(socket);
-        if((mouse&MouseFlag_DragFinish)!=0) {
+        const bool releasedCrystal=!state.workshop&&state.drag&&WindowDrag_ReadKind(session)==2&&
+            WindowDrag_ReadMousePhase(session)==1&&
+            (platform::ReadSessionMouseEdgeButtons(session)&platform::LegacyMouseEdge_LUp)!=0;
+        if((mouse&MouseFlag_DragFinish)!=0||releasedCrystal) {
             if(state.workshop)state.feedback=L"请在个人星盘装备魔晶。";
             else if(WindowDrag_ReadKind(session)==2)(void)arcane::DropCrystal(session,socket,WindowDrag_ReadSourceIndex(session));
             else state.feedback=L"请从人物背包拖入魔晶。";
-            WindowDrag_Reset(session);state.drag.reset();
+            if(releasedCrystal)WindowDrag_ResetMouse(session);
+            else WindowDrag_Reset(session);
+            state.drag.reset();
         }
         return 1;
     }
@@ -401,19 +666,21 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
         const int wheel=WindowPeekMouseWheelDelta(session);
         if(wheel&&(id==Detail||id==Scroll||(id>=RowFirst&&id<RowFirst+MaximumRows))) {
             if(id==Detail)state.detailScroll=std::clamp(state.detailScroll+(wheel>0?-1:1),0,1024);
-            else {
-                const int page=std::clamp(state.bagPage+(wheel>0?-1:1),0,
-                    static_cast<int>((std::max)(std::size_t{1},rowCount(state))-1)/box.rows);
-                if(page!=state.bagPage && state.tab==4){invalidatePreview(state);state.selectedCrystal.clear();}
-                if(page!=state.bagPage && state.tab==1)state.selectedSpell=-1;
-                state.bagPage=page;
-            }
+            else if(!state.workshop||!state.busy||state.waitingPreview)changePage(state,box,wheel>0?-1:1);
             WindowConsumeMouseWheelDelta(session);
         }
-        if(id>=FragmentFirst&&id<FragmentFirst+7&&state.snapshot) {
+        if(id==Confirm&&state.workshop&&state.snapshot&&state.snapshot->initialized) {
+            if(arcane::CanConfirmWorkshop(state))
+                session.UiFrame().hoverText=L"确认"+std::wstring(workshopAction(state))+L"，消耗 "+pointsText(state.snapshot->preview->cost);
+            else if(state.waitingPreview||state.workshopPreviewRequested)session.UiFrame().hoverText=L"正在核对费用…";
+            else if(!state.feedback.empty())session.UiFrame().hoverText=state.feedback;
+        } else if(id>=FragmentFirst&&id<FragmentFirst+7&&state.snapshot) {
             session.UiFrame().hoverText=fragmentHint(*state.snapshot,static_cast<int>(id-FragmentFirst));
         } else if(id==SpellTab||id==GuideTab) {
-            session.UiFrame().hoverText=id==SpellTab?L"查看当前魔晶组合已解锁的魔法。":L"查看全部魔法及未解锁魔法的属性需求。";
+            session.UiFrame().hoverText=id==SpellTab?L"查看当前魔晶组合已解锁的魔法。":L"按属性和解锁状态查看魔法及其需求。";
+        } else if(id==School||id==GuideSchool||id==GuideStatus) {
+            session.UiFrame().hoverText=id==School?L"筛选魔晶属性。左键下一项，右键上一项。":
+                id==GuideSchool?L"筛选魔法属性。左键下一项，右键上一项。":L"筛选解锁状态。左键下一项，右键上一项。";
         } else if(id>=RowFirst&&id<RowFirst+MaximumRows&&state.tab==1&&state.snapshot) {
             const auto spells=listedSpells(state);
             const int index=state.bagPage*box.rows+static_cast<int>(id-RowFirst);
@@ -445,6 +712,27 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
             if(state.snapshot->required[index]>=0)session.UiFrame().hoverText+=L"\n限定属性 "+std::wstring(Schools[state.snapshot->required[index]]);
         }
     }
+    if((id==School||(!state.workshop&&state.showGuide&&(id==GuideSchool||id==GuideStatus)))&&
+        (mouse&(MouseFlag_LDownEvent|MouseFlag_RDownEvent))!=0&&WindowDrag_ReadKind(session)==0) {
+        const int step=(mouse&MouseFlag_RDownEvent)?-1:1;
+        if(id==School) {
+            if(!canFilterCrafts(state))return 1;
+            invalidatePreview(state);
+            state.school=nextSchoolFilter(state.school,step);
+            state.selectedTemplate=-1;
+            state.bagPage=0;
+            return 1;
+        }
+        auto& filter=state.guideFilter;
+        if(id==GuideSchool) {
+            filter.school=nextSchoolFilter(filter.school,step);
+        } else {
+            constexpr int count=static_cast<int>(std::size(GuideStatusNames));
+            filter.status=static_cast<UnlockStatus>((static_cast<int>(filter.status)+step+count)%count);
+        }
+        resetSpellPage(state);
+        return 1;
+    }
     if((mouse&MouseFlag_RDownEvent)!=0&&id>=SocketFirst&&id<SocketFirst+7&&
         !state.workshop&&state.snapshot&&WindowDrag_ReadKind(session)==0) {
         state.socket=static_cast<int>(id-SocketFirst);
@@ -452,22 +740,13 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
         return 1;
     }
     if((mouse&MouseFlag_LDownEvent)==0)return 0;
-    if(id==Close){state.openRequested=false;state.workshop=false;window.state|=0x8000u;return 1;}
-    if(state.workshop&&state.busy)return 1;
+    if(id==Close||id==WorkshopClose){window.state|=0x8000u;return 1;}
+    if(state.workshop&&state.busy&&!state.waitingPreview)return 1;
     if(state.snapshot&&state.snapshot->activationRules&&!state.snapshot->initialized) {
         if(state.workshop&&id==Confirm)(void)arcane::Activate(session);
         return 1;
     }
     if(id==Confirm){(void)arcane::ConfirmChange(session);return 1;}
-    if(id==Equip) {
-        if(state.tab==2)(void)arcane::PreviewBuy(session);
-        else if(state.tab==4)(void)arcane::PreviewRepair(session);
-        else if(state.tab==3&&state.snapshot) {
-            if((state.snapshot->openMask&(1<<state.socket))==0)(void)arcane::PreviewUnlock(session);
-            else (void)arcane::PreviewUpgrade(session);
-        }
-        return 1;
-    }
     if(id==Remove){if(state.tab==0)(void)arcane::Change(session,true);return 1;}
     if(id>=SocketFirst&&id<SocketFirst+7){
         invalidatePreview(state);state.socket=static_cast<int>(id-SocketFirst);state.selectedCrystal.clear();
@@ -480,20 +759,17 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
     }
     else if(!state.workshop&&(id==SpellTab||id==GuideTab)) {
         if(state.showGuide!=(id==GuideTab)) {
-            state.showGuide=id==GuideTab;state.bagPage=0;state.selectedSpell=-1;
+            state.showGuide=id==GuideTab;
+            resetSpellPage(state);
         }
     }
     else if(id==BagTab||id==ExchangeTab||id==WorkshopTab||id==RepairTab) {
         if(id==RepairTab&&(!state.workshop||!state.snapshot||!state.snapshot->durabilityRules))return 1;
         invalidatePreview(state);state.tab=id==BagTab?0:id==ExchangeTab?2:id==WorkshopTab?3:4;
-        state.bagPage=0;state.selectedCrystal.clear();
-    } else if(id==School){invalidatePreview(state);state.school=(state.school+1)%7;state.selectedTemplate=-1;state.bagPage=0;}
+        state.bagPage=0;state.selectedCrystal.clear();state.selectedTemplate=-1;
+    }
     else if(id==Previous||id==Next) {
-        const int page=std::clamp(state.bagPage+(id==Next?1:-1),0,
-            static_cast<int>((std::max)(std::size_t{1},rowCount(state))-1)/box.rows);
-        if(page!=state.bagPage && state.tab==4){invalidatePreview(state);state.selectedCrystal.clear();}
-        if(page!=state.bagPage && state.tab==1)state.selectedSpell=-1;
-        state.bagPage=page;
+        changePage(state,box,id==Next?1:-1);
     }
     else if(id>=RowFirst&&id<RowFirst+MaximumRows&&state.snapshot) {
         const int index=state.bagPage*box.rows+static_cast<int>(id-RowFirst);
@@ -534,41 +810,55 @@ std::int32_t update(WindowInstance& window,std::int32_t) {
     const bool repairTab=state.workshop&&state.snapshot&&state.snapshot->durabilityRules==1;
     if(!state.workshop)state.tab=1;
     else if(state.tab!=2&&state.tab!=3&&!(repairTab&&state.tab==4)){state.tab=3;state.bagPage=0;}
-    const auto box=layout(window.width,window.height,state.workshop);
+    previewSelection(session,state);
+    const auto box=layout(window.width,window.height,state);
     area(window,Close,box.width-44,6,17,17);
     window.secondaryCount=1;
     window.dragRects40[0].x=24;window.dragRects40[0].y=0;
     window.dragRects40[0].width=box.width-84;window.dragRects40[0].height=27;
     const bool awaiting=state.snapshot&&state.snapshot->activationRules&&!state.snapshot->initialized;
-    const int tabWidth=repairTab?(box.rightWidth-12)/3:(box.rightWidth-6)/2;
+    const int tabCount=repairTab?3:2;
+    const int tabWidth=(box.rightWidth-(tabCount-1)*TabGap)/tabCount;
+    const int tabStep=tabWidth+TabGap;
     area(window,BagTab,0,0,0,0,false);
-    area(window,SpellTab,box.right,31,box.spellTabWidth(),22,!state.workshop);
-    area(window,GuideTab,box.right+box.spellTabWidth()+4,31,box.spellTabWidth(),22,!state.workshop);
-    area(window,ExchangeTab,box.right,88,tabWidth,28,state.workshop);
-    area(window,WorkshopTab,box.right+tabWidth+6,88,tabWidth,28,state.workshop);
-    area(window,RepairTab,box.right+2*(tabWidth+6),88,tabWidth,28,repairTab);
-    area(window,School,box.right,54,box.rightWidth-90,26,state.tab==2);
+    area(window,SpellTab,box.right,TabY,PersonalTabWidth,TabHeight,!state.workshop);
+    area(window,GuideTab,box.right+PersonalTabWidth+TabGap,TabY,PersonalTabWidth,TabHeight,!state.workshop);
+    area(window,ExchangeTab,box.right,TabY,tabWidth,TabHeight,state.workshop);
+    area(window,WorkshopTab,box.right+tabStep,TabY,repairTab?tabWidth:box.rightWidth-tabStep,TabHeight,state.workshop);
+    area(window,RepairTab,box.right+2*tabStep,TabY,repairTab?box.rightWidth-2*tabStep:0,TabHeight,repairTab);
+    area(window,School,box.right,WorkshopHeaderTop,PersonalTabWidth,TabHeight,state.tab==2);
+    const bool guide=!state.workshop&&state.showGuide&&!awaiting;
+    area(window,GuideSchool,box.right,GuideFilterY,PersonalTabWidth,TabHeight,guide);
+    area(window,GuideStatus,box.right+PersonalTabWidth+TabGap,GuideFilterY,PersonalTabWidth,TabHeight,guide);
     area(window,Scroll,box.right,box.listTop,box.rightWidth,box.rows*box.rowHeight);
     for(int row=0;row<MaximumRows;++row)area(window,RowFirst+row,box.right,box.listTop+row*box.rowHeight,
         box.rightWidth,box.rowHeight-1,row<box.rows);
-    const int pagerY=state.workshop?box.pager():33;
-    area(window,Previous,box.right+box.rightWidth-38,pagerY,18,18);
-    area(window,Next,box.right+box.rightWidth-18,pagerY,18,18);
-    area(window,Detail,box.right,box.detail(),box.rightWidth,std::max(0,box.buttons()-box.detail()-10),state.workshop);
-    area(window,Modifiers,20,32,box.leftWidth,20,!state.workshop);
-    const int half=(box.rightWidth-8)/2;
-    area(window,Equip,box.right,box.buttons(),half,26,state.tab>=2);
+    const int pagerY=box.pagerControlsY(state.workshop);
+    const int pagerLeft=box.pagerLeft();
+    const int pagerNext=pagerLeft+PersonalPagerWidth-PagerArrowSize;
+    area(window,Previous,pagerLeft,pagerY,PagerArrowSize,PagerArrowSize);
+    area(window,Next,pagerNext,pagerY,PagerArrowSize,PagerArrowSize);
+    area(window,Detail,box.right,box.detailTop(state.workshop),box.rightWidth,box.detailHeight(state.workshop));
+    area(window,Modifiers,20,TabY,box.leftWidth,TabHeight,!state.workshop);
+    const int half=(box.rightWidth-WorkshopButtonGap)/2;
+    area(window,Confirm,box.right,box.buttons(),half,TabHeight,state.workshop);
     area(window,Remove,0,0,0,0,false);
-    area(window,Confirm,box.right,box.height-45,box.rightWidth,26,state.tab>=2);
+    const int closeOffset=half+WorkshopButtonGap;
+    area(window,WorkshopClose,box.right+closeOffset,box.buttons(),box.rightWidth-closeOffset,TabHeight,state.workshop);
     const auto points=positions(state,box);
-    area(window,ChainSurface,22,55,box.leftWidth,box.fragmentY(0)-55,
+    constexpr int chainTop=52;
+    const int chainBottom=box.height-FragmentLabelInset;
+    area(window,ChainSurface,22,chainTop,box.leftWidth,chainBottom-chainTop,
         state.snapshot&&!awaiting&&!state.snapshot->chains.empty());
-    for(int i=0;i<7;++i)area(window,SocketFirst+i,points[i][0]-27,points[i][1]-27,54,54);
-    for(int i=0;i<7;++i)area(window,FragmentFirst+i,box.fragmentX(i),box.fragmentY(i),box.fragmentWidth(),21,
+    for(int i=0;i<7;++i) {
+        const int socketHit=box.socketVisualSize(i)-6;
+        area(window,SocketFirst+i,points[i][0]-socketHit/2,points[i][1]-socketHit/2,socketHit,socketHit);
+    }
+    for(int i=0;i<7;++i)area(window,FragmentFirst+i,box.fragmentX(i),box.fragmentY(i),box.fragmentWidth()-FragmentGap,FragmentRowHeight-1,
         state.snapshot&&state.snapshot->crystalRules>=2&&(state.snapshot->initialized||awaiting));
     if(awaiting) {
-        for(ElementId id=Equip;id<RowFirst+MaximumRows;++id) {
-            if((id==Confirm&&state.workshop)||(id>=FragmentFirst&&id<FragmentFirst+7))continue;
+        for(ElementId id=WorkshopClose;id<RowFirst+MaximumRows;++id) {
+            if(((id==Confirm||id==WorkshopClose)&&state.workshop)||(id>=FragmentFirst&&id<FragmentFirst+7))continue;
             if(auto* element=window.FindElementById(id))element->visible=0;
         }
     }
@@ -577,110 +867,135 @@ std::int32_t update(WindowInstance& window,std::int32_t) {
     return 1;
 }
 void drawDetails(WindowInstance& window,const Layout& box,arcane::State& state) {
+    const int left=window.x+box.right,top=window.y+box.detailTop(state.workshop);
+    const int height=box.detailHeight(state.workshop);
+    if(height==0)return;
     std::vector<std::wstring> lines;
-    for(const auto& paragraph:details(state)) {
-        const auto wrapped=render::Font::split(paragraph,bodyFont(),box.rightWidth-18);
+    const int lineWidth=box.rightWidth-18;
+    for(const auto& paragraph:details(state,lineWidth)) {
+        const auto wrapped=render::Font::split(paragraph,bodyFont(),lineWidth);
         lines.insert(lines.end(),wrapped.begin(),wrapped.end());
     }
-    const int visible=std::max(1,(box.buttons()-box.detail()-18)/lineHeight());
+    const int lineHeight=state.workshop?16:NativeSpellDescriptionLineHeight;
+    const int visible=std::max(1,(height-8)/lineHeight);
     state.detailScroll=std::clamp(state.detailScroll,0,std::max(0,static_cast<int>(lines.size())-visible));
-    rect(window.x+box.right,window.y+box.detail(),box.rightWidth,box.buttons()-box.detail()-10,0x80302A21u);
-    for(int i=0;i<visible&&state.detailScroll+i<static_cast<int>(lines.size());++i)
-        text(window.x+box.right+8,window.y+box.detail()+5+i*lineHeight(),lines[state.detailScroll+i],true,window.x+box.width-34);
-    if(static_cast<int>(lines.size())>visible) {
-        const int height=box.buttons()-box.detail()-22;
-        const int thumb=std::max(12,height*visible/static_cast<int>(lines.size()));
-        const int offset=(height-thumb)*state.detailScroll/(static_cast<int>(lines.size())-visible);
-        rect(window.x+box.right+box.rightWidth-5,window.y+box.detail()+5,2,height,0xFF5E5439u,223);
-        rect(window.x+box.right+box.rightWidth-5,window.y+box.detail()+5+offset,2,thumb,0xFFC5AE70u,224);
+    rect(left,top,box.rightWidth,height,GuideDetailBackground);
+    for(int i=0;i<visible&&state.detailScroll+i<static_cast<int>(lines.size());++i) {
+        const int y=top+(state.workshop?7:4)+i*lineHeight;
+        text(left+8,y,lines[state.detailScroll+i],true,left+box.rightWidth-8);
+    }
+    if(static_cast<int>(lines.size())>visible&&height>24) {
+        const int track=height-12;
+        const int thumb=std::max(12,track*visible/static_cast<int>(lines.size()));
+        const int offset=(track-thumb)*state.detailScroll/(static_cast<int>(lines.size())-visible);
+        rect(left+box.rightWidth-5,top+5,2,track,0xFF5E5439u,223);
+        rect(left+box.rightWidth-5,top+5+offset,2,thumb,0xFFC5AE70u,224);
     }
 }
 std::int32_t draw(WindowInstance& window, std::int32_t) {
     auto& session = *window.ownerSession;
     auto& state = session.TacticalProtocol().arcane;
-    const auto box = layout(window.width, window.height, state.workshop);
+    render::ClearTextQueueTail_456D50(3);
+    const auto box = layout(window.width, window.height, state);
     const auto points = positions(state, box);
     const auto* snapshot = state.snapshot ? &*state.snapshot : nullptr;
-    const bool ready = snapshot && snapshot->initialized && !state.busy && snapshot->error.empty();
-    const wchar_t* background = box.width >= 860 ? L"effects/arcane-ui/astrolabe-wide-v2.png" :
-        box.width >= 720 ? L"effects/arcane-ui/astrolabe-medium-v2.png" :
-        box.width >= 620 ? L"effects/arcane-ui/astrolabe-compact-v2.png" : L"effects/arcane-ui/astrolabe-narrow-v3.png";
-    if (render::DrawPngImage(background, nullptr, window.x, window.y, box.width, box.height, 0xFFFFFFFFu, 220) < 0)
-        rect(window.x, window.y, box.width, box.height, 0xF0353225u, 220);
+    const bool canSelect = !state.busy||state.waitingPreview;
+    nativeMenuSkin::DrawIvoryFrame(window);
+    // 沿象牙底图原有的内边线加深直线段，两端接回素材本身的圆角。
+    constexpr int innerBottomLeft=13, innerBottomRight=34, innerBottomInset=11;
+    const int innerBottom=window.y+box.height-innerBottomInset;
+    const int innerBottomWidth=box.width-innerBottomLeft-innerBottomRight;
+    rect(window.x+innerBottomLeft,innerBottom,innerBottomWidth,1,0xFF847652u,221);
+    rect(window.x+innerBottomLeft,innerBottom+1,innerBottomWidth,1,0xFFF6EBD1u,221);
+    const int bodyColor=PersonalTextColor;
+    constexpr auto ruleColor=0xFF9D854Fu;
     const int left=window.x+22, right=window.x+box.right, edge=right+box.rightWidth;
     const auto spells=listedSpells(state);
     const auto exchange=offers(state);
     const auto repairs=state.tab==4&&snapshot?arcane::RepairItems(*snapshot):std::vector<arcane::RepairTarget>{};
     const int count=static_cast<int>(state.tab==1?spells.size():state.tab==2?exchange.size():
         state.tab==4?repairs.size():rowCount(state));
-    text(left,window.y+9,state.workshop?L"导力工房":L"星 盘",true,right-18,1,12);
+    const std::wstring_view title=state.workshop?L"导力工房":L"个人星盘";
+    constexpr int titleFont=1;
+    const int titleX=window.x+(window.width-render::TextMeasure(title,titleFont))/2;
+    text(titleX,window.y+11,title,true,window.x+window.width-48,titleFont,PersonalTextColor);
     const render::PngRectangle divider{0,4,7,box.height-46};
     render::DrawPngImage(L"effects/arcane-ui/astrolabe-rules.png",&divider,
-        right-17,window.y+32,7,box.height-50,0xFFFFFFFFu,222);
-    text(left,window.y+36,state.tab==4?L"魔 晶 修 复":state.workshop?L"晶 孔 维 护":L"魔 晶 配 置",true,left+94,1,120);
+        right-17,window.y+32,7,box.height-50,0xFFC0A873u,222);
+    if(state.workshop)text(left,window.y+TabY+3,state.tab==4?L"魔晶修复":state.tab==2?L"制作魔晶":L"晶孔维护",true,left+94,bodyFont(),bodyColor);
+    else text(left,window.y+TabY+3,L"魔晶配置",true,right-25,bodyFont(),bodyColor);
     if(snapshot) {
         const auto limit=state.workshop?L"晶孔上限 Lv"+std::to_wstring(snapshot->maxSocketGrade):
             L"魔晶上限 Lv"+std::to_wstring(snapshot->maxItemLevel);
-        text(right-28-render::TextMeasure(limit,12),window.y+37,limit,true,right-26,12,11);
+        text(right-28-render::TextMeasure(limit,12),window.y+TabY+3,
+            limit,true,right-26,12,bodyColor);
     }
-    rule(left,window.y+54,right-left-27);
+    rule(left,window.y+50,right-left-27,false,ruleColor);
     const bool awaiting=snapshot&&snapshot->activationRules&&!snapshot->initialized;
     if(!state.workshop&&!awaiting) {
-        const int tab=box.spellTabWidth();
-        const auto drawTab=[&](ElementId id,int x,std::wstring_view title,bool active) {
-            const auto* element=window.FindElementById(id);
-            const bool hover=element&&element->mouseState!=WindowMouseState_None;
-            text(x+(tab-render::TextMeasure(title,12))/2,window.y+36,title,true,x+tab,12,active||hover?4:100);
-            if(active)rect(x+2,window.y+52,tab-4,2,0xFFE3BD74u,223);
-        };
-        drawTab(SpellTab,right,tab<50?L"可用":L"可用魔法",!state.showGuide);
-        drawTab(GuideTab,right+tab+4,tab<50?L"图鉴":L"魔法图鉴",state.showGuide);
-        if(snapshot)centered(right+2*tab+4,window.y+36,box.rightWidth-2*tab-94,std::to_wstring(count));
-        rule(right,window.y+54,box.rightWidth);
+        button(window,SpellTab,L"可用魔法",true,!state.showGuide);
+        button(window,GuideTab,L"魔法图鉴",true,state.showGuide);
+        if(state.showGuide) {
+            const auto& filter=state.guideFilter;
+            const auto* status=GuideStatusNames[static_cast<int>(filter.status)];
+            schoolFilterButton(window,GuideSchool,filter.school);
+            button(window,GuideStatus,L"状态",true,false,status);
+        }
     }
-    const int diameter=std::min(box.leftWidth+6,(box.radius+44)*2);
-    render::DrawPngImage(L"effects/arcane-ui/astrolabe-sky-v3.png", nullptr,
-        window.x + box.cx - diameter / 2, window.y + box.cy - diameter / 2,
-        diameter, diameter, 0xCFFFFFFFu, 221);
+    arcaneDialSkin::DrawPlate(window.x+box.cx,window.y+box.cy,box.plateSize);
     int focusChain=snapshot&&!awaiting&&WindowDrag_ReadKind(session)==0
-        ?hoveredChain(window,*snapshot,points):-1;
+        ?hoveredChain(window,*snapshot,points,box):-1;
     if(focusChain>=0) {
         const auto total=chainTotal(*snapshot,focusChain);
         session.UiFrame().hoverText=L"链路 "+std::to_wstring(focusChain+1)+L"　"+
             (std::any_of(total.begin(),total.end(),[](int n){return n>0;})?pointsText(total):L"元素合计 0");
-    } else if(snapshot&&!state.workshop) {
-        int focus=-1;
+    }
+    if(snapshot&&!state.workshop&&!awaiting) {
+        const arcane::Spell* selectedSpell=nullptr;
+        const arcane::Spell* hoveredSpell=nullptr;
         for(int row=0;row<box.rows;++row) {
-            const auto* entry=window.FindElementById(RowFirst+row);
             const int index=state.bagPage*box.rows+row;
-            if(index>=count)break;
-            if(spells[index]->tech==state.selectedSpell)focus=state.selectedSpell;
-            if(entry&&entry->mouseState!=WindowMouseState_None) {
-                focus=spells[index]->tech;
+            if(index>=static_cast<int>(spells.size()))break;
+            const auto* spell=spells[index];
+            if(spell->tech==state.selectedSpell) {
+                selectedSpell=spell;
                 break;
             }
+            const auto* entry=window.FindElementById(RowFirst+row);
+            if(focusChain<0&&entry&&entry->mouseState!=WindowMouseState_None)hoveredSpell=spell;
         }
-        for(const auto* spell:spells)if(spell->tech==focus){focusChain=closestChain(*snapshot,*spell);break;}
+        if(const auto* spell=selectedSpell?selectedSpell:hoveredSpell)focusChain=closestChain(*snapshot,*spell);
     }
+    std::vector<render::CanvasShape> channelShapes;
+    std::array<std::uint32_t,7> socketAccents{};
+    if(snapshot)channelShapes.reserve(24);
     if (snapshot) for (int line=0;line<static_cast<int>(snapshot->chains.size());++line) {
         int previous = 0;
+        const bool focused=line==focusChain;
         bool connected = (snapshot->openMask & 1) != 0;
         for (const int socket : snapshot->chains[line]) {
             connected = connected && (snapshot->openMask & (1 << socket)) != 0;
-            channel(window.x + points[previous][0], window.y + points[previous][1],
-                window.x + points[socket][0], window.y + points[socket][1], connected, line==focusChain);
+            appendChannel(channelShapes,points,box,previous,socket,connected,focused);
+            if(focused) {
+                socketAccents[0]=ChannelSocketHighlight;
+                socketAccents[socket]=connected?ChannelSocketHighlight:ChannelFocusBlue;
+            }
             previous = socket;
         }
     }
+    if(!channelShapes.empty())render::DrawCanvasClipped(window.x,window.y,window.width,window.height,222,channelShapes);
+    const int dragKind=WindowDrag_ReadKind(session);
+    const bool carryingCrystal=!state.workshop&&state.drag&&snapshot&&dragKind==2;
     for (int i = 0; i < 7; ++i) {
         const int x = window.x + points[i][0], y = window.y + points[i][1];
         const auto* socket = snapshot ? &snapshot->sockets[i] : nullptr;
         const auto* item = socket && socket->crystal && (!state.workshop || state.tab==4) ? &*socket->crystal : nullptr;
         const bool open = snapshot && (snapshot->openMask & (1 << i)) != 0;
-        const bool chosen=state.tab==4 ? item&&item->id==state.selectedCrystal : state.socket==i;
+        // 拿起魔晶时外框跟随当前目标，取消后恢复原选中孔，不提前修改实际选择。
+        const bool chosen=!carryingCrystal&&(state.tab==4 ? item&&item->id==state.selectedCrystal : state.socket==i);
         int ring = chosen ? 1 : !open ? 2 : socket && socket->status == 2 ? 3 : 0;
         const auto* element = window.FindElementById(SocketFirst + i);
-        if (!state.workshop && element && element->mouseState != WindowMouseState_None && state.drag && snapshot && WindowDrag_ReadKind(session) == 2) {
+        if (carryingCrystal && element && element->mouseState != WindowMouseState_None) {
             const auto found = std::find_if(snapshot->exchange.begin(), snapshot->exchange.end(),
                 [&](const auto& crystal) { return crystal.itemTemplate == state.drag->itemTemplate; });
             if(found!=snapshot->exchange.end()) {
@@ -692,51 +1007,101 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
                 if(!reason.empty())session.UiFrame().hoverText=reason;
             }
         }
-        sprite(ring, 1, x - 30, y - 30, 60);
+        const int socketDiameter=box.socketVisualSize(i),socketRadius=socketDiameter/2;
+        const std::uint32_t routeAccent=ring<4?socketAccents[i]:0;
+        const bool locked=!open&&!item;
+        if(socket&&!awaiting&&locked) {
+            const auto [faceLeft,top,faceRight,bottom]=arcaneDialSkin::LockedSocketLabelBounds(socketDiameter);
+            const int font=bottom-top>=13.0f?13:8;
+            const auto label=L"Lv"+std::to_wstring(socket->grade);
+            const int labelWidth=render::TextMeasure(label,font);
+            const int labelHeight=render::GetFontMetrics(font).sHeight;
+            const int labelX=x+static_cast<int>(std::lround((faceLeft+faceRight-labelWidth)/2));
+            const int labelY=y+static_cast<int>(std::floor((top+bottom-labelHeight)/2));
+            text(labelX,labelY,label,true,x+static_cast<int>(std::floor(faceRight)),font,NoTextShadow|10);
+        }
+        const bool core=i==0&&!locked&&socketDiameter==CenterSocketDiameter;
+        const int plateTop=y+arcaneDialSkin::LevelPlateTop(socketDiameter);
+        if(!locked&&socket&&!awaiting) {
+            constexpr int levelFont=13;
+            const auto label=L"Lv"+std::to_wstring(socket->grade);
+            const int labelX=x-render::TextMeasure(label,levelFont)/2;
+            text(labelX,plateTop+2,label,true,x+15,levelFont,NoTextShadow|10);
+            // 同层逆序绘制，等级牌先入队，保留在孔框前面。
+            arcaneDialSkin::DrawLevelPlate(x,plateTop,core);
+        }
+        if(locked)arcaneDialSkin::DrawLockedSocket(x,y,socketDiameter,ring,routeAccent);
+        else if(!core||!arcaneDialSkin::DrawCore(x,y,item!=nullptr,ring,routeAccent))
+            arcaneDialSkin::DrawSocketBezel(x,y,socketDiameter,ring,routeAccent);
+        // 拖动图标会遮住孔内的细边，使用选中外框和两侧标记显示可放入的目标。
+        const bool hovered=element&&element->mouseState==WindowMouseState_Hover&&dragKind==0;
+        const bool canDrop=ring==4,blocked=ring==5;
+        if(snapshot&&!awaiting&&(chosen||hovered||canDrop||blocked)) {
+            const auto hoverIndex=static_cast<std::uint8_t>(session.UiFrame().hoverFramePaletteIndex);
+            const auto hoverColor=blocked?0xFFFF4338u:
+                (hovered||canDrop)?0xFF000000u|render::gPaletteAutoMap[hoverIndex]:0u;
+            arcaneDialSkin::DrawSocketFocus(x,y,i==0,chosen||canDrop,hoverColor);
+        }
         if (item) {
             const auto color = socket->status == 2 && item->enabled && item->durability ? 0xFFFFFFFFu : 0x88606060u;
-            if (render::DrawArcaneCrystalIcon(item->itemTemplate, x - 21, y - 21, 42, 224, color) < 0)
-                sprite(item->school, 0, x - 21, y - 21, 42, color, 224);
+            const int iconSize=core?40:std::min(32,socketDiameter-18);
+            const int iconTop=plateTop-1-iconSize;
+            if (render::DrawArcaneCrystalIcon(item->itemTemplate,x-iconSize/2,iconTop,iconSize,224,color,true)<0)
+                sprite(item->school,0,x-iconSize/2,iconTop,iconSize,color,224);
             if(!item->enabled || !item->durability) {
                 rect(x-15,y-8,30,16,0xDE302224u,225);
-                text(x-12,y-7,item->enabled?L"破损":L"暂停",true,0,12,7);
+                text(x-12,y-7,item->enabled?L"破损":L"暂停",true,std::nullopt,12,7);
             } else if(snapshot->durabilityRules && item->durability<item->maxDurability) {
-                const int remaining=std::max(1,32*item->durability/item->maxDurability);
-                rect(x-16,y+17,remaining,2,item->durability<=40?0xFFF58568u:0xFFFFCD79u,226);
-                rect(x-17,y+16,34,4,0xFF392E23u,225);
+                const int barWidth=core?24:22;
+                const int barTop=plateTop-3;
+                const int remaining=std::max(1,barWidth*item->durability/item->maxDurability);
+                rect(x-barWidth/2,barTop,remaining,2,item->durability<=40?0xFFF58568u:0xFFFFCD79u,226);
+                rect(x-barWidth/2-1,barTop-1,barWidth+2,4,0xFF392E23u,225);
             }
-        } else if (!open) sprite(7, 0, x - 16, y - 16, 32, 0xFFFFFFFFu, 224);
-        if (snapshot && snapshot->required[i] >= 0)
-            sprite(snapshot->required[i], 0, x + 15, y - 29, 16, 0xFFFFFFFFu, 225);
-        if (socket && !awaiting) {
-            // 金色连线会穿过等级字样，使用原文字色板描边，保留底纹。
-            const auto level=L"Lv"+std::to_wstring(socket->grade);
-            const int start=x-render::TextMeasure(level,12)/2;
-            for(const int offset:{-1,1}) {
-                text(start+offset,y+32,level,true,0,12,127);
-                text(start,y+32+offset,level,true,0,12,127);
-            }
-            text(start,y+32,level,open);
+        }
+        if (snapshot && snapshot->required[i] >= 0) {
+            const int inset=(socketRadius*7+5)/10;
+            constexpr int badgeSize=18;
+            const int school=snapshot->required[i];
+            const int badgeX=x+inset-badgeSize/2,badgeY=y-inset-badgeSize/2;
+            const render::PngRectangle source{school*badgeSize,0,(school+1)*badgeSize,badgeSize};
+            if(locked||render::DrawPngImage(L"effects/arcane-ui/core-school-emblems.png",&source,
+                    badgeX,badgeY,badgeSize,badgeSize,0xFFFFFFFFu,225)<0)
+                sprite(school,0,badgeX,badgeY,badgeSize,0xFFFFFFFFu,225);
         }
     }
     if (snapshot && snapshot->crystalRules>=2 && (snapshot->initialized||awaiting)) {
-        rule(left,window.y+box.height-74,right-left-27);
+        text(left,window.y+box.height-FragmentLabelInset,L"碎片",true,right-25,bodyFont(),bodyColor);
+        rule(left,window.y+box.height-74,right-left-27,false,ruleColor);
         for (int school = 0; school < 7; ++school) {
             const int x=window.x+box.fragmentX(school),y=window.y+box.fragmentY(school);
-            const int available=box.fragmentWidth()-20;
-            if(render::DrawArcaneFragmentIcon(school,x,y+1,16,224)<0)text(x+2,y+3,Schools[school]);
-            const auto amount=snapshot->error=="INVENTORY_UNCONFIRMED"?L"—":fragmentAmount(snapshot->materials[school],available);
-            text(x+18,y+3,amount,true,x+18+available);
+            const int available=box.fragmentWidth()-FragmentIconSpace-FragmentValueInset;
+            const int iconX=x+3;
+            const int iconY=y+(FragmentRowHeight-16)/2;
+            const auto* element=window.FindElementById(FragmentFirst+school);
+            const bool hovered=element&&element->mouseState!=WindowMouseState_None;
+            constexpr std::uint32_t hover=0xFFDEC18Eu;
+            nativeMenuSkin::Panel(x,y,box.fragmentWidth()-FragmentGap,FragmentRowHeight-1,
+                PersonalGridBorder,hovered?hover:PersonalLightFill,222);
+            if(render::DrawArcaneFragmentIcon(school,iconX,iconY,16,224,0xFFFFFFFFu,true)<0)
+                text(iconX+2,iconY+2,Schools[school],true,std::nullopt,bodyFont(),bodyColor);
+            const int countFont=NativeItemCountFont;
+            const auto amount=snapshot->error=="INVENTORY_UNCONFIRMED"?L"—":
+                fragmentAmount(snapshot->materials[school],available,countFont);
+            const int amountRight=x+box.fragmentWidth()-FragmentValueInset;
+            const int amountX=amountRight-render::TextMeasure(amount,countFont);
+            const int amountY=y+(FragmentRowHeight-NativeItemCountHeight)/2;
+            text(amountX,amountY,amount,true,amountRight,countFont,bodyColor);
         }
     }
     if (awaiting) {
-        text(right,window.y+36,L"星 盘 激 活",true,edge,1,120);
-        rule(right,window.y+54,box.rightWidth);
+        text(right,window.y+36,L"星 盘 激 活",true,edge,1,state.workshop?120:bodyColor);
+        rule(right,window.y+54,box.rightWidth,false,ruleColor);
         const int top=window.y+box.height/2-76;
-        centered(right,top,box.rightWidth,L"星盘尚未激活");
-        centered(right,top+34,box.rightWidth,state.workshop?L"星盘线路由职业决定。":L"请找法兰城星盘技师免费激活。");
-        centered(right,top+56,box.rightWidth,state.workshop?L"转回原职业时恢复原限定孔。":L"技师就在战棋教官身旁。");
-        centered(right,top+88,box.rightWidth,L"已有碎片会保留在个人星盘中。");
+        centered(right,top,box.rightWidth,L"星盘尚未激活",true,bodyColor);
+        centered(right,top+34,box.rightWidth,state.workshop?L"星盘线路由职业决定。":L"请找法兰城星盘技师免费激活。",true,bodyColor);
+        centered(right,top+56,box.rightWidth,state.workshop?L"转回原职业时恢复原限定孔。":L"技师就在战棋教官身旁。",true,bodyColor);
+        centered(right,top+88,box.rightWidth,L"已有碎片会保留在个人星盘中。",true,bodyColor);
         if(state.workshop) {
             centered(right,top+110,box.rightWidth,L"初始魔晶需要 "+std::to_wstring(snapshot->starterCount)+L" 个背包空位。");
             button(window,Confirm,state.busy?L"正在同步…":snapshot->workshopAvailable?L"免费激活星盘":L"请重新与技师交谈",
@@ -744,55 +1109,79 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
         }
     }
     if (!awaiting && state.workshop) {
-        button(window, ExchangeTab, L"制作魔晶", !state.busy, state.tab == 2);
-        button(window, WorkshopTab, L"晶孔维护", !state.busy, state.tab == 3);
-        button(window, RepairTab, L"魔晶修复", !state.busy, state.tab == 4);
-        if(state.tab==4)text(right+3,window.y+62,L"选择已装或背包中的受损魔晶",true,edge);
-        button(window, School, std::wstring(L"属性  ") + Schools[state.school] + L"  ›", ready);
+        button(window, ExchangeTab, L"制作魔晶", canSelect, state.tab == 2);
+        button(window, WorkshopTab, L"晶孔维护", canSelect, state.tab == 3);
+        button(window, RepairTab, L"魔晶修复", canSelect, state.tab == 4);
+        const int headerY=window.y+WorkshopHeaderTop+(TabHeight-bodyFont())/2;
+        if(state.tab==2) {
+            schoolFilterButton(window,School,state.school,canFilterCrafts(state));
+        } else {
+            text(right+WorkshopNameInset,headerY,state.tab==3?L"晶孔":L"魔晶",true,edge,bodyFont(),bodyColor);
+            if(state.tab==4)text(edge-RepairLocationInset,headerY,L"位置",true,edge,bodyFont(),bodyColor);
+        }
+        const auto heading=state.tab==2?L"等级":state.tab==3?L"状态":L"耐久";
+        text(edge-WorkshopValueInset-render::TextMeasure(heading,bodyFont()),headerY,heading,true,edge,bodyFont(),bodyColor);
+    }
+    if(!awaiting&&snapshot) {
+        const int shownRows=std::clamp(count-state.bagPage*box.rows,0,box.rows);
+        if(shownRows>0) {
+            const int top=window.y+box.listTop,height=shownRows*box.rowHeight;
+            rect(right+1,top,box.rightWidth-2,1,SpellListBorder,223);
+            rect(right+1,top+height-1,box.rightWidth-2,1,SpellListBorder,223);
+            rect(right,top+1,1,height-2,SpellListBorder,223);
+            rect(edge-1,top+1,1,height-2,SpellListBorder,223);
+        }
     }
     for (int row = 0; !awaiting && snapshot && row < box.rows; ++row) {
         const int index = state.bagPage * box.rows + row;
         if (index >= count) break;
         const int y = window.y + box.listTop + row * box.rowHeight;
         std::wstring label, trailing;
-        int school = -1, itemTemplate = -1;
-        bool selectedRow = false;
+        const int textY=y+(box.rowHeight-bodyFont())/2;
         if (state.tab == 1) {
             label = spells[index]->name;
-            school = spells[index]->school;
+            const int school = spells[index]->school;
             const auto* areaRow=window.FindElementById(RowFirst+row);
-            selectedRow=state.selectedSpell==spells[index]->tech;
+            const bool selectedRow=state.selectedSpell==spells[index]->tech;
             const bool hovered=areaRow&&areaRow->mouseState!=WindowMouseState_None;
-            if(hovered||selectedRow)rect(right,y,box.rightWidth,box.rowHeight-1,
-                hovered?0x705C502Fu:0x504F472Cu);
+            const bool available=spells[index]->available;
+            const int rowText=available||selectedRow||hovered?PersonalRowTextColor:PersonalMutedTextColor;
+            drawListRow(window,box,row,selectedRow,state.showGuide&&available);
             if(school>=0&&school<7) {
-                const render::PngRectangle icon{school*16,0,school*16+16,16};
+                const int sourceX=school*SpellIconCell;
+                const render::PngRectangle icon{sourceX,0,sourceX+SpellIconSize,SpellIconSize};
                 render::DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png",&icon,
-                    right+2,y+1,16,16,0xFFFFFFFFu,224);
-                if(!state.showGuide)text(edge-19,y+3,Schools[school],true,edge,12,11);
+                    right+4,y+(box.rowHeight-SpellIconSize+1)/2,SpellIconSize,SpellIconSize,
+                    available?0xFFFFFFFFu:0xD8FFFFFFu,224);
+                if(!state.showGuide)text(edge-19,textY,Schools[school],true,edge,12,bodyColor);
             }
-            if(state.showGuide)text(edge-41,y+3,spells[index]->available?L"已解锁":L"未解锁",true,edge,12,
-                spells[index]->available?11:100);
-            text(right+26,y+3,label,true,edge-(state.showGuide?45:25),12,selectedRow||hovered?4:0);
-            rule(right,y+box.rowHeight-1,box.rightWidth,true);
+            if(state.showGuide)text(edge-43,textY,available?L"已解锁":L"未解锁",true,edge-4,bodyFont(),
+                available?PersonalUnlockedTextColor:rowText);
+            text(right+SpellNameInset,textY,label,true,edge-(state.showGuide?SpellStatusInset:25),bodyFont(),
+                rowText);
             continue;
-        } else if (state.tab == 4) {
+        }
+
+        int school=-1,itemTemplate=-1;
+        int labelRight=edge-70,valueColor=PersonalRowTextColor;
+        bool selectedRow=false;
+        if (state.tab == 4) {
             const auto& repair=repairs[index];
             const auto& item=*repair.item;
-            const bool chosen=item.id==state.selectedCrystal;
-            if(chosen)rect(right,y,box.rightWidth,box.rowHeight-1,0x805C502Fu);
-            rule(right,y+box.rowHeight-1,box.rightWidth,true);
-            render::DrawArcaneCrystalIcon(item.itemTemplate,right+4,y+2,24,224);
-            const auto remaining=item.durability ? std::to_wstring(item.durability)+L"/"+std::to_wstring(item.maxDurability) : std::wstring(L"破损");
-            text(right+34,y+6,item.name,true,edge-139,12,chosen?4:0);
-            text(edge-135,y+6,repairLocation(repair),true,edge-61,12,11);
-            text(edge-4-render::TextMeasure(remaining,12),y+6,remaining,true,edge,12,item.durability?0:7);
-            continue;
+            selectedRow=item.id==state.selectedCrystal;
+            label=item.name;
+            labelRight=edge-RepairLocationInset-4;
+            school=item.school;
+            itemTemplate=item.itemTemplate;
+            trailing=item.durability?std::to_wstring(item.durability)+L"/"+std::to_wstring(item.maxDurability):L"破损";
+            if(!item.durability)valueColor=NoTextShadow|13;
+            text(edge-RepairLocationInset,textY,repairLocation(repair),true,edge-RepairDurabilityInset,bodyFont(),PersonalMutedTextColor);
         } else if (state.tab == 3) {
             const auto& socket = snapshot->sockets[index];
             label = socketName(index);
             selectedRow = index == state.socket;
             trailing = (snapshot->openMask & (1 << index)) != 0 ? L"Lv" + std::to_wstring(socket.grade) : L"未开放";
+            valueColor=(snapshot->openMask&(1<<index))?PersonalUnlockedTextColor:PersonalMutedTextColor;
             school = snapshot->required[index];
         } else {
             const auto& item = *exchange[index];
@@ -802,57 +1191,50 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
             trailing = std::to_wstring(item.itemLevel) + L"级";
             selectedRow = item.itemTemplate == state.selectedTemplate;
         }
-        if(selectedRow)rect(right,y,box.rightWidth,box.rowHeight-1,0x805C502Fu);
-        rule(right,y+box.rowHeight-1,box.rightWidth,true);
-        if (school >= 0) {
-            const int x = window.x + box.right + 4;
-            int result;
-            if (itemTemplate >= 0) result = render::DrawArcaneCrystalIcon(itemTemplate, x, y + 2, 24, 224);
-            else {
-                const render::PngRectangle source{school * 128, 0, school * 128 + 128, 128};
-                result = render::DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,
-                    x, y + 2, 24, 24, 0xFFFFFFFFu, 224);
+        drawListRow(window,box,row,selectedRow);
+        if (school >= 0 && school < 7) {
+            constexpr int size=18;
+            const int x=right+5,iconY=y+(box.rowHeight-size+1)/2;
+            if(itemTemplate>=0) {
+                if(render::DrawArcaneCrystalIcon(itemTemplate,x,iconY,size,224,0xFFFFFFFFu,true)<0)
+                    sprite(school,0,x,iconY,size,0xFFFFFFFFu,224);
+            } else {
+                const int sx=school*SpellIconCell;
+                const render::PngRectangle source{sx,0,sx+SpellIconSize,SpellIconSize};
+                render::DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png",&source,
+                    right+7,y+(box.rowHeight-SpellIconSize)/2,SpellIconSize,SpellIconSize,0xFFFFFFFFu,224);
             }
-            if (result < 0) sprite(school, 0, x, y + 2, 24);
         }
-        text(window.x + box.right + 34, y + 5, label, true,
-            window.x + box.width - 98);
-        if (!trailing.empty()) text(window.x + box.width - 92, y + 5, trailing, true, window.x + box.width - 27);
+        text(right+WorkshopNameInset,textY,label,true,labelRight,bodyFont(),PersonalRowTextColor);
+        text(edge-WorkshopValueInset-render::TextMeasure(trailing,bodyFont()),textY,trailing,true,
+            edge-WorkshopValueInset,bodyFont(),valueColor);
     }
     if (!awaiting && snapshot && count == 0) text(window.x + box.right + 12, window.y + box.listTop + 12,
         state.tab==4 ? L"没有需要修复的魔晶" : state.workshop ? L"当前没有可制作的魔晶" :
-        state.showGuide ? L"暂无魔法资料" : snapshot->chains.empty() ? L"当前职业没有星盘链路" : L"当前组合尚未解锁魔法", true, window.x + box.width - 30);
+        state.showGuide ? (snapshot->spells.empty()?L"暂无魔法资料":L"没有符合筛选条件的魔法") :
+        snapshot->chains.empty() ? L"当前职业没有星盘链路" : L"当前组合尚未解锁魔法", true, window.x + box.width - 30,bodyFont(),bodyColor);
+    if(!awaiting)drawDetails(window,box,state);
     const int pages=std::max(1,(count+box.rows-1)/box.rows);
-    const bool canPage=!state.workshop||!state.busy;
+    const bool canPage=!state.workshop||canSelect;
     pageArrow(window,Previous,canPage&&state.bagPage>0);
     pageArrow(window,Next,canPage&&state.bagPage+1<pages);
-    if(!awaiting)centered(edge-90,window.y+(state.workshop?box.pager():33)+3,48,
-        std::to_wstring(state.bagPage+1)+L"/"+std::to_wstring(pages));
-    if (!awaiting && state.workshop) {
-        drawDetails(window, box, state);
-        bool enabled = ready && snapshot->workshopAvailable;
-        if (state.tab == 2) enabled = enabled && state.selectedTemplate >= 0;
-        else if (state.tab == 4) enabled = enabled && !state.inventoryDirty && selected(state);
-        else if (enabled) {
-            const auto& socket = snapshot->sockets[state.socket];
-            enabled = (snapshot->openMask & (1 << state.socket)) == 0 ? state.socket > 0 &&
-                std::any_of(socket.openCost.begin(), socket.openCost.end(), [](int amount) { return amount > 0; }) :
-                socket.grade < snapshot->maxSocketGrade;
-        }
-        button(window, Equip, state.tab == 2 ? L"预览制作" : state.tab==4 ? L"预览修复" :
-            snapshot && (snapshot->openMask & (1 << state.socket)) == 0 ? L"预览开孔" : L"预览升级", enabled);
-        button(window, Confirm, state.tab==4?L"确认修复":L"确认本次操作",
-            ready && snapshot->workshopAvailable && !state.confirmPayload.empty() && (state.tab!=4 || enabled));
+    if(!awaiting) {
+        const int pagerY=window.y+box.pagerControlsY(state.workshop);
+        const auto page=std::to_wstring(state.bagPage+1)+L"/"+std::to_wstring(pages);
+        const int pagerLeft=window.x+box.pagerLeft();
+        centered(pagerLeft+PagerArrowSize+PersonalPagerGap,pagerY+3,PersonalPagerNumberWidth,page,true,bodyColor);
+        if(snapshot)text(right+4,window.y+box.pager(state.workshop)+3,L"共"+std::to_wstring(count)+L"项",true,pagerLeft-PersonalPagerGap,bodyFont(),bodyColor);
     }
-    const auto* close = window.FindElementById(Close);
-    const wchar_t* closePath = close && close->mouseState == WindowMouseState_Press ? L"effects/arcane-ui/close-pressed.png" :
-        close && close->mouseState == WindowMouseState_Hover ? L"effects/arcane-ui/close-hover.png" : L"effects/arcane-ui/close.png";
-    render::DrawPngImage(closePath, nullptr, window.x + box.width - 44, window.y + 6, 17, 17, 0xFFFFFFFFu, 225);
+    if(state.workshop) {
+        if(!awaiting)button(window,Confirm,workshopAction(state),arcane::CanConfirmWorkshop(state));
+        button(window,WorkshopClose,L"关闭",true);
+    }
+    nativeMenuSkin::DrawClose(window,Close,225);
     render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 }
-WindowPrototype gWindowPrototypeArcane{4,4,0,0,860,600,0x80000080u,0,nullptr,&update,&draw,&WindowRuntime_ReleaseDefault};
+WindowPrototype gWindowPrototypeArcane{4,4,0,0,860,600,0x80000080u,0,nullptr,&update,&draw,&releaseArcaneWindow};
 } // namespace cg::ui::detail
 namespace cg::ui {
 void WindowArcane_ArrangeWithInventory(session::ClientSession& session) {
@@ -862,11 +1244,11 @@ void WindowArcane_ArrangeWithInventory(session::ClientSession& session) {
         (window->state & 0x8000u) || (inventory->state & 0x8000u)) return;
     const int width = render::GetRendererLogicalWidth(), height = render::GetRendererLogicalHeight();
     const int available = width - 514;
-    window->width = available >= 860 && height >= 624 ? 860 :
+    const int standardWidth = available >= 860 && height >= 624 ? 860 :
         available >= 720 && height >= 544 ? 720 : available >= 620 ? 620 : 520;
-    window->height = window->width == 860 ? 600 : window->width == 720 ? 520 : 456;
+    window->width = detail::arcaneWindowWidth(standardWidth,width);
     window->x = 12;
-    window->y = std::max(0, (height - window->height) / 2);
+    detail::placeArcaneVertical(*window,height,standardWidth);
     if (width >= window->width + 490) {
         inventory->x = window->width + 224;
         inventory->y = std::max(0, (height - inventory->height) / 2);
@@ -881,16 +1263,18 @@ void WindowArcane_Open(session::ClientSession& session,bool workshop) {
     if(!window)return;
     window->state&=~std::uint32_t{0x8000u};
     const int width=render::GetRendererLogicalWidth(),height=render::GetRendererLogicalHeight();
-    window->width=width>=884&&height>=624?860:width>=744&&height>=544?720:620;
-    window->height=window->width==860?600:window->width==720?520:456;
-    window->x=std::max(0,(width-window->width)/2);window->y=std::max(0,(height-window->height)/2);
+    const int standardWidth=width>=884&&height>=624?860:width>=744&&height>=544?720:620;
+    const int widthTier=width<=detail::CompactViewportWidth?520:standardWidth;
+    window->width=detail::arcaneWindowWidth(widthTier,width);
+    window->x=std::max(0,(width-window->width)/2);
+    detail::placeArcaneVertical(*window,height,standardWidth);
     window->category=workshop?2:4;
     state.workshop=workshop;state.tab=workshop?3:1;state.bagPage=0;state.detailScroll=0;
-    state.showGuide=false;state.selectedSpell=-1;
+    state.showGuide=false;state.guideFilter={};state.selectedSpell=-1;
     state.selectedCrystal.clear();
-    state.confirmPayload.clear();
+    state.school=-1;state.selectedTemplate=-1;
+    detail::invalidatePreview(state);
     if(state.snapshot) {
-        state.snapshot->preview.reset();
         if(workshop) {
             state.socket=0;
             for(const auto& chain:state.snapshot->chains) {
