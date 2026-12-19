@@ -25,6 +25,9 @@ using YobiCallback = void (*)(YobiAction* action);
 
 namespace detail {
 
+// 只推进筛选命中的动作；空筛选保留地图原本的整链更新。
+void UpdateSelectedYobiActions(session::ClientSession& session, bool (*accept)(const YobiAction&));
+
 // 原41EAB0：克隆战斗对象及原生载荷，保留新节点链表位置，内部T*仍为借用引用。
 YobiAction* CloneBattleAction_41EAB0(YobiAction* source);
 

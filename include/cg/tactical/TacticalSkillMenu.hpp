@@ -12,26 +12,26 @@ inline CommandMenuLayout ReadCommandMenuLayout(int width, int height) noexcept
 {
     if (width >= 1500 && height >= 1000) return {540, 500, 152, 66, 26, 64};
     if (width >= 1000 && height >= 700) return {440, 400, 120, 54, 20, 52};
-    return {320, 280, 100, 46, 16, 40};
+    return {320, 280, 100, 40, 16, 40};
 }
 
 struct SkillMenuLayout {
     int width, height, rowFont, bodyFont, titleFont;
     int margin, schoolY, schoolHeight, rowY, rowHeight, rows, detailY, footerY;
 };
+inline constexpr int kSkillMenuMaxRows = 10;
+
 inline SkillMenuLayout ReadSkillMenuLayout(int width, int height) noexcept
 {
-    SkillMenuLayout result;
-    if (width >= 1500 && height >= 1000)
-        result = {1040, 700, 24, 20, 28, 32, 64, 38, 112, 48, 0, 516, 652};
-    else if (width >= 1000 && height >= 700)
-        result = {780, 500, 20, 16, 24, 28, 56, 32, 96, 40, 0, 344, 452};
-    else if (width >= 760 && height >= 580)
-        result = {600, 420, 18, 16, 22, 28, 54, 30, 92, 36, 0, 268, 372};
-    else
-        result = {500, 324, 16, 16, 20, 24, 52, 28, 88, 32, 0, 192, 276};
-    result.rows = (result.detailY - result.rowY - 4) / result.rowHeight;
-    return result;
+    const auto layout = [](int panelWidth, int panelHeight, int margin, int rows) {
+        constexpr int rowY = 56, rowHeight = 23;
+        return SkillMenuLayout{panelWidth, panelHeight, 12, 12, 12,
+            margin, 31, 20, rowY, rowHeight, rows, rowY + rows * rowHeight + 5, panelHeight - 41};
+    };
+    if (width >= 1500 && height >= 1000) return layout(680, 468, 26, kSkillMenuMaxRows);
+    if (width >= 1000 && height >= 700) return layout(590, 456, 24, kSkillMenuMaxRows);
+    if (width >= 760 && height >= 580) return layout(510, 414, 22, 9);
+    return layout(436, 344, 20, 6);
 }
 
 int SkillGroup(const Skill& skill);

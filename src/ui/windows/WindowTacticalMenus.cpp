@@ -1,11 +1,14 @@
 // UTF-8；场景锚定主环与大技能窗，绘制和热区共用当前布局。
 #include "../WindowRuntimeInternal.hpp"
 #include "../WindowComponents.hpp"
+#include "../NativeMenuSkin.hpp"
 #include "../TacticalBattleWindows.hpp"
 #include "../TacticalMenuInput.hpp"
+#include "../TacticalProfessionGuide.hpp"
 #include "../TacticalSkillDescriptions.hpp"
-#include "cg/render/Canvas.hpp"
+#include "cg/render/Palette.hpp"
 #include "cg/render/PngImage.hpp"
+#include "cg/resource/GraphicInfo.hpp"
 #include "cg/tactical/CraftPresentation.hpp"
 #include "cg/tactical/TacticalSkillMenu.hpp"
 #include "../../world/BattleState.hpp"
@@ -21,7 +24,14 @@ namespace {
 constexpr ElementId kCommandFirst = 1001, kRowFirst = 1101, kSchoolFirst = 1201;
 constexpr ElementId kClose = 1301, kBack = 1302, kPrevious = 1303, kNext = 1304;
 constexpr ElementId kScroll = 1305, kDetailScroll = 1306;
-constexpr int kMaxRows = 10;
+constexpr int kTitleInk = 0x8C;
+constexpr int kBodyInk = 0x8C;
+constexpr int kMutedInk = 0xFC;
+constexpr std::uint32_t kIvoryLight = 0xFFF0E1C4u;
+constexpr std::uint32_t kIvoryShade = 0xFFE8D5B3u, kBronze = 0xFF9A7E50u;
+constexpr std::uint32_t kDivider = 0xFFAD936Au, kAmber = 0xFFD1A96Du;
+constexpr int kSkillPreviousGraphic = 0x3B556, kSkillNextGraphic = 0x3B559;
+constexpr std::uint32_t kNativeSkillDetailColor = 0xFF85735Au;
 
 struct CommandButton {
     const wchar_t* label;
@@ -83,10 +93,14 @@ int MenuFont(int desired)
 void Text(int x, int y, std::wstring_view text, int font, bool enabled = true, int right = 0,
     int renderMode = 3, int color = 0)
 {
-    const std::array<std::int32_t, 4> clip{x, y, right, y + FontHeight(font) + 3};
+    const int viewportWidth = platform::gWindowWidth;
+    const std::array<std::int32_t, 4> clip{std::max(0, x), std::max(0, y),
+        right == 0 ? viewportWidth : std::min(right, viewportWidth),
+        std::min(y + FontHeight(font) + 3, platform::gWindowHeight)};
+    if (clip[0] >= clip[2] || clip[1] >= clip[3]) return;
     render::DrawText2_456670(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
         static_cast<std::int8_t>(renderMode), static_cast<std::int8_t>(font), static_cast<std::int8_t>(enabled ? color : 7),
-        text, 0, right > x ? &clip : nullptr);
+        text, 0, &clip);
 }
 
 void CenterText(int x, int y, int width, int height, std::wstring_view text, int font, bool enabled = true,
@@ -96,37 +110,42 @@ void CenterText(int x, int y, int width, int height, std::wstring_view text, int
         y + std::max(0, (height - FontHeight(font)) / 2), text, font, enabled, x + width, renderMode, color);
 }
 
-void Box(int x, int y, int width, int height, bool active, bool enabled = true)
+void DrawBadge(int index, int x, int y, int diameter, bool enabled = true)
 {
-    render::DrawRectangle(static_cast<std::int16_t>(x + 1), static_cast<std::int16_t>(y + 1),
-        static_cast<std::int16_t>(width - 2), static_cast<std::int16_t>(height - 2), 223,
-        active ? 0xF05B5034u : 0xE0353225u);
-    render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
-        static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 222,
-        enabled ? active ? 0xFFE4C67Fu : 0xFF8D7951u : 0xFF555149u);
+    const int size = diameter <= 18 ? 18 : 32;
+    const int top = size == 18 ? 32 : 0;
+    const render::PngRectangle src{index*size, top, (index+1)*size, top+size};
+    constexpr render::PngImageStyle linear{};
+    render::DrawPngImage(L"effects/arcane-ui/battle-icons.png", &src, x, y, diameter, diameter,
+        enabled ? 0xFFFFFFFFu : 0xC3BFB6ABu, 224, nullptr, size == diameter ? nullptr : &linear);
 }
 
-void NativePanel(const WindowInstance& window)
+void MenuButton(const WindowInstance& window, const WindowElement& e, std::wstring_view name, bool selected = false)
 {
-    // 原360×370底板来自cg-ui-background。九区按原像素重复裁切，角饰与15px按钮槽不缩放。
-    constexpr std::array<int, 4> sourceX{0, 80, 252, 360}, sourceY{0, 181, 258, 370};
-    const std::array targetX{0, 80, window.width - 108, window.width};
-    const std::array targetY{0, 181, window.height - 112, window.height};
-    bool failed = false;
-    for (int row = 0; row < 3; ++row) for (int column = 0; column < 3; ++column) {
-        const int tileWidth = sourceX[column + 1] - sourceX[column];
-        const int tileHeight = sourceY[row + 1] - sourceY[row];
-        for (int y = targetY[row]; y < targetY[row + 1]; y += tileHeight)
-            for (int x = targetX[column]; x < targetX[column + 1]; x += tileWidth) {
-                const int width = std::min(tileWidth, targetX[column + 1] - x);
-                const int height = std::min(tileHeight, targetY[row + 1] - y);
-                const render::PngRectangle source{sourceX[column], sourceY[row],
-                    sourceX[column] + width, sourceY[row] + height};
-                failed |= render::DrawPngImage(L"effects/arcane-ui/skills-background.png", &source,
-                    window.x + x, window.y + y, width, height, 0xFFFFFFFFu, 221) < 0;
-            }
-    }
-    if (failed) Box(window.x, window.y, window.width, window.height, false);
+    const bool pressed = e.mouseState == WindowMouseState_Press;
+    const bool down = pressed || selected;
+    const int x = window.x + e.x, y = window.y + e.y;
+    const int image = down ? 243049 : e.mouseState == WindowMouseState_Hover ? 243050 : 243048;
+    nativeMenuSkin::DrawDialogButton(x, y, e.width, image);
+    const bool elementTab=e.elementId>=kSchoolFirst && e.elementId<kSchoolFirst+7;
+    if (elementTab) {
+        const int iconX=x+(e.width-31)/2+int(down);
+        const int u=static_cast<int>(e.elementId-kSchoolFirst)*16;
+        const render::PngRectangle icon{u,0,u+13,13};
+        render::DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png",&icon,iconX,y+4+int(down),
+            13,13,0xFFFFFFFFu,224);
+        Text(iconX+18,y+4+int(down),name,12,true,x+e.width,3,pressed?79:0);
+    } else CenterText(x + int(down), y + int(down), e.width, 20, name, 12, true, 3, pressed ? 79 : 0);
+}
+
+void PageArrow(const WindowInstance& window, const WindowElement& e, int image, bool enabled)
+{
+    const int offset = !enabled ? 0 : e.mouseState == WindowMouseState_Press ? 1 :
+        e.mouseState == WindowMouseState_Hover ? 2 : 0;
+    render::GraphicDescriptor16 paint{};
+    paint.color = enabled ? 0xFFFFFFFFu : 0xFF888880u;
+    paint.mixFlags = render::GraphicMixFlag_OriginalPalette;
+    render::DrawGraphic3_520970(window.x + e.x, window.y + e.y, 223, image + offset, 0, 1, 0, &paint);
 }
 
 bool MouseSelects(session::ClientSession& session)
@@ -161,14 +180,6 @@ bool CommandEnabled(session::ClientSession& session, const CommandButton& button
     return tactical::ActionAvailable(session, {button.kind});
 }
 
-std::wstring CommandReason(session::ClientSession& session, const CommandButton& button)
-{
-    if (CommandEnabled(session, button)) return {};
-    if (button.menu == tactical::MenuAction::Magic) return L"当前行动者没有可用魔法";
-    if (button.kind == tactical::Kind::Item) return L"当前行动者不能使用道具";
-    return tactical::ActionUnavailableReason(session, {button.kind});
-}
-
 void ActivateCommand(session::ClientSession& session, int index)
 {
     if (index < 0 || index >= 6 || !tactical::CommandFrameReady(session)) return;
@@ -191,9 +202,6 @@ std::int32_t CommandClick(WindowInstance& window, ElementId id, std::int32_t mou
     const auto& button = kCommands[index];
     if ((mouse & MouseFlag_Hover) != 0 && MouseSelects(session)) {
         controls.commandFocus = index;
-        session.UiFrame().hoverText = std::wstring(button.label);
-        const auto reason = CommandReason(session, button);
-        if (!reason.empty()) session.UiFrame().hoverText += L"：" + reason;
         if (CommandEnabled(session, button) && button.kind != tactical::Kind::Skill && button.kind != tactical::Kind::Item)
             controls.hoveredAction = tactical::ActionChoice{button.kind};
     }
@@ -214,98 +222,36 @@ std::int32_t CommandUpdate(WindowInstance& window, std::int32_t)
     return 1;
 }
 
-void DrawRing(const WindowInstance& window, const tactical::CommandMenuLayout& layout)
-{
-    const int width = layout.width - layout.buttonWidth + 20;
-    const int height = layout.height - layout.buttonHeight + 4;
-    render::DrawPngImage(L"effects/arcane-ui/command-compass-v2.png", nullptr,
-        window.x + (layout.width - width) / 2, window.y + (layout.height - height) / 2,
-        width, height, 0xDFFFFFFFu, 221);
-}
-
-void DrawCommandPlaque(const WindowInstance& window, const std::array<int, 4>& rect, bool focused, bool pressed, bool enabled)
-{
-    const auto color = !enabled ? 0xFF777C78u : pressed ? 0xFFB8AC84u
-        : focused ? 0xFFFFFFFFu : 0xFFD3C8ADu;
-    const int inset = pressed ? 1 : 0;
-    // 生成美术中的透明留白只在源矩形裁去，图标、文字和命中仍由同一布局控制。
-    const render::PngRectangle source {0, 128, 1774, 748};
-    const int height = std::max(26, rect[2] * 620 / 1774);
-    render::DrawPngImage(L"effects/arcane-ui/command-plaque-v2.png", &source,
-        window.x + rect[0] + inset, window.y + rect[1] + (rect[3] - height) / 2 + inset,
-        rect[2], height, color, 223);
-    if (focused && enabled) {
-        render::CanvasShape marker;
-        marker.type = render::CanvasShapeType::Path;
-        marker.color = 0xFFFFE2A0u;
-        const float cx = static_cast<float>(rect[0] + rect[2] / 2);
-        const float y = static_cast<float>(rect[1] - 2);
-        marker.triangles = {{cx - 4, y - 5}, {cx + 4, y - 5}, {cx, y}};
-        render::DrawCanvasClipped(window.x, window.y, window.width, window.height, 224,
-            std::span<const render::CanvasShape>(&marker, 1));
-    }
-}
-
-void DrawCommandSymbol(const WindowInstance& window, int index, int x, int y, int size, bool enabled)
-{
-    std::vector<render::CanvasShape> shapes;
-    const float drawX = static_cast<float>(x), drawY = static_cast<float>(y), drawSize = static_cast<float>(size);
-    const auto line = [&](float x1, float y1, float x2, float y2) {
-        render::CanvasShape shape;
-        shape.type = render::CanvasShapeType::Line;
-        shape.thickness = 2;
-        shape.color = enabled ? 0xFFE4C67Fu : 0xFF777260u;
-        shape.x1 = drawX + x1 * drawSize; shape.y1 = drawY + y1 * drawSize;
-        shape.x2 = drawX + x2 * drawSize; shape.y2 = drawY + y2 * drawSize;
-        shapes.push_back(shape);
-    };
-    switch (index) {
-    case 0: // 剑与护手。
-        line(.18f,.85f,.83f,.17f); line(.18f,.56f,.45f,.83f);
-        line(.83f,.17f,.79f,.42f); line(.83f,.17f,.59f,.22f); break;
-    case 1: // 交叉战技。
-        line(.15f,.15f,.85f,.85f); line(.85f,.15f,.15f,.85f);
-        line(.15f,.15f,.38f,.18f); line(.85f,.15f,.62f,.18f); break;
-    case 2: // 四向术式。
-        line(.50f,.05f,.65f,.35f); line(.65f,.35f,.95f,.50f);
-        line(.95f,.50f,.65f,.65f); line(.65f,.65f,.50f,.95f);
-        line(.50f,.95f,.35f,.65f); line(.35f,.65f,.05f,.50f);
-        line(.05f,.50f,.35f,.35f); line(.35f,.35f,.50f,.05f); break;
-    case 3: // 出口与朝外箭头。
-        line(.15f,.10f,.15f,.90f); line(.15f,.10f,.55f,.10f); line(.15f,.90f,.55f,.90f);
-        line(.40f,.50f,.95f,.50f); line(.72f,.28f,.95f,.50f); line(.72f,.72f,.95f,.50f); break;
-    case 4: // 道具袋。
-        line(.15f,.35f,.85f,.35f); line(.85f,.35f,.80f,.90f); line(.80f,.90f,.20f,.90f);
-        line(.20f,.90f,.15f,.35f); line(.35f,.35f,.35f,.12f); line(.35f,.12f,.65f,.12f); line(.65f,.12f,.65f,.35f); break;
-    case 5: // 拐弯路线。
-        line(.15f,.85f,.15f,.32f); line(.15f,.32f,.85f,.32f);
-        line(.62f,.10f,.85f,.32f); line(.62f,.56f,.85f,.32f); break;
-    }
-    render::DrawCanvasClipped(window.x, window.y, window.width, window.height, 224, shapes);
-}
-
 std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
 {
     auto& session = *window.ownerSession;
     if (!tactical::CommandUnit(session)) return 1;
     const auto& controls = *session.Tactical().controls;
     const auto layout = tactical::ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    const int font = MenuFont(layout.fontSize);
+    const int font = layout.buttonWidth == 100 ? 1 : MenuFont(layout.fontSize);
+    constexpr render::PngImageStyle linear{};
+    const int d = layout.width - layout.buttonWidth + 12;
     render::ClearTextQueueTail_456D50(4);
-    DrawRing(window, layout);
-    for (int index = 0; index < 6; ++index) {
-        const auto rect = CommandRect(layout, index);
-        const bool enabled = CommandEnabled(session, kCommands[index]);
-        const auto* element = window.FindElementById(kCommandFirst + index);
-        const bool pressed = element && element->mouseState == WindowMouseState_Press;
-        DrawCommandPlaque(window, rect, controls.commandFocus == index, pressed, enabled);
-        const int symbolSize = std::min(24, layout.fontSize);
-        DrawCommandSymbol(window, index, rect[0] + rect[2] * 22 / 100 - symbolSize / 2,
-            rect[1] + (rect[3] - symbolSize) / 2, symbolSize, enabled);
-        CenterText(window.x + rect[0] + rect[2] * 38 / 100, window.y + rect[1],
-            rect[2] * 62 / 100 - 8, rect[3], kCommands[index].label, font, enabled, 4, controls.commandFocus == index ? 4 : 0);
+    render::DrawPngImage(L"effects/arcane-ui/battle-dial.png", nullptr,
+        window.x + (layout.width-d)/2, window.y + (layout.height-d)/2,
+        d,d,0xFFFFFFFFu,221,nullptr,d == 232 ? nullptr : &linear);
+    for (int i = 0; i < 6; ++i) {
+        const auto [rx,ry,w,h] = CommandRect(layout,i);
+        const int x = window.x+rx, y = window.y+ry;
+        const auto* el = window.FindElementById(kCommandFirst+i);
+        const bool enabled = CommandEnabled(session,kCommands[i]);
+        const bool pressed = enabled && el && el->mouseState==WindowMouseState_Press;
+        const bool hovered = el && el->mouseState==WindowMouseState_Hover;
+        const int frame = !enabled ? 3 : pressed ? 2 : hovered ? 1 : controls.commandFocus==i ? 2 : 0;
+        const render::PngRectangle src{0,frame*40,100,(frame+1)*40};
+        if (render::DrawPngImage(L"effects/arcane-ui/battle-plaques.png",&src,x,y,w,h,
+                0xFFFFFFFFu,223,nullptr,w==100?nullptr:&linear)<0)
+            nativeMenuSkin::Panel(x,y,w,h,kBronze,frame==1||frame==2?0xFF336975u:kIvoryLight);
+        const int size = std::min(40, w*32/100);
+        DrawBadge(i,x+(w*40/100-size)/2+int(pressed),y+(h-size)/2+int(pressed),size,enabled);
+        CenterText(x+w*40/100+int(pressed),y+int(pressed),w*48/100,h,kCommands[i].label,font,
+            true,4,!enabled?kMutedInk:frame==0?kTitleInk:0);
     }
-    // 中央完全透明，姓名与身份继续由场上标记及队伍HUD承担。
     render::ClearTextQueueTail_456D50(4);
     return 1;
 }
@@ -415,22 +361,25 @@ std::int32_t SkillUpdate(WindowInstance& window, std::int32_t)
     auto& controls = *session.Tactical().controls;
     const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
     window.width = layout.width; window.height = layout.height;
+    window.secondaryCount = 1;
+    window.dragRects40[0] = {24, 0, layout.width - 84, 27};
     controls.skillRows = tactical::BuildSkillMenu(*actor, controls.skillMenu, controls.magicSchool, controls.skillGroup);
     controls.skillScroll = std::clamp(controls.skillScroll, 0, MaximumScroll(controls, layout.rows));
     FocusRow(controls, controls.skillFocus);
     EnsureVisibleFocus(controls, layout.rows);
     const int contentWidth = layout.width - layout.margin - 32;
-    const int schoolWidth = contentWidth / 7;
+    const int schoolWidth = (contentWidth + 4) / 7;
     for (int school = 0; school < 7; ++school)
         SetArea(window, kSchoolFirst + school, layout.margin + school * schoolWidth, layout.schoolY,
-            schoolWidth - 4, layout.schoolHeight, controls.skillMenu == tactical::SkillMenu::Magic);
-    for (int row = 0; row < kMaxRows; ++row)
+            (school == 6 ? contentWidth - school * schoolWidth : schoolWidth - 4), layout.schoolHeight, controls.skillMenu == tactical::SkillMenu::Magic);
+    for (int row = 0; row < tactical::kSkillMenuMaxRows; ++row)
         SetArea(window, kRowFirst + row, layout.margin, layout.rowY + row * layout.rowHeight,
             contentWidth, layout.rowHeight, row < layout.rows && controls.skillScroll + row < static_cast<int>(controls.skillRows.size()));
-    SetArea(window, kClose, layout.width - 56, 1, 40, 36);
-    SetArea(window, kBack, layout.margin, layout.footerY, 76, 32);
-    SetArea(window, kPrevious, layout.width / 2 - 96, layout.footerY, 90, 32);
-    SetArea(window, kNext, layout.width - 124, layout.footerY, 90, 32);
+    SetArea(window, kClose, layout.width - 44, 6, 17, 17);
+    SetArea(window, kBack, layout.margin, layout.footerY + 4, 76, 20);
+    const int pager = layout.margin + contentWidth/2 - 53;
+    SetArea(window, kPrevious, pager, layout.footerY + 5, 18, 18);
+    SetArea(window, kNext, pager+88, layout.footerY + 5, 18, 18);
     SetArea(window, kScroll, layout.margin, layout.rowY, contentWidth, layout.rows * layout.rowHeight);
     SetArea(window, kDetailScroll, layout.margin, layout.detailY, contentWidth, layout.footerY - layout.detailY - 4);
     SaveScroll(session);
@@ -459,7 +408,7 @@ void ActivateRow(session::ClientSession& session, int index)
 std::int32_t SkillRowClick(WindowInstance& window, ElementId id, std::int32_t mouse)
 {
     auto& session = *window.ownerSession;
-    if (!tactical::CommandFrameReady(session) || id < kRowFirst || id >= kRowFirst + kMaxRows) return 0;
+    if (!tactical::CommandFrameReady(session) || id < kRowFirst || id >= kRowFirst + tactical::kSkillMenuMaxRows) return 0;
     auto& controls = *session.Tactical().controls;
     const int index = controls.skillScroll + static_cast<int>(id - kRowFirst);
     if (index < 0 || index >= static_cast<int>(controls.skillRows.size())) return 0;
@@ -600,8 +549,8 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
         return L"此技能未提供本地效果说明。对象、范围、消耗与 AT 以上方当前数据为准。";
     }
     switch (row.choice.kind) {
-    case tactical::Kind::Defend: return L"采用当前防御行动；消耗和再动由当前战斗规则决定。";
-    case tactical::Kind::Interrupt: return L"攻击正在吟唱魔法的敌人，可先移动。命中可打断实际受击者的吟唱，不击退。落空也消耗 CP。";
+    case tactical::Kind::Defend: return L"进入防御姿态，减轻受到的伤害。";
+    case tactical::Kind::Interrupt: return L"攻击正在吟唱魔法的敌人，可先移动。命中可打断吟唱，不击退。落空也消耗 CP。";
     case tactical::Kind::Transform: return actor.transformed ? L"解除当前精灵变身。" : L"使用当前允许的精灵变身模式。";
     case tactical::Kind::Pet: return L"打开当前人物的宠物选项，选择召唤、收回或更换。";
     default: return {};
@@ -615,12 +564,19 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
     const auto* actor = tactical::CommandUnit(session);
     if (!source || !actor) return;
     auto& controls = *session.Tactical().controls;
-    const int font = MenuFont(layout.bodyFont), lineHeight = FontHeight(font) + 4;
+    const int font = layout.bodyFont, lineHeight = 14;
     const int x = window.x + layout.margin, right = window.x + window.width - 32;
     const int top = window.y + layout.detailY;
+    const int textX = x + 7, textRight = right - 7;
+    // 与个人星盘说明区使用相同的暖棕灰色。
     render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(top),
-        static_cast<std::int16_t>(right - x), 1, 222, 0xFF8D7951u);
-    if (controls.skillRows.empty()) { Text(x + 4, top + 10, L"当前分类没有可用条目", font); return; }
+        static_cast<std::int16_t>(right - x), static_cast<std::int16_t>(layout.footerY - layout.detailY - 4),
+        223, kNativeSkillDetailColor);
+    if (controls.skillRows.empty()) {
+        Text(textX,top+6,controls.skillMenu==tactical::SkillMenu::Magic ?
+            L"切换上方属性，查看其他已解锁的魔法。" : L"按返回键回到战斗指令。",font,true,textRight);
+        return;
+    }
     const int focus = std::clamp(controls.skillFocus, 0, static_cast<int>(controls.skillRows.size()) - 1);
     const auto& row = controls.skillRows[focus];
     const auto* skill = FindSkill(*actor, row);
@@ -629,16 +585,12 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
         : tactical::ActionUnavailableReason(session, row.choice);
     std::wstring pinned = row.choice.kind == tactical::Kind::Interrupt ? InterruptCost(*source)
         : skill && row.group < 0 ? tactical::SkillCostText(session, *skill, true) : L"";
-    if (!pinned.empty()) pinned += L" · ";
+    if (!pinned.empty()) pinned += L"　";
     pinned += !reason.empty() ? reason : row.group >= 0 ? L"选择具体等级" : L"可以选择";
     // 费用和不可用原因固定可见；其余内容按真实字宽换行并可滚动，不裁掉长说明。
-    const auto pinnedLines = render::Font::split(pinned, font, right - x - 82);
-    Text(right - 72, top + 7, L"详情滚动", font, true, right);
-    int y = top + 7;
-    for (const auto& line : pinnedLines) { Text(x + 4, y, line, font, reason.empty(), right); y += lineHeight; }
     std::vector<std::wstring> lines;
     const auto append = [&](std::wstring_view paragraph) {
-        auto wrapped = render::Font::split(paragraph, font, right - x - 10);
+        auto wrapped = render::Font::split(paragraph, font, textRight - textX);
         lines.insert(lines.end(), wrapped.begin(), wrapped.end());
     };
     append(RowName(*source, *actor, row));
@@ -657,11 +609,31 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
             append(L"瞬发 · 预计再动 " + std::to_wstring(state->preview->interrupt.timing.at - state->now) + L" AT");
     }
     append(RowDescription(*source, *actor, row));
-    const int visibleLines = std::max(0, (window.y + layout.footerY - y - 4) / lineHeight);
+
+    int pinnedRight = textRight;
+    auto pinnedLines = render::Font::split(pinned, font, pinnedRight - textX);
+    const int startY = top + 5;
+    const int lineBudget = std::max(0, (window.y + layout.footerY - startY - 8) / lineHeight);
+    if (pinnedLines.size() + lines.size() > static_cast<std::size_t>(lineBudget)) {
+        constexpr std::wstring_view scrollHint = L"详情滚动";
+        const int hintX = textRight - render::TextMeasure(scrollHint, font);
+        pinnedRight = hintX - 8;
+        pinnedLines = render::Font::split(pinned, font, pinnedRight - textX);
+        Text(hintX, startY, scrollHint, font, true, textRight + 2);
+    }
+    int y = startY;
+    int remaining = lineBudget;
+    for (const auto& line : pinnedLines) {
+        if (remaining == 0) break;
+        Text(textX, y, line, font, true, pinnedRight, 3, 116);
+        y += lineHeight;
+        --remaining;
+    }
+    const int visibleLines = remaining;
     const int maximum = std::max(0, static_cast<int>(lines.size()) - visibleLines);
     controls.skillDetailScroll = std::clamp(controls.skillDetailScroll, 0, maximum);
     for (int line = 0; line < visibleLines && line + controls.skillDetailScroll < static_cast<int>(lines.size()); ++line)
-        Text(x + 4, y + line * lineHeight, lines[line + controls.skillDetailScroll], font, true, right);
+        Text(textX, y + line * lineHeight, lines[line + controls.skillDetailScroll], font, true, textRight);
     if (maximum > 0) {
         const auto* detail = window.FindElementById(kDetailScroll);
         if (detail && detail->mouseState != WindowMouseState_None)
@@ -677,64 +649,109 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
     if (!actor || !source) return 1;
     const auto& controls = *session.Tactical().controls;
     const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    const int titleFont = MenuFont(layout.titleFont), rowFont = MenuFont(layout.rowFont), bodyFont = MenuFont(layout.bodyFont);
+    const int titleFont = 1, rowFont = layout.rowFont, bodyFont = layout.bodyFont;
     const bool magic = controls.skillMenu == tactical::SkillMenu::Magic;
     const int contentWidth = window.width - layout.margin - 32;
+    const int listLeft = window.x + layout.margin, costRight = listLeft + contentWidth - 8;
     render::ClearTextQueueTail_456D50(3);
-    NativePanel(window);
-    Text(window.x + layout.margin, window.y + 25, std::wstring(magic ? L"魔法 · " : L"战技 · ") + actor->name,
-        titleFont, true, window.x + window.width - 190);
-    Text(window.x + window.width - 172, window.y + 27,
-        magic ? L"MP " + std::to_wstring(actor->mp) : L"CP " + std::to_wstring(actor->cp), bodyFont, true, window.x + window.width - 32);
+    nativeMenuSkin::DrawIvoryFrame(window);
+    const std::wstring resourceText = magic ? L"MP " + std::to_wstring(actor->mp) : L"CP " + std::to_wstring(actor->cp);
+    const int headerRight = window.x + window.width - 64;
+    const int resourceX = headerRight - render::TextMeasure(resourceText, titleFont);
+    const auto title = std::wstring(magic ? L"魔法 · " : L"战技 · ") + actor->name;
+    const int titleWidth = render::TextMeasure(title, titleFont);
+    const int titleX = std::max(listLeft, std::min(window.x + (window.width - titleWidth) / 2,
+        resourceX - 10 - titleWidth));
+    Text(titleX, window.y + 11, title, titleFont, true, resourceX - 10, 3, kTitleInk);
+    Text(resourceX, window.y + 11, resourceText, titleFont, true, headerRight + 2, 3, kTitleInk);
     if (magic) {
-        const int schoolWidth = contentWidth / 7;
         for (int school = 0; school < 7; ++school) {
-            const int x = window.x + layout.margin + school * schoolWidth;
-            Box(x, window.y + layout.schoolY, schoolWidth - 4, layout.schoolHeight, controls.magicSchool == school);
-            CenterText(x, window.y + layout.schoolY, schoolWidth - 4, layout.schoolHeight,
-                tactical::MagicSchoolName(school), bodyFont);
+            const auto* tab = window.FindElementById(kSchoolFirst + school);
+            if (tab) MenuButton(window,*tab,tactical::MagicSchoolName(school),controls.magicSchool==school);
         }
-    } else Text(window.x + layout.margin + 4, window.y + layout.schoolY + 3,
-        controls.skillGroup >= 0 ? L"选择技能等级" : L"选择战技或战斗动作", bodyFont);
-    for (int row = 0; row < layout.rows; ++row) {
+    } else {
+        const int y = window.y + layout.schoolY + 5;
+        Text(listLeft + 7, y, controls.skillGroup >= 0 ? L"技能等级" : L"战技名称",
+            bodyFont, true, 0, 3, kBodyInk);
+        constexpr std::wstring_view costLabel = L"消耗";
+        Text(costRight - render::TextMeasure(costLabel, bodyFont), y, costLabel,
+            bodyFont, true, costRight + 2, 3, kBodyInk);
+    }
+    const int rows = std::clamp(static_cast<int>(controls.skillRows.size()) - controls.skillScroll, 0, layout.rows);
+    const auto listRect = [](int x, int y, int width, int height, std::uint32_t color) {
+        render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+            static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 223, color);
+    };
+    if (rows > 0) {
+        const int top = window.y + layout.rowY, height = rows * layout.rowHeight;
+        listRect(listLeft + 1, top, contentWidth - 2, 1, kBronze);
+        listRect(listLeft + 1, top + height - 1, contentWidth - 2, 1, kBronze);
+        listRect(listLeft, top + 1, 1, height - 2, kBronze);
+        listRect(listLeft + contentWidth - 1, top + 1, 1, height - 2, kBronze);
+    }
+    for (int row = 0; row < rows; ++row) {
         const int index = controls.skillScroll + row;
-        if (index >= static_cast<int>(controls.skillRows.size())) break;
         const auto& entry = controls.skillRows[index];
         const bool enabled = RowEnabled(session, entry);
         const int y = window.y + layout.rowY + row * layout.rowHeight;
-        const int x = window.x + layout.margin;
-        Box(x, y, contentWidth, layout.rowHeight - 3, controls.skillFocus == index, enabled);
+        const auto* element = window.FindElementById(kRowFirst + row);
+        const bool hovered = element && element->mouseState != WindowMouseState_None;
+        const bool focused = controls.skillFocus == index;
+        if (row > 0) listRect(listLeft + 1, y, contentWidth - 2, 1, kDivider);
+        if (focused || hovered) {
+            const auto frameIndex = hovered ? static_cast<std::uint8_t>(session.UiFrame().hoverFramePaletteIndex)
+                                            : static_cast<std::uint8_t>(254);
+            const auto edge = 0xFF000000u | render::gPaletteAutoMap[frameIndex];
+            listRect(listLeft + 2, y + 1, contentWidth - 4, 1, edge);
+            listRect(listLeft + 2, y + layout.rowHeight - 2, contentWidth - 4, 1, edge);
+            listRect(listLeft + 1, y + 2, 1, layout.rowHeight - 4, edge);
+            listRect(listLeft + contentWidth - 2, y + 2, 1, layout.rowHeight - 4, edge);
+        }
+        const auto fill = hovered ? 0xFFE3C99Cu : focused ? kAmber : (row & 1) ? kIvoryShade : 0xFFEBD9B9u;
+        listRect(listLeft + 1, y + 1, contentWidth - 2, layout.rowHeight - 1, fill);
         const auto* skill = FindSkill(*actor, entry);
         const std::wstring cost = entry.group >= 0 ? L"等级 >"
             : skill ? tactical::SkillCostText(session, *skill, true)
             : entry.choice.kind == tactical::Kind::Interrupt ? InterruptCost(*source)
             : entry.choice.kind == tactical::Kind::Pet ? L">" : L"";
-        const int costWidth = std::max(96, render::TextMeasure(cost, bodyFont) + 12);
-        Text(x + 9, y + (layout.rowHeight - FontHeight(rowFont)) / 2 - 1,
-            RowName(*source, *actor, entry), rowFont, enabled, x + contentWidth - costWidth - 8);
-        Text(x + contentWidth - costWidth, y + (layout.rowHeight - FontHeight(bodyFont)) / 2 - 1,
-            cost, bodyFont, enabled, x + contentWidth - 6);
+        const int costX = costRight - render::TextMeasure(cost, bodyFont);
+        const int ink = enabled ? 0xFB : kMutedInk;
+        if (magic) {
+            const int offset = controls.magicSchool*16;
+            const render::PngRectangle src{offset,0,offset+13,13};
+            render::DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png",&src,
+                listLeft+7,y+(layout.rowHeight-13)/2,13,13,enabled?0xFFFFFFFFu:0xB8FFFFFFu,224);
+        } else {
+            const int badge = entry.choice.kind==tactical::Kind::Pet ? 8 : entry.choice.kind==tactical::Kind::Defend ? 6 :
+                entry.choice.kind==tactical::Kind::Transform ? 7 : entry.choice.kind==tactical::Kind::Interrupt ? 9 : 1;
+            DrawBadge(badge,listLeft+5,y+(layout.rowHeight-18+1)/2,18,enabled);
+        }
+        Text(listLeft + 29, y + (layout.rowHeight - rowFont) / 2,
+            RowName(*source, *actor, entry), rowFont, true, std::min(costX - 12, costRight - 88), 3, ink);
+        Text(costX, y + (layout.rowHeight - bodyFont) / 2,
+            cost, bodyFont, true, costRight + 2, 3, ink);
     }
     if (controls.skillRows.empty()) Text(window.x + layout.margin + 8, window.y + layout.rowY + 15,
-        magic ? L"当前属性没有可用魔法" : L"当前没有可用战技", bodyFont);
+        magic ? L"当前属性没有可用魔法" : L"当前没有可用战技", bodyFont, true, 0, 3, kBodyInk);
     DrawDetails(window, layout);
-    for (const auto [id, label] : {std::pair{kBack, L"返回"}, std::pair{kPrevious, L"上一页"}, std::pair{kNext, L"下一页"}}) {
-        const auto* element = window.FindElementById(id);
-        if (!element) continue;
-        const bool enabled = id == kBack || (id == kPrevious ? controls.skillScroll > 0
-            : controls.skillScroll < MaximumScroll(controls, layout.rows));
-        Box(window.x + element->x, window.y + element->y, element->width, element->height,
-            element->mouseState != WindowMouseState_None, enabled);
-        CenterText(window.x + element->x, window.y + element->y, element->width, element->height, label, bodyFont, enabled);
-    }
+    if (const auto* back = window.FindElementById(kBack))
+        MenuButton(window,*back,L"返回");
+    const auto* previous = window.FindElementById(kPrevious);
+    const auto* next = window.FindElementById(kNext);
+    if (previous) PageArrow(window,*previous,kSkillPreviousGraphic,controls.skillScroll>0);
+    if (next) PageArrow(window,*next,kSkillNextGraphic,
+        controls.skillScroll < MaximumScroll(controls, layout.rows));
     const int count = static_cast<int>(controls.skillRows.size());
     const auto page = count == 0 ? std::wstring(L"0 / 0") : std::to_wstring(controls.skillScroll + 1) + L"–"
         + std::to_wstring(std::min(count, controls.skillScroll + layout.rows)) + L" / " + std::to_wstring(count);
-    CenterText(window.x + window.width / 2, window.y + layout.footerY, window.width / 2 - 130, 32, page, bodyFont);
-    const auto* close = window.FindElementById(kClose);
-    const wchar_t* closePath = close && close->mouseState == WindowMouseState_Press ? L"effects/arcane-ui/close-pressed.png"
-        : close && close->mouseState == WindowMouseState_Hover ? L"effects/arcane-ui/close-hover.png" : L"effects/arcane-ui/close.png";
-    render::DrawPngImage(closePath, nullptr, window.x + window.width - 44, window.y + 6, 17, 17, 0xFFFFFFFFu, 223);
+    if (previous && next) {
+        const int pageX = previous->x + previous->width;
+        CenterText(window.x + pageX, window.y + layout.footerY, next->x - pageX, 28, page, bodyFont,
+            true, 3, kBodyInk);
+    }
+    const auto countText = L"共" + std::to_wstring(count) + L"项";
+    Text(costRight - render::TextMeasure(countText,bodyFont),window.y+layout.footerY+8,countText,bodyFont,true,0,3,kBodyInk);
+    nativeMenuSkin::DrawClose(window, kClose);
     render::ClearTextQueueTail_456D50(3);
     return 1;
 }
@@ -763,12 +780,12 @@ void OpenTacticalSkills(session::ClientSession& session)
     }
     auto* window = WindowRuntime_Open(session, WindowId_Skill);
     if (!window) return;
-    window->state &= ~0x8000u;
+    // 战技窗使用普通弹窗的整窗命中与标题栏拖动。
+    window->state &= ~0x8001u;
     window->update = SkillUpdate; window->draw = SkillDraw; window->release = ReleaseTacticalWindow;
-    window->secondaryCount = 0;
     WindowRuntime_ClearElements(*window);
     for (const auto id : {kClose, kBack, kPrevious, kNext, kScroll, kDetailScroll}) AddArea(*window, id, SkillNavigation);
-    for (int row = 0; row < kMaxRows; ++row) AddArea(*window, kRowFirst + row, SkillRowClick);
+    for (int row = 0; row < tactical::kSkillMenuMaxRows; ++row) AddArea(*window, kRowFirst + row, SkillRowClick);
     for (int school = 0; school < 7; ++school) AddArea(*window, kSchoolFirst + school, SkillNavigation);
     SkillUpdate(*window, -1);
     WindowRuntime_UpdateElementOrder(*window);

@@ -7,6 +7,7 @@
 #include "../WindowComponents.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../NativeMenuSkin.hpp"
 #include "../../world/ChatHistory.hpp"
 
 #include <algorithm>
@@ -99,8 +100,8 @@ WindowPrototype gWindowPrototypeBottomBar {2, 5, 0, 452, 640, 30, 0x80010101u, 1
 
 WindowDragRect WindowBottomBar_TacticalRect() noexcept
 {
-    constexpr int width = 184;
-    constexpr int height = 28;
+    constexpr int width = 80;
+    constexpr int height = 20;
     constexpr int margin = 8;
     return {platform::gWindowWidth - width - margin, platform::gWindowHeight - height - margin, width, height};
 }
@@ -122,35 +123,16 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
         frame.windowHasFocus = 1;
         frame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
     }
-    constexpr int buttonWidth = 60;
-    const int hovered = inside ? std::min(2, (mouseX - rect.x) / buttonWidth) : -1;
-    const int windowIds[] {WindowId_PlayerAttributes, WindowId_None, WindowId_Settings};
-    const std::wstring_view labels[] {L"属性", frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天", L"设置"};
-    static_cast<void>(render::DrawRectangle(static_cast<std::int16_t>(rect.x),
-        static_cast<std::int16_t>(rect.y), static_cast<std::int16_t>(rect.width),
-        static_cast<std::int16_t>(rect.height), 0xD8, 0xFF29242Cu));
-    for (int i = 0; i < 3; ++i) {
-        const int x = rect.x + 2 + i * buttonWidth;
-        const bool active = i == 1 ? frame.tacticalHud.chatExpanded
-            : WindowRuntime_States(session)[windowIds[i]].window != nullptr;
-        const std::uint32_t color = i == hovered ? 0xFF655140u : active ? 0xFF514133u : 0xFF39313Bu;
-        static_cast<void>(render::DrawRectangle(static_cast<std::int16_t>(x),
-            static_cast<std::int16_t>(rect.y + 2), buttonWidth - 2,
-            static_cast<std::int16_t>(rect.height - 4), 0xD9, color));
-        const int labelX = x + (i == 1 && active ? 5 : 17);
-        static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(labelX),
-            static_cast<std::int16_t>(rect.y + 7), 3, 12, 0, labels[i], 0));
-    }
-    if (click) {
-        if (hovered == 1) {
-            WindowRuntime_ToggleTacticalChat(session);
-        } else if (auto* target = WindowRuntime_States(session)[windowIds[hovered]].window) {
-            target->state |= component_detail::WIN_STATE_CLOSE;
-            static_cast<void>(audio::PlaySe_52C450(session, 57, 320));
-        } else {
-            static_cast<void>(WindowRuntime_CreateAnimation(session, windowIds[hovered], 1, 0, nullptr));
-        }
-    }
+    if (click) WindowRuntime_ToggleTacticalChat(session);
+    const bool pressed = inside && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left);
+    const bool down = pressed || frame.tacticalHud.chatExpanded;
+    const std::wstring_view label = frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天";
+    const int shift = down ? 1 : 0;
+    render::ClearTextQueueTail_456D50(3);
+    render::DrawText2_456670(static_cast<std::int16_t>(rect.x + (rect.width - render::TextMeasure(label,12))/2 + shift),
+        static_cast<std::int16_t>(rect.y + (rect.height - 12)/2 + shift), 3, 12, pressed ? 79 : 0, label, 0);
+    nativeMenuSkin::DrawDialogButton(rect.x, rect.y, rect.width, down ? 243049 : inside ? 243050 : 243048);
+    render::ClearTextQueueTail_456D50(3);
 }
 
 void WindowBottomBar_RenderTacticalHint(session::ClientSession& session)

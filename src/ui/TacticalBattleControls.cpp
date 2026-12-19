@@ -3,6 +3,9 @@
 #include "cg/tactical/StatusPresentation.hpp"
 
 #include "WindowRuntimeInternal.hpp"
+#include "WindowComponents.hpp"
+#include "WindowComponentHost.hpp"
+#include "../world/PlayerState.hpp"
 #include "TacticalBattleWindows.hpp"
 #include "TacticalMenuInput.hpp"
 #include "cg/tactical/TacticalSkillMenu.hpp"
@@ -11,10 +14,12 @@
 #include "cg/platform/LegacyWindow.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/PngImage.hpp"
 #include "cg/render/TextPendingQueue.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
+#include "cg/text/Encoding.hpp"
 
 #include <algorithm>
 #include <array>
@@ -28,9 +33,9 @@
 namespace cg::tactical {
 namespace {
 
-constexpr int kTimelineLeft = 12;
-constexpr int kTimelineTop = 42;
-constexpr int kTimelineHeadingHeight = 20;
+constexpr int kTimelineLeft = 8;
+constexpr int kTimelineTop = 8;
+constexpr int kTimelineHeadingHeight = 22;
 
 struct TacticalLayout {
     int footer;
@@ -42,9 +47,9 @@ struct TacticalLayout {
 TacticalLayout ReadTacticalLayout() noexcept
 {
     const int height = platform::gWindowHeight;
-    if (height >= 1080) return {124, 72, 52, 4};
-    if (height >= 960) return {116, 64, 44, 4};
-    return {100, 56, 43, 3};
+    if (height >= 1080) return {124, 78, 56, 4};
+    if (height >= 960) return {116, 70, 48, 4};
+    return {100, 64, 48, 3};
 }
 
 int TimelineRight()
@@ -750,6 +755,14 @@ void OpenOptionMenu(session::ClientSession& session, ControlsState& controls, Ki
     } else {
         ui::detail::OpenTacticalPets(session);
     }
+    if (auto* window = VisibleNativeWindow(session, OptionWindow(kind))) {
+        const int width = platform::gWindowWidth;
+        const int bottom = TacticalPartyTop();
+        window->x = std::clamp((width + TimelineRight() - window->width) / 2,
+            0, std::max(0, width - window->width));
+        window->y = std::clamp((bottom - window->height) / 2,
+            0, std::max(0, bottom - window->height));
+    }
 }
 
 void HideMenus(session::ClientSession& session, ControlsState& controls)
@@ -793,22 +806,18 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
             controls.commands = false;
         }
     }
-    if (controls.optionMenu) {
-        const auto id = OptionWindow(*controls.optionMenu);
-        if (auto* window = VisibleNativeWindow(session, id)) {
-            window->x = std::clamp((width + timelineRight - window->width) / 2,
-                0, std::max(0, width - window->width));
-            window->y = std::clamp((bottom - window->height) / 2,
-                0, std::max(0, bottom - window->height));
-        } else controls.optionMenu.reset();
-    }
+    if (controls.optionMenu && !VisibleNativeWindow(session, OptionWindow(*controls.optionMenu)))
+        controls.optionMenu.reset();
     if (controls.commands || controls.skills || controls.optionMenu)
         (void)AcknowledgeInputReady(session);
     if (!controls.skills) return;
     const auto* opened = VisibleNativeWindow(session, ui::WindowId_Skill);
-    if (!opened || !ui::detail::IsTacticalSkillWindow(*opened)) ui::detail::OpenTacticalSkills(session);
+    const bool opening = !opened || !ui::detail::IsTacticalSkillWindow(*opened);
+    if (opening) ui::detail::OpenTacticalSkills(session);
     if (auto* skills = VisibleNativeWindow(session, ui::WindowId_Skill)) {
         const auto layout = ReadSkillMenuLayout(width, height);
+        // 初次打开或布局变化时居中，其余帧保留原生标题栏拖动的位置。
+        if (!opening && skills->width == layout.width && skills->height == layout.height) return;
         skills->width = layout.width;
         skills->height = layout.height;
         skills->x = std::clamp((width + timelineRight - layout.width) / 2,
@@ -947,47 +956,31 @@ std::wstring MeterReadout(std::wstring_view label, int value, int maximum, int w
 }
 
 void Meter(int x, int y, int width, std::wstring_view label, int value, int maximum,
-    int graphic, std::uint32_t fill, int spend)
+    std::uint32_t fill, std::uint32_t light, int spend)
 {
-    if (width <= 5) {
-        return;
-    }
-    const int barWidth = width - 4;
-    const auto toWidth = [&](int units) {
-        return maximum > 0 ? static_cast<int>(static_cast<std::int64_t>(barWidth)
-            * std::clamp(units, 0, maximum) / maximum) : 0;
+    if (width <= 5) return;
+    const int bar = width - 2;
+    const auto pixels = [&](int amount) {
+        if (maximum <= 0 || amount <= 0) return 0;
+        return std::max(1, static_cast<int>(static_cast<std::int64_t>(bar) * std::min(amount, maximum) / maximum));
     };
-    const int used = toWidth(value);
-    Box(x, y, width, 14, 0xFF24212Au);
-    Box(x + 2, y + 11, barWidth, 2, 0xFF544B47u, 201);
-    Box(x + 2, y + 11, used, 2, fill, 202);
-    if (graphic > 0) {
-        render::GraphicDescriptor16 crop {};
-        crop.color = 0xFFFFFFFFu;
-        crop.sourceX = -16;
-        crop.sourceY = -1;
-        crop.sourceHeight = 2;
-        crop.clipMode = 1;
-        crop.mixFlags = render::GraphicMixFlag_OriginalPalette;
-        for (int offset = 0; offset < used; offset += 32) {
-            crop.sourceWidth = static_cast<std::int16_t>(std::min(32, used - offset));
-            render::DrawGraphic3_520970(x + 2 + offset, y + 11, 203, graphic, 0, 1, 0, &crop);
-        }
-    }
-    const int textWidth = width - 3;
-    const auto valueText = MeterReadout(label, value, maximum, textWidth);
-    if (maximum > 0 && spend > 0) {
-        const int after = toWidth(std::max(0, value) - std::min(std::max(0, value), spend));
-        if (used > after) {
-            Box(x + 2 + after, y + 11, used - after, 2, 0xFFFFCD81u, 204);
-        }
-        const std::wstring cost = L"-" + std::to_wstring(spend);
+    const int used = pixels(value);
+    const int after = spend > 0 ? pixels(std::max(value, 0) - spend) : used;
+    const auto text = MeterReadout(label, value, maximum, width);
+    Label(x, y, width, text, static_cast<std::int8_t>(value > 0 ? 0xFB : 0xFC));
+    if (spend > 0) {
+        const auto cost = L"-" + std::to_wstring(spend);
         const int costWidth = render::TextMeasure(cost, 12);
-        if (!valueText.empty() && render::TextMeasure(valueText, 12) + costWidth + 4 <= textWidth) {
-            Label(x + width - costWidth - 1, y - 1, costWidth, cost, 4);
-        }
+        if (render::TextMeasure(text, 12) + costWidth + 3 <= width)
+            Label(x + width - costWidth, y, costWidth, cost, static_cast<std::int8_t>(0x8D));
     }
-    Label(x + 2, y - 1, textWidth, valueText, value > 0 ? 0 : 7);
+    // 直接按屏幕像素画槽沿、高光和消耗预览，最少留一像素表示非零数值。
+    Box(x, y + 15, width, 6, 0xFF96734Au, 201);
+    Box(x + 1, y + 16, bar, 4, 0xFFD4BB8Fu, 202);
+    Box(x + 1, y + 16, after, 4, fill, 203);
+    Box(x + 1, y + 16, after, 1, light, 204);
+    Box(x + 1 + after, y + 16, used - after, 4, 0xFF99643Bu, 204);
+    Box(x, y + 21, width, 1, 0xFFFFF4D8u, 201);
 }
 
 struct PartyMember {
@@ -996,20 +989,26 @@ struct PartyMember {
 };
 
 struct PartyLayout {
-    static constexpr int gap = 6;
-    static constexpr int inset = 3;
-    static constexpr int rowHeight = 34;
-
+    static constexpr int gap = 6, inset = 4, rowHeight = 40;
+    static constexpr int portraitWidth = 218, portraitHeight = 88;
+    static constexpr int pairWidth = 2 * portraitWidth + gap;
     std::vector<PartyMember> members;
-    int top = TacticalPartyTop() + 4;
-    int width = 0;
-    int margin = 0;
+    std::array<ControlBounds, 5> cards{};
+    bool portraits = false;
 
-    ControlBounds Card(int index) const
+    // 画面与治疗、复活和打开明细使用相同的分栏。肖像卡之间的空隙不属于任一成员。
+    const Unit* At(int x, int y) const
     {
-        const int left = margin + index * (width + gap);
-        const int rows = members[index].pet ? 2 : 1;
-        return {left, top, left + width, top + inset * 2 + rowHeight * rows};
+        for (std::size_t i = 0; i < members.size(); ++i) {
+            const auto& card = cards[i];
+            if (!card.Contains(x, y)) continue;
+            const auto& member = members[i];
+            if (!member.pet) return member.owner;
+            if (!portraits) return y < card.top + inset + rowHeight ? member.owner : member.pet;
+            if (x < card.left + portraitWidth) return member.owner;
+            return x >= card.right - portraitWidth ? member.pet : nullptr;
+        }
+        return nullptr;
     }
 };
 
@@ -1033,32 +1032,98 @@ PartyLayout ReadPartyLayout(const Snapshot& state)
     if (count == 0) return party;
     party.members.resize(count);
     const int width = platform::gWindowWidth;
-    const bool hasPet = std::ranges::any_of(party.members, [](const PartyMember& member) { return member.pet != nullptr; });
-    // 矮屏时为右侧底部原版入口预留交叉区域。单人卡仍在屏幕中线上。
-    const int cardBottom = party.top + PartyLayout::inset * 2 + PartyLayout::rowHeight * (hasPet ? 2 : 1);
-    const int footerGuard = cardBottom > platform::gWindowHeight - 36 ? std::min(192, width / 4) : 0;
-    const int right = width - footerGuard - 6;
-    party.width = std::min(260, std::max(0, (right - 6 - (count - 1) * PartyLayout::gap) / count));
-    const int span = party.width * count + PartyLayout::gap * (count - 1);
-    party.margin = std::max(0, std::min((width - span) / 2, right - span));
+    const int top = TacticalPartyTop() + 4;
+    const auto chat = ui::detail::WindowBottomBar_TacticalRect();
+    const int pets = static_cast<int>(std::ranges::count_if(party.members,
+        [](const PartyMember& member) { return member.pet != nullptr; }));
+    const int right = (top + PartyLayout::portraitHeight > chat.y ? chat.x : width) - 8;
+    const int fullSpan = (count + pets) * (PartyLayout::portraitWidth + PartyLayout::gap) - PartyLayout::gap;
+    party.portraits = fullSpan <= right - 8;
+    const int compactWidth = std::min(416, (right - 8 - (count - 1) * PartyLayout::gap) / count);
+    const int span = party.portraits ? fullSpan : compactWidth * count + (count - 1) * PartyLayout::gap;
+    int left = std::min((width - span) / 2, right - span);
+    for (int i = 0; i < count; ++i) {
+        const bool pet = party.members[i].pet != nullptr;
+        const int w = party.portraits ? (pet ? PartyLayout::pairWidth : PartyLayout::portraitWidth) : compactWidth;
+        const int h = party.portraits || pet ? PartyLayout::portraitHeight : PartyLayout::rowHeight + 2 * PartyLayout::inset;
+        party.cards[i] = {left, top, left + w, top + h};
+        left += w + PartyLayout::gap;
+    }
     return party;
 }
 
 const Unit* PartyCardRecipient(const Snapshot& state, int x, int y)
 {
-    const auto party = ReadPartyLayout(state);
-    for (int index = 0; index < static_cast<int>(party.members.size()); ++index) {
-        const auto card = party.Card(index);
-        if (!card.Contains(x, y)) continue;
-        const auto& member = party.members[index];
-        return member.pet && y >= card.top + PartyLayout::inset + PartyLayout::rowHeight ? member.pet : member.owner;
+    return ReadPartyLayout(state).At(x, y);
+}
+
+void InspectPartyMember(session::ClientSession& session, ControlsState& controls, const Snapshot& state, const Unit& unit)
+{
+    auto& frame = session.UiFrame();
+    auto& hud = frame.tacticalHud;
+    const bool pet = unit.id != unit.owner;
+    // 战斗站位与宠物栏下标无关。队友和无法核对的宠物只能查看当前战斗快照。
+    int row = -1;
+    if (unit.owner == state.owner && pet && session.WorldScene().petRecords) {
+        const auto& world = session.WorldScene();
+        for (int i = 0; i < 5; ++i) {
+            const auto slot = world.petPairs[i].index;
+            if (slot >= 5) continue;
+            const auto& record = (*world.petRecords)[slot];
+            if (!record.used || record.flags6AA != 2) continue;
+            if (row >= 0) { row = -1; break; }
+            row = i;
+        }
     }
-    return nullptr;
+    if (unit.owner != state.owner || (pet && row < 0)) {
+        controls.inspectedAlly = controls.inspectedAlly == unit.id ? -1 : unit.id;
+        return;
+    }
+    controls.inspectedAlly = -1;
+    if (pet) {
+        hud.battlePetRow = row;
+        frame.native.business.selectedPetCC3E5C = row;
+    }
+    const int id = pet ? ui::WindowId_PetAttributes : ui::WindowId_PlayerAttributes;
+    if (auto* window = VisibleNativeWindow(session, id)) {
+        window->state |= ui::component_detail::WIN_STATE_FOCUS;
+    } else if (!ui::WindowRuntime_CreateAnimation(session, id, 1, 0, nullptr)) {
+        if (pet) hud.battlePetRow = -1;
+        controls.inspectedAlly = unit.id;
+    }
 }
 
 bool NativeWindowsObscure(session::ClientSession& session, int left, int top, int right, int bottom)
 {
     return ui::WindowRuntime_TacticalHudObscures(session, left, top, right, bottom);
+}
+
+// 键盘跟随最前方的浮窗；鼠标返回只由指针命中的最前窗口处理。
+// 与 MergeWindowOrder 使用相同的层和置顶次序，不能把战斗菜单自身当作遮挡物。
+bool OtherPanelInFront(session::ClientSession& session, bool atPointer)
+{
+    const auto& frame = session.UiFrame();
+    const auto* mouse = frame.mouse.state.get();
+    if (atPointer && !mouse) return false;
+    const ui::WindowInstance* first = nullptr;
+    const auto& order = frame.extension.windowOrder;
+    const auto rank = [&](int id) {
+        const auto found = order.find(id);
+        return found == order.end() ? std::uint64_t{} : found->second;
+    };
+    for (auto* panel : ui::detail::WindowRuntime_Windows(session)) {
+        if (!panel || panel->id == ui::WindowId_TimerNotice) continue;
+        if (!atPointer && panel->id < ui::WindowId_PlayerProfile) continue;
+        int l,t,r,b;
+        if (!ui::WindowRuntime_HudWindowRect(session,*panel,l,t,r,b)) continue;
+        if (atPointer && (mouse->mouseX.Peek()<l || mouse->mouseX.Peek()>=r ||
+            mouse->mouseY.Peek()<t || mouse->mouseY.Peek()>=b)) continue;
+        if (!first || panel->layer<first->layer ||
+            (panel->layer==first->layer && rank(panel->id)>rank(first->id))) first=panel;
+    }
+    if (!first) return false;
+    return first->id!=ui::WindowId_BattleCommand && first->id!=ui::WindowId_BattleItems &&
+        first->id!=ui::WindowId_BattlePets && !ui::detail::IsTacticalSkillWindow(*first);
 }
 
 int PartySpend(const Unit& unit, int active, const Cost& cost)
@@ -1068,40 +1133,141 @@ int PartySpend(const Unit& unit, int active, const Cost& cost)
     return payer == unit.id ? cost.amount : 0;
 }
 
-void DrawPartyMember(const Unit& unit, int x, int y, int width, int active, bool pet, bool revive, const Cost& cost)
+void DrawPartyFrame(const ControlBounds& card)
+{
+    // 左右端固定 8px，中段只裁切，避免多人队伍缩放边框。
+    const int width = card.right - card.left;
+    const int height = card.bottom - card.top;
+    const int sourceY = height == 88 ? 0 : 88;
+    if (width <= 16) return;
+    const auto strip = [&](int x, int offset, int size) {
+        const render::PngRectangle src{offset, sourceY, offset + size, sourceY + height};
+        return render::DrawPngImage(L"effects/arcane-ui/battle-party-trim.png", &src,
+            x, card.top, size, height, 0xFFFFFFFFu, 198);
+    };
+    if (strip(card.left, 0, width - 8) < 0 || strip(card.right - 8, 408, 8) < 0)
+        Box(card.left, card.top, width, height, 0xFF9D7543u, 198);
+}
+
+constexpr auto kPartyTexture = L"effects/arcane-ui/battle-party-rows.png";
+
+void DrawPartyPortrait(session::ClientSession& session, const Unit& unit, bool localPlayer, int x, int y)
+{
+    // 本人使用人物简介中的原始头像。其他参战者没有对应头像图号时使用自己的站姿。
+    const auto* player = session.WorldScene().player.get();
+    if (localPlayer && player && !unit.transformed && player->value17C > 0) {
+        int index = 0;
+        static_cast<void>(resource::GetGraphicMapNoIndex(player->value17C, &index));
+        const auto* image = index > 0 ? resource::gGraphicInfo.Find(static_cast<std::uint32_t>(index)) : nullptr;
+        if (image && image->w > 0 && image->h > 0) {
+            const float scale = std::min(54.0f / image->w, 60.0f / image->h);
+            render::GraphicDescriptor16 paint{};
+            paint.color = 0xFFFFFFFFu;
+            paint.mixFlags = render::GraphicMixFlag_OriginalPalette;
+            if (render::DrawZoomedGraphic(x + 34 - std::round(image->w * scale / 2),
+                    y + 34 - std::round(image->h * scale / 2), scale, 201, index, paint) >= 0) return;
+        }
+    }
+    DrawTacticalPortrait(session, unit, x + 10, y + 10, 48, 48, true);
+}
+
+void DrawPortraitMeter(int x, int y, int row, std::wstring_view label, int value, int maximum, int spend)
+{
+    constexpr int bar = 136;
+    const auto pixels = [=](int units) {
+        if (units <= 0 || maximum <= 0) return 0;
+        return std::max(1, static_cast<int>(static_cast<std::int64_t>(bar) * std::min(units, maximum) / maximum));
+    };
+    const int used = pixels(value);
+    const int after = spend > 0 ? pixels(std::max(0, value) - spend) : used;
+    const auto numbers = std::format(L"{}/{}", value, maximum);
+    const int size = render::TextMeasure(numbers, 12);
+    y += 24 + row * 20;
+    Label(x + 81, y - 1, 18, label, static_cast<std::int8_t>(0x8C));
+    if (size <= 108) {
+        Label(x + 206 - size, y - 1, size + 2, numbers, static_cast<std::int8_t>(value > 0 ? 0xFB : 0xFC));
+        if (spend > 0) {
+            const auto price = L"-" + std::to_wstring(spend);
+            if (render::TextMeasure(price, 12) + size + 5 <= 108)
+                Label(x + 98, y - 1, 108 - size, price, static_cast<std::int8_t>(0x8D));
+        }
+    } else {
+        Label(x + 98, y - 1, 108, MeterReadout(L"", value, maximum, 108), static_cast<std::int8_t>(0xFB));
+    }
+    if (after > 0) {
+        const int sourceY = 440 + row * 6;
+        const render::PngRectangle barSrc{0, sourceY, after, sourceY + 4};
+        render::DrawPngImage(kPartyTexture, &barSrc, x + 70, y + 13, after, 4, 0xFFFFFFFFu, 202);
+    }
+    if (used > after) Box(x + 70 + after, y + 13, used - after, 4, 0xFF975639u, 203);
+}
+
+std::wstring PartyName(std::wstring name, int width)
+{
+    if (render::TextMeasure(name, 12) <= width) return name;
+    const int available = width - render::TextMeasure(L"…", 12);
+    while (!name.empty() && render::TextMeasure(name, 12) > available)
+        name.resize(cg::text::Previous(name, name.size()));
+    return name + L"…";
+}
+
+void DrawPartyMember(session::ClientSession& session, const Unit& unit, int x, int y, int width,
+    int active, bool pet, bool revive, bool hovered, bool portraits, bool localPlayer, const Cost& cost)
 {
     const bool selected = unit.id == active;
     const bool revivable = revive && EligibleRecipient(unit, true);
-    Box(x, y, width, PartyLayout::rowHeight, selected ? 0xFF514133u : revivable ? 0xFF293F52u : 0xFF302B35u, 199);
-    std::wstring name = selected ? L"行动 " : L"";
-    if (pet) name += L"宠 ";
-    if (unit.hp == 0) name += revivable ? L"可复活 " : L"倒地 ";
-    name += DisplayName(unit);
-    const bool guarded = unit.oathGuard >= 0 && unit.hp > 0;
-    const int markWidth = (guarded ? 18 : 0) + (unit.dualForm ? 18 : 0);
-    Label(x + 4, y, width - 8 - markWidth, name, selected || revivable ? 4 : unit.hp > 0 ? 0 : 7);
-    if (guarded) Label(x + width - 18, y, 16, unit.lanceCharges ? L"阵" : L"护", 4);
-    if (unit.dualForm) Label(x + width - markWidth, y, 16, unit.dualForm == 1 ? L"攻" : L"守", 4);
-
+    const auto state = unit.hp == 0 ? (revivable ? L"可复活" : L"倒地") : selected ? L"行动中" : L"待命";
+    auto name = DisplayName(unit);
+    std::wstring mark;
+    if (unit.oathGuard >= 0 && unit.hp > 0) mark += unit.lanceCharges ? L"阵" : L"护";
+    if (unit.dualForm) mark += unit.dualForm == 1 ? L"攻" : L"守";
+    if (!mark.empty()) name = mark + L" " + name;
     const int spend = PartySpend(unit, active, cost);
-    const int payCp = cost.cp ? spend : 0;
-    const int payMp = cost.cp ? 0 : spend;
-    const int resourceWidth = (width - 12) / 3;
-    const int left = x + 3;
-    const int resourceY = y + 16;
-    Meter(left, resourceY, resourceWidth, L"HP", unit.hp, unit.maxHp, 0x3BDF0, 0xFFC45344u, 0);
-    Meter(left + resourceWidth + 3, resourceY, resourceWidth, L"MP", unit.mp, unit.maxMp, 0x3BDEF, 0xFF4E85BDu, payMp);
-    Meter(left + 2 * (resourceWidth + 3), resourceY, resourceWidth, L"CP", unit.cp, unit.maxCp, 0, 0xFFC1944Fu, payCp);
+    if (portraits) {
+        const int sourceY = (int(selected) + 2 * int(hovered)) * PartyLayout::portraitHeight;
+        const render::PngRectangle face{0, sourceY, width, sourceY + PartyLayout::portraitHeight};
+        if (render::DrawPngImage(kPartyTexture, &face, x, y, width, PartyLayout::portraitHeight, 0xFFFFFFFFu, 199) >= 0) {
+            DrawPartyPortrait(session, unit, localPlayer, x, y);
+            const int sourceX = pet ? 68 : 0;
+            const render::PngRectangle bezel{sourceX, 352, sourceX + 68, 440};
+            render::DrawPngImage(kPartyTexture, &bezel, x, y, 68, 88, 0xFFFFFFFFu, 203);
+            Label(x + 27, y + 65, 27, pet ? L"宠物" : L"角色");
+            Label(x + 68, y + 8, 91, PartyName(name, 91));
+            const int stateWidth = render::TextMeasure(state, 12);
+            Label(x + 186 - stateWidth / 2, y + 8, stateWidth + 2, state,
+                static_cast<std::int8_t>(selected ? 0x8C : 0));
+            DrawPortraitMeter(x, y, 0, L"HP", unit.hp, unit.maxHp, 0);
+            DrawPortraitMeter(x, y, 1, L"MP", unit.mp, unit.maxMp, cost.cp ? 0 : spend);
+            DrawPortraitMeter(x, y, 2, L"CP", unit.cp, unit.maxCp, cost.cp ? spend : 0);
+            return;
+        }
+    }
+    // 多人窄屏保留上下配对和完整的三条资源槽，标题色与大卡对应。
+    // 缺失外部素材时也能区分两张卡片并显示全部资源。
+    const int row = portraits ? PartyLayout::portraitHeight : PartyLayout::rowHeight;
+    Box(x, y, width, row, hovered ? 0xFF37BC87u : 0xFF9D7947u, 199);
+    Box(x + 1, y + 1, width - 2, row - 2, hovered ? 0xFFE5EAC1u : 0xFFF8E5C3u);
+    Box(x + 1, y + 1, width - 2, 14, selected ? 0xFF246372u : 0xFF3F566Fu, 201);
+    const int stateWidth = std::min(width / 2, render::TextMeasure(state, 12));
+    const int nameWidth = width - stateWidth - 10;
+    Label(x + 4, y + 2, nameWidth, PartyName((pet ? L"宠 " : L"") + name, nameWidth));
+    Label(x + width - stateWidth - 4, y + 2, stateWidth, state, selected ? 4 : 0);
+    if (portraits) {
+        Meter(x + 7, y + 17, width-14, L"HP", unit.hp, unit.maxHp, 0xFFC44338u, 0xFFFF9180u, 0);
+        Meter(x + 7, y + 40, width-14, L"MP", unit.mp, unit.maxMp, 0xFF397EBFu, 0xFF8BCDFBu, cost.cp ? 0 : spend);
+        Meter(x + 7, y + 63, width-14, L"CP", unit.cp, unit.maxCp, 0xFFCB8625u, 0xFFFFDC71u, cost.cp ? spend : 0);
+        return;
+    }
+    const int pitch = (width - 5) / 3;
+    Meter(x + 4, y + 16, pitch-3, L"HP", unit.hp, unit.maxHp, 0xFFC44338u, 0xFFFF9180u, 0);
+    Meter(x + 4 + pitch, y + 16, pitch-3, L"MP", unit.mp, unit.maxMp, 0xFF397EBFu, 0xFF8BCDFBu, cost.cp ? 0 : spend);
+    Meter(x + 4 + pitch*2, y + 16, pitch-3, L"CP", unit.cp, unit.maxCp, 0xFFCB8625u, 0xFFFFDC71u, cost.cp ? spend : 0);
 }
 
-void DrawParty(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
+const Unit* DrawParty(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
     const auto party = ReadPartyLayout(visual);
     auto* controls = session.Tactical().controls.get();
-    if (controls) {
-        controls->partyCards = {};
-        controls->partyDetail = {};
-    }
     Selection selection;
     if (controls && controls->selection) {
         if (auto* source = CommandSession(session)) {
@@ -1115,44 +1281,27 @@ void DrawParty(session::ClientSession& session, const Snapshot& visual, int acti
     const auto* mouse = session.UiFrame().mouse.state.get();
     const int mouseX = mouse ? mouse->mouseX.Peek() : -1;
     const int mouseY = mouse ? mouse->mouseY.Peek() : -1;
-    const Unit* hovered = nullptr;
-    for (int index = 0; index < static_cast<int>(party.members.size()); ++index) {
+    const Unit* hovered = party.At(mouseX, mouseY);
+    if (hovered && (NativeWindowsObscure(session, mouseX, mouseY, mouseX + 1, mouseY + 1)
+        || ui::WindowRuntime_PointerDragBlocksMouse(session))) hovered = nullptr;
+    if (controls) controls->partyCards = party.cards;
+    for (std::size_t index = 0; index < party.members.size(); ++index) {
         const auto& member = party.members[index];
-        const auto card = party.Card(index);
-        if (controls) controls->partyCards[index] = card;
-        if (card.Contains(mouseX, mouseY)) {
-            hovered = member.pet && mouseY >= card.top + PartyLayout::inset + PartyLayout::rowHeight ? member.pet : member.owner;
+        const auto& card = party.cards[index];
+        if (!party.portraits) DrawPartyFrame(card);
+        const int inset = party.portraits ? 0 : PartyLayout::inset;
+        const int width = party.portraits ? PartyLayout::portraitWidth : card.right - card.left - 2 * inset;
+        const int x = card.left + inset, y = card.top + inset;
+        DrawPartyMember(session, *member.owner, x, y, width, active, false, revive, hovered == member.owner,
+            party.portraits, member.owner->id == visual.owner, cost);
+        if (member.pet) {
+            const int petX = party.portraits ? card.right - width : x;
+            const int petY = party.portraits ? y : y + PartyLayout::rowHeight;
+            DrawPartyMember(session, *member.pet, petX, petY, width, active, true, revive, hovered == member.pet,
+                party.portraits, false, cost);
         }
-        cg::yobi::DrawNineGrid_49BE00(0x3BE3E, static_cast<std::int16_t>(card.left), static_cast<std::int16_t>(card.top),
-            static_cast<std::int16_t>(party.width), static_cast<std::int16_t>(card.bottom - card.top), 198, -1,
-            std::bit_cast<std::int32_t>(0xEEFFFFFFu), 74, 54);
-        const int x = card.left + PartyLayout::inset;
-        const int y = card.top + PartyLayout::inset;
-        const int width = party.width - PartyLayout::inset * 2;
-        DrawPartyMember(*member.owner, x, y, width, active, false, revive, cost);
-        if (member.pet) DrawPartyMember(*member.pet, x, y + PartyLayout::rowHeight, width, active, true, revive, cost);
     }
-    if (hovered && (hovered->oathGuard >= 0 || hovered->dualForm || hovered->darkness
-        || (hovered->unifiedStatus && !hovered->effects.empty()))) return;
-    const int width = platform::gWindowWidth;
-    if (hovered && width > 12 && !NativeWindowsObscure(session, mouseX, mouseY, mouseX + 1, mouseY + 1)) {
-        const auto name = DisplayName(*hovered);
-        const auto resources = std::format(L"HP {}/{}  MP {}/{}  CP {}/{}",
-            hovered->hp, hovered->maxHp, hovered->mp, hovered->maxMp, hovered->cp, hovered->maxCp);
-        const int spend = PartySpend(*hovered, active, cost);
-        const auto fee = spend > 0
-            ? std::wstring(cost.cp ? L"预计 CP -" : L"预计 MP -") + std::to_wstring(spend) : std::wstring {};
-        const int hintWidth = std::min(width - 8, 12 + std::max({render::TextMeasure(name, 12),
-            render::TextMeasure(resources, 12), render::TextMeasure(fee, 12)}));
-        const int height = fee.empty() ? 36 : 52;
-        const int x = std::clamp(mouseX - hintWidth / 2, 4, width - hintWidth - 4);
-        const int y = party.top - height - 2;
-        Box(x, y, hintWidth, height, 0xFF252129u);
-        Label(x + 6, y + 2, hintWidth - 12, name);
-        Label(x + 6, y + 18, hintWidth - 12, resources);
-        Label(x + 6, y + 34, hintWidth - 12, fee, 4);
-        if (controls) controls->partyDetail = {x, y, x + hintWidth, y + height};
-    }
+    return hovered;
 }
 
 std::wstring AffinityHint(int mask)
@@ -1167,7 +1316,60 @@ std::wstring AffinityHint(int mask)
     return L"有利：" + result;
 }
 
-void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual)
+// 详情优先放在队伍栏上方的空隙，鼠标从场上单位进入面板时保留原位置。
+std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, const ControlsState& controls,
+    int width, int height, int mouseX, int mouseY, bool fromParty, const ControlBounds& previous)
+{
+    const int screenWidth=platform::gWindowWidth;
+    const int maxX=screenWidth-width-8;
+    const int bottom=TacticalPartyTop() + 2 - (controls.selection ? 30 : 0);
+    const int maxY=std::max(6,bottom-height);
+    const auto box=[&](int x,int y) {
+        x=std::clamp(x,8,maxX);
+        y=std::clamp(y,6,maxY);
+        return ControlBounds{x,y,x+width,y+height};
+    };
+    const auto available=[&](const ControlBounds& rect) {
+        return !controls.timeline.Overlaps(rect) && !controls.timelineDetail.Overlaps(rect)
+            && !controls.returnToController.Overlaps(rect)
+            && !NativeWindowsObscure(session,rect.left,rect.top,rect.right,rect.bottom);
+    };
+    if (previous.Contains(mouseX,mouseY) && previous.right-previous.left==width &&
+        previous.bottom-previous.top==height && available(previous)) return previous;
+    const auto preferred=fromParty ? box((screenWidth-width)/2,maxY) : box(mouseX+18,mouseY-12);
+    if (available(preferred)) return preferred;
+    for (const auto& candidate : {box(mouseX-width-18,mouseY-12),box(mouseX-width/2,maxY),
+                                 box(8,6),box(maxX,6),box(8,maxY),box(maxX,maxY)}) {
+        if (!candidate.Contains(mouseX,mouseY) && available(candidate)) return candidate;
+    }
+    return std::nullopt;
+}
+
+void DrawStatusFrame(const ControlBounds& bounds)
+{
+    const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+    constexpr auto path = L"effects/arcane-ui/battle-status-panel.png";
+    // 常见的两行抗性直接使用原尺寸。窄卡与多状态面板仅延伸无装饰的中段。
+    if (width == PartyLayout::pairWidth && height == 50) {
+        if (render::DrawPngImage(path, nullptr, bounds.left, bounds.top, width, height, 0xFFFFFFFFu, 226) >= 0) return;
+    } else if (height >= 26) {
+        const std::array sx{0, 18, 424, 442}, sy{0, 20, 44, 50};
+        const std::array dx{0, 18, width - 18, width}, dy{0, 20, height - 6, height};
+        bool failed = false;
+        for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
+            const render::PngRectangle src{sx[col], sy[row], sx[col+1], sy[row+1]};
+            failed |= render::DrawPngImage(path, &src, bounds.left + dx[col], bounds.top + dy[row],
+                dx[col+1] - dx[col], dy[row+1] - dy[row], 0xFFFFFFFFu, 226) < 0;
+        }
+        if (!failed) return;
+    }
+    Box(bounds.left, bounds.top, width, height, 0xFF936B3Au, 226);
+    Box(bounds.left+1, bounds.top+1, width-2, height-2, 0xFFF9E7C2u, 227);
+    Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, 228);
+}
+
+void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual,
+    const Unit* partyUnit, int active, const Cost& cost)
 {
     auto* controls = session.Tactical().controls.get();
     const auto* mouse = session.UiFrame().mouse.state.get();
@@ -1179,31 +1381,54 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual)
     const int mouseY = mouse->mouseY.Peek();
     if (NativeWindowsObscure(session,mouseX,mouseY,mouseX+1,mouseY+1)) return;
     const bool pinned = previous.Contains(mouseX,mouseY);
-    const Unit* unit = pinned ? FindUnit(visual,controls->statusUnit) : nullptr;
-    const auto party = ReadPartyLayout(visual);
-    if (!unit) for (int index=0;index<static_cast<int>(party.members.size());++index) {
-        const auto& member=party.members[static_cast<std::size_t>(index)];
-        const auto card=party.Card(index);
-        if (card.Contains(mouseX,mouseY))
-            unit=member.pet && mouseY>=card.top+PartyLayout::inset+PartyLayout::rowHeight ? member.pet : member.owner;
+    if (controls->inspectedAlly >= 0 && !controls->selection)
+        partyUnit = FindUnit(visual, controls->inspectedAlly);
+    if (partyUnit && !controls->selection && partyUnit->owner == visual.owner) {
+        const int id = partyUnit->id == visual.owner ? ui::WindowId_PlayerAttributes : ui::WindowId_PetAttributes;
+        if (VisibleNativeWindow(session, id) && !ui::WindowRuntime_HidesHudWindow(session, id)) return;
     }
+    const Unit* unit = partyUnit;
+    if (!unit && pinned) unit=FindUnit(visual,controls->statusUnit);
     if (!unit && ValidCell(controls->inspectCell)) {
         const auto found=std::ranges::find_if(visual.units,[&](const auto& member) {
             return EligibleRecipient(member,false) && Footprint(member).test(controls->inspectCell);
         });
         if (found!=visual.units.end()) unit=&*found;
     }
-    if (!unit || (unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns && !unit->intel && !unit->darkness &&
-        (!unit->unifiedStatus || (unit->effects.empty() && !unit->statusResistances)))) return;
+    if (!unit) return;
+    if (!partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
+        !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->statusResistances &&
+        (!unit->unifiedStatus || unit->effects.empty())) return;
     const auto statuses=OrderedStatuses(*unit);
     const auto* knight = unit->oathGuard >= 0 ? FindUnit(visual, unit->oathGuard) : nullptr;
     const int oathHeight = knight ? 18 : 0;
     const int craftHeight = unit->dualForm || unit->insightTurns ? 18 : 0;
     const int intelHeight=unit->intel?36:0;
     const int darkHeight=unit->darkness?18:0;
-    const int attributeHeight=unit->combatAttributes?18:0;
-    const int resistanceHeight=unit->statusResistances?3*18:0;
-    const int headerHeight=40+oathHeight+craftHeight+intelHeight+darkHeight+attributeHeight+resistanceHeight;
+    // 普通单人/宠物详情在 640×480 下用三行排完，避免压住指令环的移动、魔法按钮。
+    const auto name=DisplayName(*unit);
+    const auto hp=std::format(L"HP {}/{}",unit->hp,unit->maxHp);
+    const auto mp=std::format(L"MP {}/{}",unit->mp,unit->maxMp);
+    const auto cp=std::format(L"CP {}/{}",unit->cp,unit->maxCp);
+    const int spend=PartySpend(*unit,active,cost);
+    const auto fee=spend>0 ? std::wstring(cost.cp?L"预计 CP -":L"预计 MP -")+std::to_wstring(spend) : std::wstring{};
+    // 队伍栏已有三项资源，悬停时将标题右侧留给魔攻、魔防。场上敌人仍显示完整资源。
+    const bool magicInTitle = IsPartyUnit(*unit) && unit->combatAttributes && unit->statusResistances
+        && ReadPartyLayout(visual).portraits;
+    auto resources = magicInTitle
+        ? std::format(L"魔攻 {}    魔防 {}", unit->combatAttributes->magicAttack, unit->combatAttributes->magicDefense)
+        : hp + L"  " + mp + L"  " + cp;
+    if (!fee.empty()) resources += L"   " + fee;
+    const int nameWidth = render::TextMeasure(name, 12);
+    const int resourceWidth = render::TextMeasure(resources, 12);
+    const int baseWidth = std::min(platform::gWindowWidth-16, std::max(PartyLayout::pairWidth, 48+nameWidth+resourceWidth));
+    const bool oneLine = nameWidth+resourceWidth+48 <= baseWidth;
+    int titleHeight = oneLine ? 18 : 35;
+    const int statCount = (unit->combatAttributes && !magicInTitle ? 2 : 0)
+        + (unit->statusResistances ? static_cast<int>(kStatusResistanceCount) : 0);
+    int statColumns = std::clamp((baseWidth-16)/64, 1, statCount == 10 ? 5 : 6);
+    const int statRows = (statCount + statColumns - 1) / statColumns;
+    const int headerHeight = titleHeight + oathHeight + craftHeight + intelHeight + darkHeight + statRows*15 + 2;
     constexpr int rowHeight=kStatusIconSize+8;
     const int maximumHeight=(std::max)(rowHeight+headerHeight+18,TacticalPartyTop()-12);
     const int count=static_cast<int>(statuses.size());
@@ -1220,67 +1445,127 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual)
     if (pinned && maximumScroll>0 && wheel!=0)
         controls->statusScroll+=wheel>0 ? -columns : columns;
     controls->statusScroll=std::clamp(controls->statusScroll,0,maximumScroll);
-    const int width=(std::min)(platform::gWindowWidth-16,columns*300);
-    const int height=headerHeight+rows*rowHeight+footerHeight;
+    int width=std::min(platform::gWindowWidth-16,std::max(baseWidth,columns*300));
+    int height=headerHeight+rows*rowHeight+footerHeight;
+    auto placement=FindStatusBounds(session,*controls,width,height,mouseX,mouseY,partyUnit!=nullptr,previous);
+    // 640×480 的战技/魔法窗下方放不下横卡时，利用时间线下方的空位竖排。
+    bool narrow=false;
+    int statPitch=15;
+    if (!placement && count==0 && !knight && !craftHeight && !intelHeight && !darkHeight) {
+        constexpr int sideWidth=124;
+        const int head=fee.empty()?64:78;
+        // 窄卡标题只能容纳名字，魔攻和魔防放回数值区。
+        const int sideHeight=head+((statCount+(magicInTitle?2:0)+1)/2)*14+3;
+        if (auto side=FindStatusBounds(session,*controls,sideWidth,sideHeight,mouseX,mouseY,partyUnit!=nullptr,previous)) {
+            placement=side;
+            narrow=true;
+            titleHeight=head;
+            statColumns=2;
+            statPitch=14;
+            width=sideWidth;
+            height=sideHeight;
+        }
+    }
+    // 多状态详情比剩余的空白更大时，按一个整体置于前景，保留滚轮操作。
+    const int fallbackX=std::clamp(mouseX-width/2,8,platform::gWindowWidth-width-8);
+    const int fallbackY=std::max(6,TacticalPartyTop()-height-(controls->selection?30:0));
+    const auto bounds=placement.value_or(ControlBounds{fallbackX,fallbackY,fallbackX+width,fallbackY+height});
     const int columnWidth=width/columns;
-    const int x=std::clamp(pinned ? previous.left : mouseX+18,8,platform::gWindowWidth-width-8);
-    const int y=std::clamp(pinned ? previous.top : mouseY-12,6,(std::max)(6,TacticalPartyTop()-height-6));
-    Box(x,y,width,height,0xFA252129u);
-    Label(x+8,y+4,width-16,DisplayName(*unit),4);
-    Label(x+8,y+20,width-16,std::format(L"HP {}/{}　MP {}/{}　CP {}/{}",
-        unit->hp,unit->maxHp,unit->mp,unit->maxMp,unit->cp,unit->maxCp));
+    const int x=bounds.left,y=bounds.top;
+    // 窗口绘制完后再提交独立文字链。底色、图标、文字一起排序，位于鼠标和原生悬停提示下方。
+    render::ClearTextQueueTail_456D50(5);
+    const auto first=render::gGraphicQueue.count;
+    const auto paperLabel=[&](int left,int top,int span,std::wstring_view line,int color=0) {
+        if (span<=0 || line.empty()) return;
+        const std::array<std::int32_t,4> clip{left,top,std::min(bounds.right-3,left+span),std::min(bounds.bottom-1,top+16)};
+        render::DrawText2_456670(static_cast<std::int16_t>(left),static_cast<std::int16_t>(top),5,12,
+            static_cast<std::int8_t>(color==5?0x80:color==4?0x8C:color==7?0x8D:color==1?0x93:0xFB),line,0,&clip);
+    };
+    DrawStatusFrame(bounds);
+    const int titleRight = bounds.right - 19;
+    const int resourceX = oneLine ? titleRight-resourceWidth : x+9;
+    paperLabel(x+19, y+4, !narrow && oneLine ? resourceX-x-25 : width-38, name, 5);
+    if (narrow) {
+        paperLabel(x+8,y+20,width-16,hp,1);
+        paperLabel(x+8,y+34,width-16,mp,1);
+        paperLabel(x+8,y+48,width-16,cp,1);
+        if (!fee.empty()) paperLabel(x+8,y+62,width-16,fee,4);
+    } else {
+        paperLabel(resourceX,y+(oneLine?4:20),resourceWidth+2,resources,oneLine?5:1);
+    }
     if (knight) {
         const bool nearby = FootprintDistance(unit->cell, unit->size, knight->cell, knight->size) <= 3;
         const auto guard = unit->lanceCharges > 0
             ? std::format(L"不落枪阵　共享剩余 {} 次 · ", unit->lanceCharges)
             : std::wstring(nearby ? L"誓约守护　代挡 1 次 · " : L"誓约守护　超出 3 格 · ");
-        Label(x+8,y+40,width-16,guard + DisplayName(*knight),4);
+        paperLabel(x+8,y+titleHeight,width-16,guard + DisplayName(*knight),4);
     }
-    const int craftY = y + 40 + oathHeight;
+    const int craftY = y + titleHeight + oathHeight;
     if (unit->dualForm)
-        Label(x+8,craftY,width-16,std::format(L"{}　剩余 {} 次行动",
+        paperLabel(x+8,craftY,width-16,std::format(L"{}　剩余 {} 次行动",
             unit->dualForm == 1 ? L"攻姿　攻 +15% 防 −10%" : L"守姿　防 +20% 攻 −10%",unit->formTurns),4);
     else if (unit->insightTurns)
-        Label(x+8,craftY,width-16,std::format(L"洞察　{}　剩余 {} 次行动",AffinityHint(unit->affinityMask),unit->insightTurns),4);
+        paperLabel(x+8,craftY,width-16,std::format(L"洞察　{}　剩余 {} 次行动",AffinityHint(unit->affinityMask),unit->insightTurns),4);
     const int base=craftY+craftHeight;
     if(unit->intel) {
         const auto& intel=*unit->intel;
-        Label(x+8,base,width-16,std::format(L"情报  Lv{}  攻 {}  防 {}  敏 {}",
+        paperLabel(x+8,base,width-16,std::format(L"情报  Lv{}  攻 {}  防 {}  敏 {}",
             intel.level,intel.attack,intel.defense,intel.agility),4);
-        Label(x+8,base+18,width-16,std::format(L"移动 {}  射程 {}  行动 {} 次{}",
+        paperLabel(x+8,base+18,width-16,std::format(L"移动 {}  射程 {}  行动 {} 次{}",
             intel.movement,unit->range,unit->actions,unit->pushImmune?L"  免击退":L""));
     }
     if(unit->darkness)
-        Label(x+8,base+intelHeight,width-16,std::format(L"黑暗　命中 -30　剩余 {} 回合",unit->darkness),4);
+        paperLabel(x+8,base+intelHeight,width-16,std::format(L"黑暗　命中 -30　剩余 {} 回合",unit->darkness),4);
     const int attributesY=base+intelHeight+darkHeight;
-    if(unit->combatAttributes)
-        Label(x+8,attributesY,width-16,std::format(L"魔攻 {}　魔防 {}",unit->combatAttributes->magicAttack,unit->combatAttributes->magicDefense));
-    if(unit->statusResistances)for(std::size_t index=0;index<kStatusResistanceCount;++index) {
-        const int cellWidth=(width-16)/4;
+    const int cellWidth=(width-16)/statColumns;
+    const int cells = statCount + (narrow && magicInTitle ? 2 : 0);
+    const int lines = (cells + statColumns - 1) / statColumns;
+    if (cells) {
+        for (int col=1; col<std::min(statColumns,cells); ++col) {
+            const int rule = x + 8 + col*cellWidth;
+            Box(rule, attributesY+4, 1, lines*statPitch-6, 0xFFC7A670u, 228);
+            Box(rule+1, attributesY+4, 1, lines*statPitch-6, 0xFFFFF4CEu, 228);
+        }
+    }
+    int cell=0;
+    const auto stat=[&](std::wstring_view label, std::wstring value, bool emphasized=false) {
+        const int left=x+8+(cell%statColumns)*cellWidth;
+        const int top=attributesY+2+(cell/statColumns)*statPitch;
+        const int inset=narrow?3:8;
+        const int size=render::TextMeasure(value,12);
+        paperLabel(left+inset,top,cellWidth-2*inset-size,label,4);
+        paperLabel(left+cellWidth-inset-size,top,size+1,value,emphasized?1:0);
+        ++cell;
+    };
+    if (unit->combatAttributes && (!magicInTitle || narrow)) {
+        stat(L"魔攻",std::to_wstring(unit->combatAttributes->magicAttack),true);
+        stat(L"魔防",std::to_wstring(unit->combatAttributes->magicDefense),true);
+    }
+    if (unit->statusResistances) for (std::size_t index=0;index<kStatusResistanceCount;++index) {
         const bool known=index<kAilmentResistanceCount ||
             (index==kInstantDeathResistance && unit->instantDeathResistanceKnown) ||
             (index==kAttributeDownResistance && unit->attributeDownResistanceKnown);
-        const auto label=std::wstring(kAilmentNames[index])+
-            (known?L" "+std::to_wstring((*unit->statusResistances)[index]):L" —");
-        Label(x+8+static_cast<int>(index%4)*cellWidth,attributesY+attributeHeight+static_cast<int>(index/4)*18,cellWidth,label,
-            known && (*unit->statusResistances)[index]==100?4:0);
+        const auto value=(*unit->statusResistances)[index];
+        stat(kAilmentNames[index],known?std::to_wstring(value):L"—",known && value==100);
     }
     for (int index=0;index<visible;++index) {
         const auto& effect=*statuses[static_cast<std::size_t>(index+controls->statusScroll)];
         const int left=x+6+(index/rows)*columnWidth;
         const int top=y+headerHeight+(index%rows)*rowHeight;
-        if (!DrawStatusIcon(effect,left,top+3,kStatusIconSize,201))
-            Label(left,top+3,kStatusIconSize,StatusName(effect).substr(0,1),4);
+        if (!DrawStatusIcon(effect,left,top+3,kStatusIconSize,229))
+            paperLabel(left,top+3,kStatusIconSize,StatusName(effect).substr(0,1),4);
         const int textLeft=left+kStatusIconSize+8;
         const int textWidth=columnWidth-kStatusIconSize-15;
-        Label(textLeft,top+2,textWidth,StatusDescription(effect),effect.value<0 ? 7 : 0);
-        Label(textLeft,top+20,textWidth,StatusOrigin(effect,visual),4);
+        paperLabel(textLeft,top+2,textWidth,StatusDescription(effect),effect.value<0 ? 7 : 0);
+        paperLabel(textLeft,top+20,textWidth,StatusOrigin(effect,visual),4);
     }
     if (scrolling)
-        Label(x+8,y+height-footerHeight,width-16,L"滚轮查看　"+std::to_wstring(controls->statusScroll+1)
+        paperLabel(x+8,y+height-footerHeight,width-16,L"滚轮查看　"+std::to_wstring(controls->statusScroll+1)
             +L"–"+std::to_wstring(controls->statusScroll+visible)+L" / "+std::to_wstring(count),4);
+    render::ClearTextQueueTail_456D50(5);
+    render::QueueWindowStackRange(first,render::gGraphicQueue.count,0x0FFE);
     controls->statusUnit=unit->id;
-    controls->statusDetail={x,y,x+width,y+height};
+    controls->statusDetail=bounds;
 }
 
 void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, int left, int top, int bottom)
@@ -1344,28 +1629,18 @@ void DrawTimer(session::ClientSession& session, ControlsState& controls)
     const bool red = remaining <= 5000;
     if (red && seconds < controls.timerSecond) {
         audio::PlaySe_52C450(session, 202, 320);
-        controls.timerSecond = seconds;
     }
-    constexpr float scale = 0.54f;
-    constexpr float spacing = 3.0f;
-    std::vector<std::pair<int, const resource::GraphicInfo*>> glyphs;
-    float width = 0.0f;
-    for (const wchar_t digit : std::to_wstring(seconds)) {
-        int image = 0;
-        static_cast<void>(resource::GetGraphicMapNoIndex((red ? 0x569A : 0x5690) + digit - L'0', &image));
-        const auto* info = image > 0 ? resource::gGraphicInfo.Find(static_cast<std::uint32_t>(image)) : nullptr;
-        if (!info || info->w <= 0 || info->h <= 0) return;
-        glyphs.emplace_back(image, info);
-        width += info->w * scale + spacing;
-    }
-    float x = (static_cast<float>(platform::gWindowWidth) - width + spacing) * 0.5f;
-    const float centerY = rehearsing ? 18.0f : static_cast<float>(platform::gWindowHeight) * 0.5f;
-    render::GraphicDescriptor16 descriptor {};
-    descriptor.color = 0xFFFFFFFFu;
-    for (const auto& [image, info] : glyphs) {
-        render::DrawZoomedGraphic(x, centerY - info->h * scale * 0.5f, scale, 209, image, descriptor);
-        x += info->w * scale + spacing;
-    }
+    controls.timerSecond = seconds;
+    // 倒计时固定在右上角，避开角色、目标提示和指令环。
+    const int x = platform::gWindowWidth-83, y = 8;
+    const auto label = std::to_wstring(seconds) + L" 秒";
+    const int width = render::TextMeasure(label,12);
+    Box(x,y,72,25,0xFF68472Cu,204);
+    Box(x+1,y+1,70,23,0xFFF9E6BDu,205);
+    Box(x+3,y+3,66,19,red ? 0xFFA34032u : 0xFF285765u,206);
+    Label(x+(72-width)/2,y+(25-12+1)/2,width+2,label);
+    const int limit=std::max(1,source->Tactical().latest->timeout);
+    Box(x+3,y+20,std::clamp(seconds*66/limit,1,66),2,red?0xFFFFA86Cu:0xFFF4CC79u,207);
 }
 
 } // namespace
@@ -1982,8 +2257,8 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         const auto timeline = controls.timeline;
         const auto timelineDetail = controls.timelineDetail;
         const auto partyCards = controls.partyCards;
-        const auto partyDetail = controls.partyDetail;
         const auto statusDetail = sameWave ? controls.statusDetail : ControlBounds{};
+        const int inspectedAlly = sameWave ? controls.inspectedAlly : -1;
         const int statusUnit = sameWave ? controls.statusUnit : -1;
         const int statusScroll = sameWave ? controls.statusScroll : 0;
         controls = {};
@@ -2000,8 +2275,8 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         controls.timeline = timeline;
         controls.timelineDetail = timelineDetail;
         controls.partyCards = partyCards;
-        controls.partyDetail = partyDetail;
         controls.statusDetail = statusDetail;
+        controls.inspectedAlly = inspectedAlly;
         controls.statusUnit = statusUnit;
         controls.statusScroll = statusScroll;
         session.UiFrame().hoverText.clear();
@@ -2031,13 +2306,27 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             controls.pointerCaptured = true;
             return;
         }
-        if (controls.timeline.Contains(x, y) || controls.timelineDetail.Contains(x, y)) {
+        if ((controls.timeline.Contains(x, y) || controls.timelineDetail.Contains(x, y))
+            && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
             const auto delta = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
             controls.timelineScroll = std::clamp(controls.timelineScroll - (delta > 0) + (delta < 0), 0, 40);
             if (controls.timeline.Contains(x, y) && y < kTimelineTop + kTimelineHeadingHeight
-                && (edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured
-                && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
+                && (edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured) {
                 controls.timelineExpanded = !controls.timelineExpanded;
+            }
+        }
+        // 道具、回复、复活等选目标操作仍由下方统一派发，绝不同时开明细。
+        if (controls.selection) controls.inspectedAlly = -1;
+        if (!pointerWasCaptured && !controls.selection && !display.opening && !battle.ending
+            && (edges & platform::LegacyMouseEdge_LDown) && platform::IsSessionInputTarget(session)
+            && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
+            && !ui::WindowRuntime_PointerDragBlocksMouse(session)
+            && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
+            if (const auto* member = PartyCardRecipient(display, x, y)) {
+                InspectPartyMember(session, controls, display, *member);
+                controls.pointerCaptured = true;
+            } else if (!controls.statusDetail.Contains(x, y)) {
+                controls.inspectedAlly = -1;
             }
         }
         if (ControlsCover(session, x, y)) {
@@ -2108,16 +2397,17 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         if (controls.selection->kind == Kind::Item) sourceBattle.feedback = L"道具选项已更新，请重新选择。";
         CancelTargetSelection(session, controls);
     }
-    const bool escape = !typing && (controls.selection || controls.skills || controls.optionMenu) && keyPressed(0x1B);
+    const bool menuKeysAllowed = !typing && !OtherPanelInFront(session,false);
+    const bool escape = menuKeysAllowed && (controls.selection || controls.skills || controls.optionMenu) && keyPressed(0x1B);
     if (escape) {
         clearPress(0x1B);
     }
-    if (escape || (edges & platform::LegacyMouseEdge_RDown) != 0) {
+    if (escape || ((edges & platform::LegacyMouseEdge_RDown) != 0 && !OtherPanelInFront(session,true))) {
         BackFromCurrentMenu(session, controls);
     }
     if (!controls.selection) {
         PositionMenus(session, controls, *unit);
-        if (!typing && !keyHeld(0x10) && !keyHeld(0x11) && !keyHeld(0x12)) {
+        if (menuKeysAllowed && !keyHeld(0x10) && !keyHeld(0x11) && !keyHeld(0x12)) {
             constexpr std::array menuKeys{0x25, 0x26, 0x27, 0x28, 0x21, 0x22, 0x0D};
             for (const int key : menuKeys) {
                 if (keyPressed(key) && ui::detail::HandleTacticalMenuKey(session, key)) {
@@ -2157,8 +2447,10 @@ bool ControlsObscure(session::ClientSession& session, int left, int top, int rig
 {
     const auto* controls = session.Tactical().controls.get();
     const ControlBounds rect{left, top, right, bottom};
-    return (controls && (controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
-            || controls->partyDetail.Overlaps(rect) || controls->statusDetail.Overlaps(rect)
+    const int timerLeft = platform::gWindowWidth - 83;
+    return (controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
+            || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
+            || controls->statusDetail.Overlaps(rect)
             || controls->returnToController.Overlaps(rect)
             || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.Overlaps(rect); })))
         || NativeWindowsObscure(session, left, top, right, bottom);
@@ -2261,8 +2553,13 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     const auto layout = ReadTacticalLayout();
     const int timelineRight = TimelineRight();
     const int detailLeft = timelineRight + 4;
-    const int detailWidth = std::clamp(platform::gWindowWidth - ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight).width - detailLeft - 8, 0, 224);
-    const bool expanded = controls && controls->timelineExpanded && detailWidth >= 120;
+    // 小窗口的时间线详情停在指令环左缘。菜单可拖动，按实际位置而非固定宽度计算。
+    int detailWidth=std::min(224,platform::gWindowWidth-detailLeft-8);
+    for (const int id : {ui::WindowId_BattleCommand, ui::WindowId_Skill, ui::WindowId_BattlePets, ui::WindowId_BattleItems}) {
+        const auto* menu=VisibleNativeWindow(session,id);
+        if (menu && menu->x>detailLeft) detailWidth=std::min(detailWidth,menu->x-detailLeft-4);
+    }
+    const bool expanded = controls && controls->timelineExpanded && detailWidth >= 56;
     if (controls) {
         controls->timeline = {};
         controls->timelineDetail = {};
@@ -2276,39 +2573,51 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         const int height = layout.timelineRowHeight;
         const int width = layout.timelineWidth;
         const int edge = acting ? 3 : 1;
-        const auto frame = unit.enemy ? (acting ? 0xFFD56867u : 0xFF9E4248u)
-                                      : (acting ? 0xFFD8AF63u : 0xFF936E31u);
+        const auto frame = unit.enemy ? (acting ? 0xFFB66B58u : 0xFF9A6659u)
+                                      : (acting ? 0xFFB28C50u : 0xFF9A7848u);
         Box(kTimelineLeft, y, width, height - 1, frame, 199);
-        Box(kTimelineLeft + edge, y + edge, width - edge * 2, height - 1 - edge * 2, 0xF72A242Bu);
+        Box(kTimelineLeft + edge, y + edge, width - edge * 2, height - 1 - edge * 2, 0xFFF8E5C3u);
         DrawTacticalPortrait(session, unit, kTimelineLeft + 4, y + 4, width - 8, height - 9);
 
         const auto icon = badge.empty() && acting ? L"行" : badge;
         if (!icon.empty()) {
-            Box(kTimelineLeft + 3, y + 3, 16, 15, 0xF1231E25u, 202);
-            Label(kTimelineLeft + 5, y + 3, 14, icon, 0);
+            Box(kTimelineLeft + 3, y + 3, 16, 15, 0xFF926433u, 202);
+            Label(kTimelineLeft + 5, y + 3, 14, icon);
         }
         const auto bonusLabel = AtBonusLabel(bonus);
         if (!bonusLabel.empty()) {
             const int tagWidth = render::TextMeasure(bonusLabel, 12) + 6;
             const int tagX = timelineRight - tagWidth - 3;
-            Box(tagX, y + height - 19, tagWidth, 15, 0xF3563F26u, 202);
-            Label(tagX + 3, y + height - 19, tagWidth - 3, bonusLabel, 116);
+            Box(tagX, y + height - 19, tagWidth, 15, 0xFF665425u, 202);
+            Label(tagX + 3, y + height - 19, tagWidth - 3, bonusLabel, 4);
         }
 
         const ControlBounds node{kTimelineLeft, y, timelineRight, y + height};
         const bool hovered = node.Contains(mouseX, mouseY)
             && !NativeWindowsObscure(session, mouseX, mouseY, mouseX + 1, mouseY + 1);
-        if (detailWidth >= 120 && (expanded || hovered)) {
+        if (detailWidth >= 56 && (expanded || hovered)) {
             const int detailY = expanded ? y : std::clamp(y, kTimelineTop, std::max(kTimelineTop, bottom - height));
-            Box(detailLeft, detailY, detailWidth, height - 1, 0xFA26212Au, 205);
-            Label(detailLeft + 6, detailY + 1, detailWidth - 12, DisplayName(unit));
+            Box(detailLeft, detailY, detailWidth, height - 1, 0xFF9A7848u, 205);
+            Box(detailLeft + 1, detailY + 1, detailWidth - 2, height - 3, 0xFFF8E5C3u, 206);
+            auto shortName=DisplayName(unit);
+            if (render::TextMeasure(shortName,12)>detailWidth-12) {
+                while(!shortName.empty() && render::TextMeasure(shortName,12)>detailWidth-24) shortName.pop_back();
+                shortName+=L"…";
+            }
+            Label(detailLeft + 6, detailY + 1, detailWidth - 12, shortName,static_cast<std::int8_t>(0x8C));
             auto description = L"AT " + std::to_wstring(at);
-            if (!phase.empty()) {
+            if (!phase.empty() && detailWidth >= 96) {
                 description += L"  ";
                 description += phase;
             }
-            Label(detailLeft + 6, detailY + 14, detailWidth - 12, description);
-            Label(detailLeft + 6, detailY + 27, detailWidth - 12, AtBonusHint(bonus), 116);
+            Label(detailLeft + 6, detailY + 14, detailWidth - 12, description,static_cast<std::int8_t>(0xFB));
+            const auto hint=AtBonusHint(bonus);
+            if(detailWidth<96)
+                Label(detailLeft+6,detailY+27,detailWidth-12,AtBonusLabel(bonus),static_cast<std::int8_t>(0x93));
+            else if(render::TextMeasure(hint,12)<=detailWidth-12)
+                Label(detailLeft+6,detailY+27,detailWidth-12,hint,static_cast<std::int8_t>(0x93));
+            else
+                Label(detailLeft+6,detailY+27,detailWidth-12,L"奖励  "+std::wstring(AtBonusLabel(bonus)),static_cast<std::int8_t>(0x93));
             if (controls && !expanded) {
                 controls->timelineDetail = {detailLeft, detailY, detailLeft + detailWidth, detailY + height - 1};
             }
@@ -2316,9 +2625,14 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         y += height;
     };
     if (!visual.opening && y <= bottom) {
-        Box(kTimelineLeft, kTimelineTop, layout.timelineWidth, kTimelineHeadingHeight - 1, 0xF447382Cu);
-        Label(kTimelineLeft + 6, kTimelineTop + 2, layout.timelineWidth - 12, expanded ? L"AT −" : L"AT +", 4);
-    }    if (actor && !visual.opening && y + layout.timelineRowHeight <= bottom) {
+        Box(kTimelineLeft, kTimelineTop, layout.timelineWidth, kTimelineHeadingHeight - 1, 0xFF113F49u,199);
+        Box(kTimelineLeft + 1, kTimelineTop + 1, layout.timelineWidth - 2, kTimelineHeadingHeight - 3, expanded ? 0xFF244A52u : 0xFF336975u);
+        const std::wstring_view title = expanded ? L"AT -" : L"AT +";
+        const int titleWidth = render::TextMeasure(title, 12);
+        Label(kTimelineLeft + (layout.timelineWidth-titleWidth)/2, kTimelineTop + (kTimelineHeadingHeight-12)/2,
+            titleWidth+2, title);
+    }
+    if (actor && !visual.opening && y + layout.timelineRowHeight <= bottom) {
         std::wstring_view phase = battle.view && battle.view->rehearsal ? L"战技演练"
             : CommandFrameReady(session) ? L"当前输入" : L"当前行动";
         std::wstring_view badge;
@@ -2378,14 +2692,15 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
             controls->timeline = {kTimelineLeft, kTimelineTop, timelineRight, y};
         }
         if (expanded) {
-            const auto count = L"后续 " + std::to_wstring(size) + L" 个节点";
-            Box(detailLeft, kTimelineTop, detailWidth, kTimelineHeadingHeight - 1, 0xFA26212Au, 205);
+            const auto count = L"后续 " + std::to_wstring(size) + (detailWidth<96 ? L"" : L" 个节点");
+            Box(detailLeft, kTimelineTop, detailWidth, kTimelineHeadingHeight - 1, 0xFF336975u, 205);
             Label(detailLeft + 6, kTimelineTop + 2, detailWidth - 12, count);
             controls->timelineDetail = {detailLeft, kTimelineTop, detailLeft + detailWidth, y};
         }
     }
-    DrawParty(session, visual, current, forecast ? ReadCost(*forecast) : Cost{});
-    DrawStatusDetails(session,visual);
+    const Cost cost=forecast?ReadCost(*forecast):Cost{};
+    const auto* partyUnit=DrawParty(session,visual,current,cost);
+    DrawStatusDetails(session,visual,partyUnit,current,cost);
     if (controls) {
         DrawTimer(session, *controls);
         if (IsTargeting(session)) {
@@ -2489,7 +2804,14 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     hint = (item->diameter == 3 ? L"群体施药 · 射程 5 格 · 目标与上下左右" : L"远程施药 · 射程 5 格")
                         + (target ? L" · " + DisplayName(*target) : std::wstring(L" · 选择存活友军或自己"));
             }
-            Label(timelineRight + 8, bottom - 20, platform::gWindowWidth - timelineRight - 16, hint);
+            const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16,render::TextMeasure(hint,12)+20);
+            if (hintWidth>20) {
+                const int left=timelineRight+8;
+                Box(left,bottom-26,hintWidth,23,0xFF916737u,204);
+                Box(left+1,bottom-25,hintWidth-2,21,0xFFFFEBC0u,205);
+                Box(left+3,bottom-23,hintWidth-6,17,0xFF336975u,206);
+                Label(left+10,bottom-21,hintWidth-18,hint);
+            }
         }
     }
     const auto control = ResolveControl(session);

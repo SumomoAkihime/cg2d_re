@@ -8,6 +8,8 @@
 
 namespace cg::yobi {
 
+void UpdateTacticalWindowOpenings(session::ClientSession& session);
+
 namespace detail {
 
 struct NineGridDescriptorFields {

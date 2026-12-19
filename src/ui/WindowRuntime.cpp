@@ -4486,7 +4486,6 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_PlayerProfile:
     case WindowId_PetList:
     case WindowId_PetDetail:
-    case WindowId_PetAttributes:
     case WindowId_PetSkills:
     case WindowId_Arcane:
     case WindowId_PetEquipment:
@@ -4495,6 +4494,8 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_TimerNotice:
     case 80001: // Lua 高级功能。
         return true;
+    case WindowId_PetAttributes:
+        return session.UiFrame().tacticalHud.battlePetRow < 0;
     case WindowId_Chat:
     case WindowId_CompactChat:
         return !session.UiFrame().tacticalHud.chatExpanded;
@@ -4587,6 +4588,7 @@ void detail::WindowRuntime_ToggleTacticalChat(session::ClientSession& session)
         chat->y = std::clamp(chat->y, 0, maxY);
         ClearHudInput(session);
         hud.chatExpanded = true;
+        chat->state |= component_detail::WIN_STATE_FOCUS;
         frame.inputState.chatPanelVisible = 1;
         if (!WindowChat_RestoreInput(session)) {
             hud.chatExpanded = false;
@@ -4608,6 +4610,9 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session)
     if (hud.active != active) {
         if (active) {
             hud.active = true;
+            hud.mapPetRow = frame.native.business.selectedPetCC3E5C;
+            hud.mapPetAttributes = detail::WindowRuntime_States(session)[WindowId_PetAttributes].window != nullptr;
+            hud.mapPlayerAttributes = detail::WindowRuntime_States(session)[WindowId_PlayerAttributes].window != nullptr;
             hud.mapChatPanelVisible = frame.inputState.chatPanelVisible;
             hud.mapChatLogSuppressed = frame.inputState.chatLogSuppressed;
             hud.mapChatFocused = frame.inputState.currentContext == &frame.native.inputs.chat;
@@ -4625,6 +4630,15 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session)
         } else {
             ClearHudInput(session);
             RestoreMapChatPosition(session);
+            // 退战只回收战斗中新开的明细，不关掉进战前已有的地图窗口。
+            auto& states = detail::WindowRuntime_States(session);
+            if (!hud.mapPlayerAttributes && states[WindowId_PlayerAttributes].window)
+                states[WindowId_PlayerAttributes].window->state |= component_detail::WIN_STATE_CLOSE;
+            if (hud.battlePetRow >= 0) {
+                if (!hud.mapPetAttributes && states[WindowId_PetAttributes].window)
+                    states[WindowId_PetAttributes].window->state |= component_detail::WIN_STATE_CLOSE;
+                frame.native.business.selectedPetCC3E5C = hud.mapPetRow;
+            }
             if (auto* focus = WindowRuntime_FindInstance(session, hud.mapFocusWindow);
                 focus && focus->generation == hud.mapFocusGeneration && !focus->scriptHidden
                 && !(focus->state & component_detail::WIN_STATE_CLOSE)
