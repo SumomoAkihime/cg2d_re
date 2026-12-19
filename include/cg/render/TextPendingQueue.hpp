@@ -129,5 +129,7 @@ std::int32_t DrawText_456780(
 
 // 原 Renderer::DrawInputText@[0x4568A0,0x456D27)。
 void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* context);
+void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* context,
+    const std::array<std::int32_t, 4>* clipRectangle);
 
 } // namespace cg::render

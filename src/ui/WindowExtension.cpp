@@ -1,4 +1,5 @@
 #include "WindowComponents.hpp"
+#include "NativeMenuSkin.hpp"
 #include "../script/LuaUI.hpp"
 #include "cg/script/LuaRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
@@ -88,7 +89,9 @@ int WindowExtension::update(int, int hasFocused) {
             window.x += window.ownerSession->UiFrame().mouse.state->mouseX - dragMoveLastX; window.y += window.ownerSession->UiFrame().mouse.state->mouseY - dragMoveLastY;
             dragMoveLastX = window.ownerSession->UiFrame().mouse.state->mouseX; dragMoveLastY = window.ownerSession->UiFrame().mouse.state->mouseY;
         } else if (dragMoving) dragMoving = false;
-        else if (hasFocused && !captured && dragOwner == -1 && (platform::ReadSessionMouseEdgeButtons(*window.ownerSession) & platform::LegacyMouseEdge_LDown)) {
+        else if (hasFocused && !captured && dragOwner == -1
+            && (!nativeFrame || window.ownerSession->UiFrame().mouse.state->mouseY - window.y < 27)
+            && (platform::ReadSessionMouseEdgeButtons(*window.ownerSession) & platform::LegacyMouseEdge_LDown)) {
             dragOwner = window.id; dragMoving = true;
             dragMoveLastX = window.ownerSession->UiFrame().mouse.state->mouseX; dragMoveLastY = window.ownerSession->UiFrame().mouse.state->mouseY;
         }
@@ -101,6 +104,7 @@ int WindowExtension::update(int, int hasFocused) {
 }
 int WindowExtension::render(int) {
     if ((window.state & WIN_STATE_CLOSE) || !(window.state & WIN_STATE_ACTIVE)) return 1;
+    if (nativeFrame) detail::nativeMenuSkin::DrawOliveFrame(window);
     WindowRuntime_DrawCurrent(window);
     RendererBreakWindowTextBatch();
     return 1;
@@ -236,6 +240,9 @@ void PrepareWindowFrame(session::ClientSession& session)
     }
 
     int nextFocus = -1;
+    const bool tactical=WindowRuntime_UsesTacticalHud(session);
+    UIWindowInstance* frontPanel=nullptr;
+    bool currentVisible=false;
     const auto track = [&](UIWindowInstance& window) {
         if ((window.state & WIN_STATE_CLOSE) || window.scriptHidden
             || WindowRuntime_HidesHudWindow(session, window.id)
@@ -245,6 +252,11 @@ void PrepareWindowFrame(session::ClientSession& session)
             state.windowOrder[window.id] = ++state.orderSequence;
             nextFocus = window.id;
         }
+        if(tactical) {
+            if(window.id==state.focusedWindow)currentVisible=true;
+            if(window.id>=WindowId_PlayerProfile && window.id<WIN_MAX && window.id!=WindowId_TimerNotice
+                && (!frontPanel||IsWindowAbove(state,window,*frontPanel)))frontPanel=&window;
+        }
     };
     for (auto* window : ui::detail::WindowRuntime_Windows(session)) if (window) track(*window);
     const auto current = state.windows;
@@ -252,6 +264,7 @@ void PrepareWindowFrame(session::ClientSession& session)
         track(entry->window);
         entry->window.state &= ~WIN_STATE_FOCUS;
     }
+    if (tactical && !currentVisible && nextFocus<0 && frontPanel)nextFocus=frontPanel->id;
     if (nextFocus >= 0 && state.focusedWindow != nextFocus) {
         const int previous = state.focusedWindow;
         state.focusedWindow = nextFocus;

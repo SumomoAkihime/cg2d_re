@@ -214,7 +214,7 @@ void LuaApplyWindowExtras(lua_State* L, int table, ui::WindowInstance& window) {
             if (*ref >= 0 || !lua_isnil(L, -1)) EnsureLuaWindowBinding(L, window); SetRef(L, -1, *ref);
         } else if (!std::strcmp(key, "category")) {
             window.category = static_cast<std::int8_t>(ReadInteger(L, -1));
-        } else if (!Listed(key, {"id","x","y","width","height","layer","visible","dragMove"}))
+        } else if (!Listed(key, {"id","x","y","width","height","layer","visible","dragMove","nativeFrame"}))
             SetProperty(L, window.properties, key, -1);
         lua_pop(L, 1);
     }

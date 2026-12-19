@@ -17,6 +17,12 @@ namespace cg::render {
 // 原函数：0x004568A0。
 void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* const context)
 {
+    DrawInputText_4568A0(session, context, nullptr);
+}
+
+void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* const context,
+    const std::array<std::int32_t, 4>* const clipRectangle)
+{
     const std::uint32_t initialCountBits = cg::render::gTextQueue.count;
     if (std::bit_cast<std::int32_t>(initialCountBits) >= MAX_QUEUE_SIZE) {
         return;
@@ -43,7 +49,7 @@ void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* 
             const std::int32_t y = context->textY;
             const std::int32_t x = context->textX;
             static_cast<void>(DrawText2_456670(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y + yOffset), renderMode,
-                static_cast<std::int8_t>(fontType), static_cast<std::int8_t>(color), displayed.c_str(), 0));
+                static_cast<std::int8_t>(fontType), static_cast<std::int8_t>(color), displayed.c_str(), 0, clipRectangle));
             yOffset = yOffset + context->lineHeight;
         }
     } else {
@@ -55,6 +61,7 @@ void DrawInputText_4568A0(session::ClientSession& session, input::InputContext* 
         entry.fontType = static_cast<std::uint8_t>(ResolveFontId(context->fontType));
         entry.value7 = 0;
         entry.clipRectangle.reset(); // 单行输入直接复用队列槽，不沿用UI文本框裁剪。
+        if (clipRectangle) entry.clipRectangle = *clipRectangle;
         const std::size_t visibleStart = input::ContextUtf16Offset(*context, context->visibleStartOffset);
         const std::wstring_view visible(contents.data() + visibleStart, contents.size() - visibleStart);
         if (context->encrypt >= 1) {
