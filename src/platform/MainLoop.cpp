@@ -109,7 +109,7 @@ static void ProcessWindowResolutionRequest(session::ClientHost& host)
         return;
     }
 
-    render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     render::gTextQueue.count = 0;
     static_cast<void>(render::ResetGraphicCache_456D30());
     static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
@@ -165,7 +165,7 @@ static void UpdateFrameDiagnostics([[maybe_unused]] session::ClientSession& sess
 // 原函数：0x00458A40。
 void ShowModeChange_458A40(session::ClientSession& session)
 {
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     render::ResetGraphicCache_456D30();
     static_cast<void>(render::DrawText2_456670(
@@ -179,7 +179,7 @@ void ShowModeChange_458A40(session::ClientSession& session)
     render::gRenderQueueMode103CF10 = 0;
     render::DrawAllQueued_520DD0(session);
     render::gRenderQueueMode103CF10 = 1;
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     render::ResetGraphicCache_456D30();
     render::Flip_44C560();
@@ -193,7 +193,7 @@ static void AdvanceSessionFrame(session::ClientSession& session, const bool capt
     auto& connection = session.Connection();
     KeepAlive_457AB0(connection);
     world::UpdateGameTime(session, &session.WorldScene().gameTime.value);
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     render::ResetGraphicCache_456D30();
     static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());

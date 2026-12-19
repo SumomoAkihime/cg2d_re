@@ -942,6 +942,9 @@ void WindowChat_RequestWidthDecrease(session::ClientSession& session); // 请求
 void WindowNumber_Draw(
     std::int32_t x, std::int32_t y, std::wstring_view text,
     std::int8_t style, std::int8_t color, std::uint8_t flags, std::uint8_t layer);
+void WindowNumber_Draw(
+    std::int32_t x, std::int32_t y, std::wstring_view text,
+    std::int8_t style, std::int8_t color, std::uint8_t flags, std::uint8_t layer, std::uint32_t tint);
 // WND01：运行步进乘长度后取扣宽，见doc/cg2d_window_number_draw_spec.md。
 // 原函数：0x00477460。
 std::int32_t WindowNumber_MeasureWidth(std::wstring_view text, std::int8_t style); // 原数字字符数乘运行步进减扣宽。

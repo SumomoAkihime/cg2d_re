@@ -3138,7 +3138,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if (worldScene.normalSceneWaitFrames < 5) {
             goto waitFrame;
         }
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
         skillOperation.rebirthEnabled = 0;
@@ -3160,7 +3160,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if (submitPixels) {
             static_cast<void>(render::CopyBackToTemp());
         }
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         render::gRenderQueueMode103CF10 = 1;
         cg::render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
@@ -3237,7 +3237,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if (submitPixels) {
             static_cast<void>(render::UpdatePalette_450BB0());
         }
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
         ResetMapDrawCacheCounts_46BD40();
@@ -3271,7 +3271,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
             static_cast<void>(render::CopyBackToTemp());
         }
         render::gRenderQueueMode103CF10 = 1;
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
         const std::uint64_t tick = platform::ReadTickCount64();
@@ -3317,7 +3317,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         }
         render::gRenderQueueMode103CF10 = 0;
         render::DrawAllQueued_520DD0(session);
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         render::gRenderQueueMode103CF10 = 1;
         cg::render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
@@ -3373,7 +3373,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         render::DrawAllQueued_520DD0(session);
         render::gRenderQueueMode103CF10 = 1;
         const std::uint64_t tick = platform::ReadTickCount64();
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         if (submitPixels) {
             platform::gLastRenderDt = static_cast<double>(tick);
@@ -3418,7 +3418,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         cg::yobi::ResetObservationGroupList_43F220(session);
         static_cast<void>(UpdateUnreadMailPageHint_518DA0(session));
         if (worldScene.normalSceneInitialized == 1) {
-            cg::render::gGraphicQueue.count = 0;
+            render::ResetPendingGraphicQueue();
             cg::render::gTextQueue.count = 0;
             static_cast<void>(render::ResetGraphicCache_456D30());
             ResetMapDrawCacheCounts_46BD40();
@@ -3476,7 +3476,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
                 static_cast<void>(render::CopyBackToTemp());
             }
             render::gRenderQueueMode103CF10 = 1;
-            cg::render::gGraphicQueue.count = 0;
+            render::ResetPendingGraphicQueue();
             cg::render::gTextQueue.count = 0;
             static_cast<void>(render::ResetGraphicCache_456D30());
             const std::uint64_t tick = platform::ReadTickCount64();
@@ -10334,7 +10334,7 @@ std::uint32_t CaptureMapTilesForTransition_51D640(session::ClientSession& sessio
 {
     const bool submitPixels = cg::session::GetClientHost().CurrentSession() == &session;
     static_cast<void>(detail::InitializeMapProjectionOrigin_468F70(session));
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     static_cast<void>(render::ResetGraphicCache_456D30());
     static_cast<void>(detail::LoadAndDrawMapTiles_469030(session));
@@ -10351,7 +10351,7 @@ std::uint32_t CaptureMapTilesForTransition_51D640(session::ClientSession& sessio
         static_cast<void>(render::CopyBackToTemp());
     }
     render::gRenderQueueMode103CF10 = 1;
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     static_cast<void>(render::ResetGraphicCache_456D30());
     const std::uint64_t tick = platform::ReadTickCount64();

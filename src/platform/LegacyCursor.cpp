@@ -21,7 +21,8 @@
 namespace cg::platform {
 
 static inline constexpr std::int32_t kSystemCursorImage = 0x000055F0;
-static inline constexpr std::uint8_t kCursorLayer = 0xE7;
+// 游戏光标应覆盖所有窗口及鼠标携带的物品。
+static inline constexpr std::uint8_t kCursorLayer = 0xFF;
 
 struct CursorState0Record {
     std::uint32_t imageBits;

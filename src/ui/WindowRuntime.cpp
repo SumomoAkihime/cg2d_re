@@ -9,9 +9,11 @@
 #include "../scene/login/LoginSavedState.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/RendererResources.hpp"
 #include "WindowRuntimeInternal.hpp"
 #include "WindowComponentHost.hpp"
 #include "WindowComponents.hpp"
+#include "TacticalBattleWindows.hpp"
 #include "../script/LuaUI.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
@@ -47,6 +49,81 @@ WindowElement* WindowElementLink::get() const
 }
 
 namespace detail {
+
+constexpr std::uint8_t WindowStackDragLayer = 248;
+
+static const WindowInstance* FindVisibleNativeWindow(session::ClientSession& session, int id)
+{
+    const auto* window = WindowRuntime_States(session)[id].window;
+    if (!window || window->scriptHidden || (window->state & component_detail::WIN_STATE_CLOSE)
+        || WindowRuntime_HidesHudWindow(session, id)) return nullptr;
+    return window;
+}
+
+static WindowDragRect WindowBounds(const WindowInstance& window)
+{
+    return {window.x, window.y, window.width, window.height};
+}
+
+static bool WindowRectsOverlap(const WindowDragRect& first, const WindowDragRect& second)
+{
+    return first.width > 0 && first.height > 0 && second.width > 0 && second.height > 0
+        && first.x < second.x + second.width && second.x < first.x + first.width
+        && first.y < second.y + second.height && second.y < first.y + first.height;
+}
+
+struct WindowFootprint {
+    WindowDragRect body;
+    WindowDragRect equipment;
+};
+
+static WindowDragRect JoinBounds(const WindowDragRect& first, const WindowDragRect& second)
+{
+    if (first.width <= 0 || first.height <= 0) return second;
+    if (second.width <= 0 || second.height <= 0) return first;
+    const int left = std::min(first.x, second.x), top = std::min(first.y, second.y);
+    const int right = std::max(first.x + first.width, second.x + second.width);
+    const int bottom = std::max(first.y + first.height, second.y + second.height);
+    return {left, top, right - left, bottom - top};
+}
+
+static WindowFootprint WindowVisibleFootprint(const WindowInstance& window)
+{
+    WindowFootprint result{WindowBounds(window), {}};
+    if ((window.id == WindowId_Chat || window.id == WindowId_CompactChat)
+        && WindowRuntime_UsesTacticalHud(*window.ownerSession)) {
+        result.body = WindowChat_TacticalRect(window);
+        return result;
+    }
+    if(window.id==WindowId_Settings && WindowRuntime_UsesTacticalHud(*window.ownerSession)) {
+        const auto& panel=window.ownerSession->UiFrame().native.settingsPanel;
+        if(panel.panel>=0 && panel.offset<0)
+            result.body=JoinBounds(result.body,{window.x+16+panel.offset,window.y+10,-panel.offset,window.height-20});
+    }
+    const auto& inventory = window.ownerSession->UiFrame().native.inventory;
+    const WindowItemSelectorState* selector = window.id == WindowId_Inventory ? &inventory.normalSelector
+        : window.id == WindowId_BattleItems ? &inventory.battleSelector : nullptr;
+    if (!selector) return result;
+    const auto* panel = selector->elements00[1].get();
+    if (!panel || panel->visible != 1 || panel->detaching) return result;
+
+    // 装备栏和左侧页签有独立的原生控件范围。用当前坐标保留展开动画，
+    // 主窗口尺寸仍用于保存位置和原有标题栏拖动区。
+    for (std::size_t slot = 1; slot <= 5; ++slot) {
+        const auto* element = selector->elements00[slot].get();
+        if (!element || element->visible != 1 || element->detaching
+            || element->type != WindowElementType_Graphic || !element->data.graphic) continue;
+        result.equipment = JoinBounds(result.equipment,
+            {window.x + element->x, window.y + element->y, element->width, element->height});
+    }
+    return result;
+}
+
+static bool WindowFootprintsOverlap(const WindowFootprint& first, const WindowFootprint& second)
+{
+    return WindowRectsOverlap(first.body, second.body) || WindowRectsOverlap(first.body, second.equipment)
+        || WindowRectsOverlap(first.equipment, second.body) || WindowRectsOverlap(first.equipment, second.equipment);
+}
 
 // 原第二原型的内联矩形以借用T*表达；不复制共享表或原矩形数据。
 struct WindowDragPrototype {
@@ -1189,8 +1266,8 @@ static void WindowItemDrag_Handle(
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseY);
     const std::int32_t x =
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseX);
-    if(drawingItem)static_cast<void>(cg::render::DrawItemIcon(*drawingItem, x, y, 230, drawDescriptor));
-    else static_cast<void>(cg::render::DrawGraphic(x, y, 230, storageImage, 0, drawDescriptor));
+    if(drawingItem)static_cast<void>(cg::render::DrawItemIcon(*drawingItem, x, y, WindowStackDragLayer, drawDescriptor));
+    else static_cast<void>(cg::render::DrawGraphic(x, y, WindowStackDragLayer, storageImage, 0, drawDescriptor));
 }
 
 // IDE01：原九条；mode S32先写再真实kind2调用/结果透传，正确正文保，十三父/owner/运行待。
@@ -3571,8 +3648,16 @@ void WindowNumber_Draw(
     const std::int8_t style, const std::int8_t color,
     const std::uint8_t flags, const std::uint8_t layer)
 {
+    WindowNumber_Draw(x, y, text, style, color, flags, layer, 0xFFFFFFFFu);
+}
+
+void WindowNumber_Draw(
+    const std::int32_t x, const std::int32_t y, const std::wstring_view text,
+    const std::int8_t style, const std::int8_t color,
+    const std::uint8_t flags, const std::uint8_t layer, const std::uint32_t tint)
+{
     render::GraphicDescriptor16 descriptor {};
-    descriptor.color = 0xFFFFFFFFu;
+    descriptor.color = tint;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
 
     std::int32_t drawX;
@@ -4057,22 +4142,17 @@ static std::int32_t WindowDrag_Update(WindowInstance& callbackWindow)
             }
         }
     }
-    if ((*reinterpret_cast<const unsigned char*>(&window->state) & 1u) == 0) {
+    if ((window->state & 1u) == 0) {
+        const auto hitBody = [&] {
+            return WindowRuntime_HitTestRect(session, window->x, window->y, window->width, window->height) != 0;
+        };
         const std::int32_t phase = pointer.phase;
         if (phase == 1 || phase == 4) {
-            const std::int32_t height = window->height;
-            const std::int32_t width = window->width;
-            const std::int32_t y = window->y;
-            const std::int32_t x = window->x;
-            if (WindowRuntime_HitTestRect(*callbackWindow.ownerSession, x, y, width, height) != 0) {
+            if (hitBody()) {
                 result |= 1;
             }
         } else if (uiFrame.windowHasFocus == 0) {
-            const std::int32_t height = window->height;
-            const std::int32_t width = window->width;
-            const std::int32_t y = window->y;
-            const std::int32_t x = window->x;
-            if (WindowRuntime_HitTestRect(*callbackWindow.ownerSession, x, y, width, height) != 0) {
+            if (hitBody()) {
                 result |= 1;
                 if ((static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(*callbackWindow.ownerSession)) & platform::LegacyMouseEdge_LDown) != 0) {
                     callbackWindow.state |= 0x2000u;
@@ -4672,6 +4752,7 @@ bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowIn
     WindowDragRect rect {window.x, window.y, window.width, window.height};
     if (WindowRuntime_UsesTacticalHud(session)) {
         if (window.id == WindowId_BottomBar) rect = detail::WindowBottomBar_TacticalRect();
+        if (window.id == WindowId_Settings) rect = detail::WindowVisibleFootprint(window).body;
         if (window.id == WindowId_Chat || window.id == WindowId_CompactChat)
             rect = detail::WindowChat_TacticalRect(window);
     }
@@ -4703,6 +4784,101 @@ bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
     for (const auto& entry : session.UiFrame().extension.windows)
         if (entry && intersects(entry->window)) return true;
     return false;
+}
+
+struct WindowStackGraphics {
+    detail::WindowFootprint footprint;
+    std::uint16_t first, last;
+    int layer, order;
+    bool raised, styled;
+    bool stacked = false;
+};
+
+static bool NeedsCustomWindowStack(const WindowInstance& window, bool extended)
+{
+    using namespace detail;
+    // The Lua HUD entry uses the standard HUD layers. Native windows with
+    // supplemental PNG labels or buttons still use the native window order.
+    if (extended) return window.id != 80001 && window.width > 0 && window.height > 0;
+    switch (window.id) {
+    case WindowId_Arcane:
+        return true;
+    case WindowId_Skill:
+        return IsTacticalSkillWindow(window);
+    case WindowId_BattleCommand:
+        return WindowRuntime_UsesTacticalHud(*window.ownerSession);
+    default:
+        return false;
+    }
+}
+
+static bool IsWindowStackCandidate(const WindowInstance& window)
+{
+    if (window.id == WindowId_Chat || window.id == WindowId_CompactChat)
+        return WindowRuntime_UsesTacticalHud(*window.ownerSession);
+    return window.id >= WindowId_PlayerProfile && window.id != WindowId_TimerNotice;
+}
+
+static bool OverlapsHud(session::ClientSession& session, const detail::WindowFootprint& footprint)
+{
+    using namespace detail;
+    const auto touchesHud = [&](const WindowDragRect& bounds) {
+        return WindowRectsOverlap(footprint.body, bounds) || WindowRectsOverlap(footprint.equipment, bounds);
+    };
+    if (!WindowRuntime_UsesTacticalHud(session) && session.UiFrame().inputState.chatPanelVisible) {
+        const auto chatId = WindowRuntime_Settings(session).chatMode == 1 ? WindowId_CompactChat : WindowId_Chat;
+        if (const auto* chat = FindVisibleNativeWindow(session, chatId);
+            chat && touchesHud(WindowChat_TacticalRect(*chat))) return true;
+    }
+    constexpr std::array hudIds{WindowId_StatusBar, WindowId_CompactStatusBar, WindowId_CollapsedStatusBar,
+        WindowId_ShortcutBar, WindowId_CollapsedShortcutBar, WindowId_BottomBar};
+    return std::any_of(hudIds.begin(), hudIds.end(), [&](WindowId id) {
+        const auto* hud = FindVisibleNativeWindow(session, id);
+        return hud && touchesHud(WindowBounds(*hud));
+    });
+}
+
+static void ApplyWindowStack(session::ClientSession& session, std::vector<WindowStackGraphics>& windows)
+{
+    const int width = render::GetRendererLogicalWidth();
+    const int height = render::GetRendererLogicalHeight();
+    const auto clip = [width, height](WindowDragRect& rect) {
+        const int right = std::min(width, rect.x + rect.width);
+        const int bottom = std::min(height, rect.y + rect.height);
+        rect.x = std::max(0, rect.x);
+        rect.y = std::max(0, rect.y);
+        rect.width = std::max(0, right - rect.x);
+        rect.height = std::max(0, bottom - rect.y);
+    };
+    for (auto& window : windows) {
+        clip(window.footprint.body);
+        clip(window.footprint.equipment);
+    }
+    for (auto& root : windows) {
+        if (!root.styled || root.stacked) continue;
+        std::vector<WindowStackGraphics*> overlapping{&root};
+        root.stacked = true;
+        // 原生窗和 PNG 窗可能互相叠放，按相连的重叠区域一起排序。
+        for (std::size_t index = 0; index < overlapping.size(); ++index) {
+            for (auto& candidate : windows) {
+                if (!candidate.stacked && detail::WindowFootprintsOverlap(candidate.footprint, overlapping[index]->footprint)) {
+                    candidate.stacked = true;
+                    overlapping.push_back(&candidate);
+                }
+            }
+        }
+        if (overlapping.size() == 1 && !OverlapsHud(session, root.footprint)) continue;
+
+        // 保留原生窗口层。只有同层的窗口在本帧点击后立即置前。
+        std::sort(overlapping.begin(), overlapping.end(), [](const auto* a, const auto* b) {
+            if (a->layer != b->layer) return a->layer > b->layer;
+            if (a->raised != b->raised) return !a->raised;
+            return a->order > b->order;
+        });
+        std::uint16_t rank = 0;
+        for (const auto* window : overlapping)
+            render::QueueWindowStackRange(window->first, window->last, rank++);
+    }
 }
 
 // 原函数：0x00473F80。
@@ -4740,6 +4916,13 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
     WindowRuntime_BeginPointerDragFrame(session);
     const std::int32_t count = WindowRuntime_CompactAndReorder(session);
     const auto scheduledWindows = MergeWindowOrder(session, count);
+    const bool trackStackGraphics = std::any_of(scheduledWindows.begin(), scheduledWindows.end(), [&](const auto& scheduled) {
+        const auto& window = *scheduled.window;
+        return !(window.state & component_detail::WIN_STATE_CLOSE) && !window.scriptHidden
+            && !WindowRuntime_HidesHudWindow(session, window.id)
+            && NeedsCustomWindowStack(window, !!scheduled.extension);
+    });
+    std::vector<WindowStackGraphics> windowGraphics;
     const bool hasWindows = !scheduledWindows.empty();
     uiFrame.nativeWindowCount = count;
     if (hasWindows) {
@@ -4763,14 +4946,26 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
             pointer.currentWindow = window;
             pointer.currentWindowState = extension ? &extension->state : &states[window->id];
             pointer.currentWindowId = window->id;
+            const bool styled = NeedsCustomWindowStack(*window, !!extension);
+            const bool trackGraphics = trackStackGraphics && IsWindowStackCandidate(*window);
+            const auto firstGraphic = render::gGraphicQueue.count;
+            if (trackGraphics) {
+                // 背包格子在鼠标回调里也会入队，整个窗口使用独立的文字链。
+                static_cast<void>(render::ResetGraphicCache_456D30());
+            }
             std::int32_t focused = 0;
             if (!WindowRuntime_PointerDragBlocksMouse(session)) {
                 focused = WindowDrag_Update(*window);
-                if (!focused && uiFrame.windowHasFocus == 0 && pointer.phase == 0
-                    && WindowRuntime_UsesTacticalHud(session)
-                    && (window->id == WindowId_Chat || window->id == WindowId_CompactChat)) {
-                    const auto rect = WindowChat_TacticalRect(*window);
-                    focused = WindowRuntime_HitTestRect(session, rect.x, rect.y, rect.width, rect.height);
+                // 战斗中的聊天历史区和原生半透明面板也必须独占命中，且点击内容区可置顶。
+                if (uiFrame.windowHasFocus == 0 && pointer.phase == 0 && !extension
+                    && WindowRuntime_UsesTacticalHud(session) && window->id >= WindowId_PlayerProfile
+                    && window->id != WindowId_TimerNotice) {
+                    const auto rect = WindowVisibleFootprint(*window).body;
+                    if (WindowRuntime_HitTestRect(session, rect.x, rect.y, rect.width, rect.height)) {
+                        focused |= 1;
+                        if (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown)
+                            window->state |= component_detail::WIN_STATE_FOCUS;
+                    }
                 }
             }
             std::int32_t updateResult;
@@ -4831,6 +5026,14 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
                 carried = invoke([&] { return extension ? extension->render(updateResult) : window->draw(*window, updateResult); });
                 if (window->binding && !(window->state & 0x8000u) && !window->scriptHidden) window->binding->draw();
             }
+            if (trackGraphics) {
+                if (!(window->state & component_detail::WIN_STATE_CLOSE) && !window->scriptHidden) {
+                    windowGraphics.push_back({WindowVisibleFootprint(*window), firstGraphic, render::gGraphicQueue.count,
+                        window->layer, index,
+                        (window->state & component_detail::WIN_STATE_FOCUS) != 0, styled});
+                }
+                static_cast<void>(render::ResetGraphicCache_456D30());
+            }
             // 切页回调已消费点击；新页只刷新原生内容并接替旧页的绘制位置，不参与本帧输入。
             if (!extension && pagePresentation.targetId >= 0
                 && states[pagePresentation.sourceId].window == window
@@ -4849,13 +5052,24 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
                     pointer.currentWindowState = &states[target->id];
                     pointer.currentWindowId = target->id;
                     pointer.currentElementId = 0;
+                    const bool styledTarget = NeedsCustomWindowStack(*target, false);
+                    const bool trackTarget = (trackStackGraphics || styledTarget) && IsWindowStackCandidate(*target);
+                    const auto firstTargetGraphic = render::gGraphicQueue.count;
+                    if (trackTarget) static_cast<void>(render::ResetGraphicCache_456D30());
                     // 宠物页的update(-1)只初始化；正常update补齐属性/技能，沿各页自己的draw。
                     const auto targetResult = invoke([&] { return target->update(*target, carried); });
                     if (WindowRuntime_FindInstance(session, pagePresentation.targetId) == target
                         && target->generation == pagePresentation.targetGeneration
                         && !(target->state & 0x8000u) && !target->scriptHidden) {
                         carried = invoke([&] { return target->draw(*target, targetResult); });
+                        if (trackTarget) {
+                            windowGraphics.push_back({WindowVisibleFootprint(*target), firstTargetGraphic,
+                                render::gGraphicQueue.count, target->layer, index,
+                                (window->state & component_detail::WIN_STATE_FOCUS) != 0
+                                    || (target->state & component_detail::WIN_STATE_FOCUS) != 0, styledTarget});
+                        }
                     }
+                    if (trackTarget) static_cast<void>(render::ResetGraphicCache_456D30());
                     pointer.currentWindow = previousWindow;
                     pointer.currentWindowState = previousState;
                     pointer.currentWindowId = previousId;
@@ -4869,6 +5083,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
             }
         }
     }
+    if (!windowGraphics.empty()) ApplyWindowStack(session, windowGraphics);
     WindowRuntime_ProcessShortcuts(session);
     if (!WindowRuntime_UsesTacticalHud(session))
         static_cast<void>(input::ProcessPresetHotkeys_44B340(session));
@@ -5520,17 +5735,24 @@ void WindowRuntime_DrawElement(WindowInstance& window, ElementId id, int ox, int
     case WindowElementType_Input: {
         WindowElement_PrepareInput(*element, ox, oy, clip);
         const auto* const data = element->data.input;
-        if (data == window.ownerSession->UiFrame().native.pointer.focusedElementData) {
+        if (data && data->ownedInput && data->context) {
+            const std::array<std::int32_t, 4> bounds{
+                std::max({0, x, clip ? int(clip->left) : 0}),
+                std::max({0, y, clip ? int(clip->top) : 0}),
+                std::min({platform::gWindowWidth, x + element->width, clip ? int(clip->right) : platform::gWindowWidth}),
+                std::min({platform::gWindowHeight, y + element->height, clip ? int(clip->bottom) : platform::gWindowHeight})};
+            if (bounds[0] < bounds[2] && bounds[1] < bounds[3]) {
+                // 输入框失焦后仍显示已填值，光标由原生输入渲染器按焦点判断。
+                render::ClearTextQueueTail_456D50(3);
+                render::DrawInputText_4568A0(*window.ownerSession, data->context, &bounds);
+                render::ClearTextQueueTail_456D50(3);
+            }
+        } else if (data && data == window.ownerSession->UiFrame().native.pointer.focusedElementData) {
             if (window.ownerSession->UiFrame().inputState.currentContext == &inputs.chat) {
                 if (window.ownerSession->UiFrame().inputState.chatPanelVisible == 1) {
                     WindowChat_DrawInput(*window.ownerSession, data->context);
                 }
-            } else if (data != nullptr && data->ownedInput != nullptr) {
-                // Lua输入沿原生正文/光标坐标计算，但独立入队并使用控件实际宽度。
-                render::ClearTextQueueTail_456D50(3);
-                render::DrawInputText_4568A0(*window.ownerSession, data->context);
-                render::ClearTextQueueTail_456D50(3);
-            } else if (data != nullptr) {
+            } else {
                 WindowChat_DrawFixedWidthInput(*window.ownerSession, data->context);
             }
         } else if (data != nullptr && data->ownedInput != nullptr) {

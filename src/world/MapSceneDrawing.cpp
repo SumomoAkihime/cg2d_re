@@ -483,7 +483,7 @@ void DrawMapSceneWithMarkers_469020(session::ClientSession& session)
 void CaptureBattleBackgroundSnapshot_43CB10(session::ClientSession& session)
 {
     const bool submitPixels = cg::session::GetClientHost().CurrentSession() == &session;
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     static_cast<void>(render::ResetGraphicCache_456D30());
     static_cast<void>(ResetMapDrawCacheCounts_46BD40());
@@ -500,7 +500,7 @@ void CaptureBattleBackgroundSnapshot_43CB10(session::ClientSession& session)
         static_cast<void>(render::CopyBackToTemp());
     }
     render::gRenderQueueMode103CF10 = 1;
-    cg::render::gGraphicQueue.count = 0;
+    render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     static_cast<void>(render::ResetGraphicCache_456D30());
     session.WorldScene().battle.backgroundSnapshot = session.WorldScene().battle.backgroundImage;
@@ -585,7 +585,7 @@ bool PrepareSessionBackground(session::ClientSession& session)
         if (scene.movement.mapWindowReloadPending && !ReloadVisibleMapRectangle(session, scene.map.resourceMode == 1)) {
             return false;
         }
-        render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
         static_cast<void>(ResetMapDrawCacheCounts_46BD40());
@@ -598,7 +598,7 @@ bool PrepareSessionBackground(session::ClientSession& session)
         render::DrawAllQueued_520DD0(session);
         const bool copied = render::CopyBackToTemp();
         render::gRenderQueueMode103CF10 = previousQueueMode;
-        render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
         static_cast<void>(ResetMapDrawCacheCounts_46BD40());
