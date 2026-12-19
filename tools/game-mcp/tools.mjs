@@ -144,7 +144,7 @@ const tools = [
       ...battleIdentity,
       control: battleControlIdentity,
       action: choices('string', [
-        'commands', 'skills', 'back', 'attack', 'move', 'skill', 'items', 'pets',
+        'commands', 'skills', 'crafts', 'magic', 'back', 'attack', 'move', 'skill', 'items', 'pets',
         'camera_reset', 'attributes_open', 'attributes_close', 'chat_open', 'chat_close',
         'settings_open', 'settings_close',
       ], '要执行的本地菜单、选目标预览、镜头复位或 HUD 窗口开关。'),

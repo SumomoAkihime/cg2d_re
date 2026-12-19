@@ -47,7 +47,7 @@ MCP 进程通过本机 Windows 命名管道连接 `cg2d_re`。登录、选角、
 | `game_get_battle` | 读取战棋租约、波次、序列、行动者、单位、AT、咏唱、资源和可用选项。普通战斗仅支持读取状态。 |
 | `game_battle_ui` | 用最新战棋快照的 `lease`、`wave`、`sequence`、`actor` 操作当前行动者的菜单、选目标预览、镜头和紧凑 HUD。 |
 | `game_battle_action` | 传入最新战棋快照的 `lease`、`wave`、`sequence`、`actor` 及动作 `kind`。目标、技能和选项键按动作填写。详见下文。 |
-| `game_get_ui` | 返回当前场景、视口、可见窗口、战棋控件与镜头的结构化数据，可用来核对后续 UI 布局。 |
+| `game_get_ui` | 返回当前场景、视口、可见窗口、焦点窗口、战棋控件与镜头。`focused_window` 是当前可见焦点窗口的 ID，无可见焦点时为 `-1`。 |
 | `game_capture_frame` | 截取当前会话的游戏画面或含标签栏的完整客户端窗口，返回 PNG。可选 `scope` 和裁剪 `region`。 |
 | `game_mouse` | 在 SDL 客户端本地注入 `move`、`click`、`double_click`、`drag` 或 `scroll`。`x`、`y` 是 0 至 16383 的逻辑游戏像素；按钮动作可用 `button`（默认 left），drag 需要 `end_x`、`end_y`，scroll 需要非零 `delta`（-10 至 10），修饰键可选 ctrl/shift/alt。 |
 | `game_press_key` | 本地发送支持的按键，可选修饰键和 `hold_frames`（1 至 60，默认 1）。支持字母数字、F1-F12、方向键、常用编辑键、标点及数字小键盘。 |
@@ -67,7 +67,7 @@ MCP 进程通过本机 Windows 命名管道连接 `cg2d_re`。登录、选角、
 
 集中操作开启时，从主控页最新的 `game_get_battle` 读取上述四个字段，把 `control.identity` 原样作为 `control` 参数传给 `game_battle_ui` 或 `game_battle_action`。也可一次从 `game_get_ui` 的 `tactical` 读取相同四项及 `tactical.control.identity`。身份包含服务端运行标识、实际指令会话及连接代次、角色绑定与归属、主控会话、模式和快照修订。等 `can_submit` 或 `tactical.controls.ready` 为真再提交。缺少身份时返回 `BATTLE_CONTROL_REQUIRED`，身份变化时返回 `STALE_BATTLE_CONTROL`。各页独立操作时仍可使用原参数，提供 `control` 时也会核对。
 
-`game_battle_ui` 的 `action` 可用 `commands`、`skills`、`back`、`items`、`pets` 打开指令、技能、物品、宠物菜单或返回。`skills` 对人物沿用原主技能分组，对宠物显示实际可用子技。`attack`、`move`、`skill` 进入相应的选目标预览，仅 `skill` 必须提供 `tech`，取最新快照中的技能编号。立即型或自动选目标的技能不能进入此预览。实际的防御、逃跑、收宠等战斗动作由 `game_battle_action` 提交。
+`game_battle_ui` 的 `action` 可用 `commands`、`skills`、`crafts`、`magic`、`back`、`items`、`pets` 打开指令、战技、魔法、物品、宠物菜单或返回。`skills` 保留战技菜单的兼容入口。`attack`、`move`、`skill` 进入相应的选目标预览，仅 `skill` 必须提供 `tech`，取最新快照中的技能编号。立即型或自动选目标的技能不能进入此预览。实际的防御、逃跑、收宠等战斗动作由 `game_battle_action` 提交。
 
 用 `camera_reset` 将复位请求交给战棋镜头，`queued` 后通过 `game_get_ui` 回读镜头状态。用 `attributes_open`、`attributes_close`、`chat_open`、`chat_close`、`settings_open`、`settings_close` 打开或关闭紧凑 HUD 的对应入口。窗口已在所请求的状态时也返回 `applied`。通过 `game_get_ui` 的可见窗口确认，属性为 8，设置为 24，聊天依当前模式为 35 或 57。这些本地操作沿用相同的会话及战斗身份校验，仅在当前客户端标签页的战棋指令帧就绪时可用，也不需要将客户端窗口切到系统前台。
 
