@@ -337,6 +337,7 @@ static std::int32_t WindowPlayerAttributes_HandleButtons(WindowInstance& callbac
     const std::int32_t limit = total / 2;
 
     if (elementId >= static_cast<ElementId>(WindowPlayerAttributesElementId::HandleButtons) && elementId <= static_cast<ElementId>(WindowPlayerAttributesElementId::HandleButtons_34)) {
+        if (WindowRuntime_UsesTacticalHud(*callbackWindow.ownerSession)) return 0;
         auto* const graphicElement = currentWindow->FindElementById(elementId);
         if (graphicElement) {
             auto* const graphic = graphicElement->data.graphic;

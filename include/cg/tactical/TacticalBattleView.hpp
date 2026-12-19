@@ -277,7 +277,7 @@ struct ViewState {
     float edgeTime = 0.0f;
     float zoom = 0.0f;
     float zoomGoal = 0.0f;
-    float wheelZoom = 1.0f;
+    float zoomVelocity = 0.0f;
     float framingScale = 1.0f;
     int cameraStage = -2;
     int cameraStageStarted = 0;
@@ -293,7 +293,6 @@ struct ViewState {
     bool cameraTogether = false;
     std::optional<ViewPoint> selectionCamera;
     float selectionZoom = 0.0f;
-    float selectionWheelZoom = 1.0f;
     bool selectionManual = false;
     std::uint64_t selectionSequence = 0;
 };
@@ -301,7 +300,8 @@ struct ViewState {
 // 原地图缓存只读采样。缺失分块由战场的默认地板接替。
 void ReadTacticalTerrain(session::ClientSession& session, const Ground& ground, TerrainSample& sample);
 bool DrawTacticalBattle(session::ClientSession& session);
-void DrawTacticalPortrait(session::ClientSession& session, const Unit& unit, int left, int top, int width, int height);
+void DrawTacticalPortrait(session::ClientSession& session, const Unit& unit, int left, int top, int width, int height,
+    bool faceCamera = false);
 void DrawTacticalReturnOverlay(session::ClientSession& session);
 void DrawWorldRecoveryVisual(session::ClientSession& session);
 // 当前可操作单位的实际屏幕脚底，供主环与相机共用投影。

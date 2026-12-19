@@ -94,9 +94,9 @@ struct ControlsState {
     ControlBounds timeline;
     ControlBounds timelineDetail;
     std::array<ControlBounds, 5> partyCards;
-    ControlBounds partyDetail;
-    ControlBounds statusDetail;
+    ControlBounds statusDetail; // 队伍栏和场上单位共用同一张悬停详情。
     int statusUnit = -1;
+    int inspectedAlly = -1; // 非本机成员只显示服务器下发的战斗信息。
     int statusScroll = 0;
     int inspectCell = -1;
     ControlBounds returnToController;

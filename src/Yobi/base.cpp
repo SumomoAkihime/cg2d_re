@@ -292,11 +292,14 @@ YobiAction* NewYobiAction_404AE0(
     return action;
 }
 
-// 原函数：0x00404C50。
-std::int32_t YobiUpdateAll_404C50(session::ClientSession& session)
+void detail::UpdateSelectedYobiActions(session::ClientSession& session, bool (*accept)(const YobiAction&))
 {
     YobiAction* current = session.Yobi().start->next;
     while (current != session.Yobi().end) {
+        if (accept && !accept(*current)) {
+            current = current->next;
+            continue;
+        }
         if (current->deathFlag != 0) {
             if (detail::ShouldDeferForFourPhaseGate(current)) {
                 current = current->next;
@@ -321,7 +324,12 @@ std::int32_t YobiUpdateAll_404C50(session::ClientSession& session)
         }
         current = current->next;
     }
+}
 
+// 原函数：0x00404C50。
+std::int32_t YobiUpdateAll_404C50(session::ClientSession& session)
+{
+    detail::UpdateSelectedYobiActions(session, nullptr);
     const std::int32_t result = session.Yobi().phaseCounter + 1;
     const bool resetPhase = result >= 4;
     session.Yobi().phaseCounter = result;

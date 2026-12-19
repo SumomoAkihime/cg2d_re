@@ -10,6 +10,7 @@
 #include "cg/render/SurfaceState.hpp"
 #include "cg/world/SceneState.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cstdlib>
 
@@ -19,6 +20,24 @@ namespace cg::render {
 
 GraphicQueueRuntimeState gGraphicQueue{};
 
+namespace {
+// Overrides are indexed by the original queue slot, not the sorted position.
+// This keeps GraphicCache3's four-byte ABI and contents intact.
+std::array<std::int32_t, MAX_QUEUE_SIZE> gWindowSortKeys{};
+std::array<bool, MAX_QUEUE_SIZE> gWindowSortKeySet{};
+bool gWindowSortKeysInitialized = false;
+
+std::int32_t EffectiveSortKey(const GraphicCache3& item) noexcept
+{
+    const auto index = static_cast<std::int32_t>(item.cacheIndex);
+    if (gWindowSortKeysInitialized && index >= 0 && index < MAX_QUEUE_SIZE
+        && gWindowSortKeySet[static_cast<std::size_t>(index)]) {
+        return gWindowSortKeys[static_cast<std::size_t>(index)];
+    }
+    return static_cast<std::int32_t>(item.layer) << 12;
+}
+}
+
 // 原 [0x451350,0x451D78) 的 32 位像素本体在 SurfaceState，使用同一 Back/调色板。
 void DrawPaletteRectPrimitive_451350(RECT* rect, std::uint16_t color, std::int32_t mode);
 
@@ -27,8 +46,8 @@ static int CompareGraphicCache3_5222A0(const void* const left, const void* const
 {
     const auto& first = *static_cast<const GraphicCache3*>(left);
     const auto& second = *static_cast<const GraphicCache3*>(right);
-    const std::uint8_t firstLayer = first.layer;
-    const std::uint8_t secondLayer = second.layer;
+    const std::int32_t firstLayer = EffectiveSortKey(first);
+    const std::int32_t secondLayer = EffectiveSortKey(second);
     if (firstLayer > secondLayer) {
         return 1;
     }
@@ -398,6 +417,39 @@ void SortTextures_520790(const bool includeFrameEffects)
         static_cast<std::uint32_t>(sortCount),
         sizeof(GraphicCache3),
         CompareGraphicCache3_5222A0);
+
+}
+
+void ResetPendingGraphicQueue() noexcept
+{
+    gGraphicQueue.count = 0;
+    gWindowSortKeysInitialized = false;
+}
+
+void QueueWindowStackRange(
+    const std::uint16_t first,
+    const std::uint16_t last,
+    const std::uint16_t backToFrontRank) noexcept
+{
+    if (!gWindowSortKeysInitialized) {
+        gWindowSortKeySet.fill(false);
+        gWindowSortKeysInitialized = true;
+    }
+    const std::uint32_t begin = first;
+    const std::uint32_t end = std::min<std::uint32_t>(last, MAX_QUEUE_SIZE);
+    // Lua windows share the same tier. Even one slot per window cannot exceed
+    // the queue capacity or reach the carried-item layer at 248.
+    constexpr std::uint32_t maxRank = ((248u - 232u) << 12) / 16 - 1;
+    const std::uint32_t rank = std::min<std::uint32_t>(backToFrontRank, maxRank);
+    for (std::uint32_t index = begin; index < end; ++index) {
+        const GraphicCache3& item = gGraphicQueue.pending.cache3[index];
+        if (item.layer < 219 || item.layer > 230) { continue; }
+        const std::int32_t key = (232 << 12)
+            + static_cast<std::int32_t>(rank * 16)
+            + static_cast<std::int32_t>(item.layer - 219);
+        gWindowSortKeys[index] = key;
+        gWindowSortKeySet[index] = true;
+    }
 }
 
 void SetPendingGraphicBatchTypeAtLegacyIndex(

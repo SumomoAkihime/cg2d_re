@@ -177,6 +177,14 @@ std::int32_t ApplyScreenRipple_521870(session::ClientSession& session, bool subm
 // NSM01：背景重建不追加帧效果保留项，正常帧默认保持原追加顺序。
 void SortTextures_520790(bool includeFrameEffects = true);
 
+void ResetPendingGraphicQueue() noexcept;
+
+// Stage a window overlap group for every sort of the current queue.
+// Rank 0 is the back-most window.
+void QueueWindowStackRange(
+    std::uint16_t first, std::uint16_t last,
+    std::uint16_t backToFrontRank) noexcept;
+
 // 原520DD0：仅当前会话提交像素，后台仍消费地图/波纹/效果业务；不清队列计数。
 void DrawAllQueued_520DD0(session::ClientSession& session);
 
