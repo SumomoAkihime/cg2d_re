@@ -81,10 +81,12 @@ inline void Right(const WindowInstance& window, int right, int y, std::wstring_v
 }
 
 // 从原版银行页签和技能列表行取无字部分，保持两侧边角、原色盘和 1:1 的像素间距。
-inline void Strip(int x, int y, int image, std::int16_t from, std::int16_t width, std::int16_t height)
+inline void Strip(int x, int y, int image, std::int16_t from, std::int16_t width, std::int16_t height,
+    std::int16_t sourceY = 0)
 {
     render::GraphicDescriptor16 descriptor{};
     descriptor.sourceX = from;
+    descriptor.sourceY = sourceY;
     descriptor.sourceWidth = width;
     descriptor.sourceHeight = height;
     descriptor.color = 0xFFFFFFFFu;
