@@ -615,16 +615,27 @@ struct ClientAutomation::Impl final {
         void Apply(session::ClientSession& session)
         {
             constexpr int dragFrames = 6;
-            if (frame == 0) {
+            const bool needsHoverFrame = input.action == UiInputAction::click || input.action == UiInputAction::doubleClick
+                || input.action == UiInputAction::drag || input.action == UiInputAction::scroll;
+            const int actionFrame = frame - static_cast<int>(needsHoverFrame);
+            if (actionFrame < 0) {
+                // 地图点击使用上一帧的遮挡结果。先移动光标，让窗口在按键前刷新命中。
+                if (platform::ReadSessionMouseHeldButtons(session) != 0) {
+                    Fail("INPUT_BUSY", "当前会话的目标按键或鼠标按钮已按下。");
+                } else if (!platform::ApplyAutomationMouse(request->actualSession, platform::AutomationMouseAction::move,
+                    input.x, input.y, input.button)) {
+                    Fail("INPUT_UNAVAILABLE", "当前会话无法处理鼠标输入。");
+                }
+            } else if (actionFrame == 0) {
                 Begin(session);
-            } else if (input.action == UiInputAction::drag && frame <= dragFrames) {
-                lastX = input.x + (input.endX - input.x) * frame / dragFrames;
-                lastY = input.y + (input.endY - input.y) * frame / dragFrames;
+            } else if (input.action == UiInputAction::drag && actionFrame <= dragFrames) {
+                lastX = input.x + (input.endX - input.x) * actionFrame / dragFrames;
+                lastY = input.y + (input.endY - input.y) * actionFrame / dragFrames;
                 if (!platform::ApplyAutomationMouse(request->actualSession, platform::AutomationMouseAction::move,
                         lastX, lastY, input.button)) {
                     Fail("INPUT_UNAVAILABLE", "当前会话无法继续拖动。");
                 }
-            } else if (input.action != UiInputAction::key || frame >= input.holdFrames) {
+            } else if (input.action != UiInputAction::key || actionFrame >= input.holdFrames) {
                 const bool released = ReleaseButtons();
                 // Drop handlers may read the modifier on the same frame as the mouse release.
                 finished = !released || std::ranges::none_of(modifiersPressed, [](bool pressed) { return pressed; });

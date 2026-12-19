@@ -1433,6 +1433,9 @@ Node Ui(session::ClientSession& session)
         result["usage_notice"] = prompt;
     }
     const auto& frame = session.UiFrame();
+    const int focusedId = frame.extension.focusedWindow;
+    const auto* focusedWindow = ui::WindowRuntime_FindInstance(session, focusedId);
+    result["focused_window"] = Integer(VisibleWindow(focusedWindow, session) ? focusedId : -1);
     auto windows = Array();
     for (const auto* window : frame.native.windows) {
         if (VisibleWindow(window, session)) windows.push_back(WindowRect(*window, session));
