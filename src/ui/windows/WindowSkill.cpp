@@ -322,8 +322,10 @@ static WindowElementPrototype gWindowElements561B78[] { // 原全局：0x00561B7
     {WindowElementType_Graphic, 12, 27, 0, 0, 1, {.graphic = &gWindowGraphic561A70}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowSkillElementId::Element29)},
     {WindowElementType_EventArea, 243, 5, 18, 79, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowSkillElementId::HandleSideArea)},
     // 先于滚动和技能行处理切页，避免同一帧把旧页内容压到新页上。
-    {WindowElementType_EventArea, 16, 28, 80, 15, 0, {.unusedValue = 0}, &WindowSkill_SelectTab, 1, static_cast<ElementId>(WindowSkillElementId::SkillTab)},
-    {WindowElementType_EventArea, 100, 28, 80, 15, 0, {.unusedValue = 0}, &WindowSkill_SelectTab, 1, static_cast<ElementId>(WindowSkillElementId::ProfessionTab)},
+    {WindowElementType_EventArea, professionGuide::TabLeft, professionGuide::TabTop,
+        professionGuide::TabWidth, professionGuide::TabHeight, 0, {.unusedValue = 0}, &WindowSkill_SelectTab, 1, static_cast<ElementId>(WindowSkillElementId::SkillTab)},
+    {WindowElementType_EventArea, professionGuide::TabLeft + professionGuide::TabPitch, professionGuide::TabTop,
+        professionGuide::TabWidth, professionGuide::TabHeight, 0, {.unusedValue = 0}, &WindowSkill_SelectTab, 1, static_cast<ElementId>(WindowSkillElementId::ProfessionTab)},
 };
 
 // 原型：窗口10；原全局：0x0054E420。

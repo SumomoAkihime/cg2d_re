@@ -205,6 +205,12 @@ static WindowTextPrototype gWindowText560838 { // 原全局：0x00560838。
     {0, 12, 0, 0}, L"魔防", // 原常量参考：0x005860D8。
 };
 
+// 标题、数值和悬停区共用同一纵向基准，首行与标题的间距沿用原图。
+constexpr int kPlayerRowHeight = 16, kPlayerColumnStep = 78;
+constexpr int kCombatHeadingY = 135;
+constexpr int kCombatFirstY = kCombatHeadingY + 23;
+constexpr int kDistanceY = kCombatFirstY + 3 * kPlayerRowHeight;
+
 static std::array<CombatAttributeValue,6> PlayerCombatAttributes(session::ClientSession& session) {
     std::array<CombatAttributeValue,6> values{{{L"攻击",{}},{L"魔攻",{}},{L"防御",{}},{L"魔防",{}},
         {L"敏捷",{}},{L"魅力",{}}}};
@@ -271,17 +277,48 @@ static WindowElementPrototype gWindowElements560840[46] { // 原全局：0x00560
     {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gWindowGraphic560710}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element41)},
     {WindowElementType_Graphic, 12, 27, 0, 0, 1, {.graphic = &gWindowGraphic560728}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::Element42)},
     {WindowElementType_EventArea, 315, 0, 20, 130, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowPlayerAttributesElementId::HandleSideArea)},
-    {WindowElementType_EventArea, 15, 146, 148, 70, 1, {.unusedValue = 0}, &PlayerCombatHover, -1, 700},
+    {WindowElementType_EventArea, 15, kCombatHeadingY, 148, 70, 1, {.unusedValue = 0}, &PlayerCombatHover, -1, 700},
     {WindowElementType_EventArea, 169, 28, 140, 98, 1, {.unusedValue = 0}, &PlayerResistanceHover, -1, 701},
-    {WindowElementType_EventArea, 15, 128, 148, 16, 1, {.unusedValue = 0}, &CombatDistanceHover, -1, 702},
+    {WindowElementType_EventArea, 15, kDistanceY - 1, 148, kPlayerRowHeight, 1, {.unusedValue = 0}, &CombatDistanceHover, -1, 702},
 };
+
+static bool DrawPlayerAttributeLabels(const WindowInstance& window) {
+    // 原图第 98～117 行为空白。上下分区原尺寸取样，基本属性和抗性不动。
+    constexpr auto sheet = L"effects/arcane-ui/status-player-labels.png";
+    constexpr render::PngRectangle upper{0, 0, 296, 98}, combat{0, 118, 296, 187};
+    if (render::DrawPngImage(sheet, &upper, window.x + 15, window.y + 28, 296, 98, 0xFFFFFFFFu, 0xDF) < 0)
+        return false;
+    render::DrawPngImage(sheet, &combat, window.x + 15, window.y + kCombatHeadingY, 296, 69, 0xFFFFFFFFu, 0xDF);
+    return true;
+}
+
+static void DrawPlayerDistances(const WindowInstance& window) {
+    auto& session = *window.ownerSession;
+    const auto& distances = session.TacticalProtocol().statusResistances.distances[0];
+    if (!distances) return;
+    const int y = window.y + kDistanceY;
+    // 与宠物明细共用同一套描边字，分隔线则从人物的「敏捷 / 魅力」一行原样取出。
+    constexpr render::PngRectangle divider{0, 186, 148, 187};
+    render::DrawPngImage(L"effects/arcane-ui/status-player-labels.png", &divider,
+        window.x + 15, y + 13, 148, 1, 0xFFFFFFFFu, 0xDF);
+    for (int column = 0; column < 2; ++column) {
+        const int x = window.x + 17 + column * kPlayerColumnStep;
+        const int top = column * 15;
+        const render::PngRectangle source{0, top, 27, top + 14};
+        if (render::DrawPngImage(L"effects/arcane-ui/status-pet-distances.png", &source,
+                x, y - 1, 27, 14, 0xFFFFFFFFu, 0xDF) < 0)
+            render::DrawText2_456670(static_cast<std::int16_t>(x + 1), static_cast<std::int16_t>(y),
+                3, 12, 100, column == 0 ? L"移动" : L"射程", 0);
+        DrawAttributeNumber(window.x + 76 + column * kPlayerColumnStep, y, 34,
+            column == 0 ? distances->movement : distances->range);
+    }
+}
 
 // 原型：窗口8；原全局：0x0054E390。
 static std::int32_t DrawPlayerAttributes(WindowInstance& window, std::int32_t value) {
     if ((window.state & 0x8000u) || window.scriptHidden) return WindowRuntime_DrawDefault(window, value);
     // 同层按入队逆序绘制。先登记透明标签和数值，原生底色、外框及按钮仍交给窗口绘制。
-    const bool labels = render::DrawPngImage(L"effects/arcane-ui/status-player-labels.png", nullptr,
-        window.x + 15, window.y + 28, 296, 193, 0xFFFFFFFFu, 0xDF) >= 0;
+    const bool labels = DrawPlayerAttributeLabels(window);
     if (auto* original = window.FindElementById(WindowPlayerAttributesElementId::Element40))
         original->visible = labels ? 0 : 1;
     const bool noLegacyResistance = !labels && tactical::UnifiedAilmentsActive(*window.ownerSession);
@@ -300,10 +337,11 @@ static std::int32_t DrawPlayerAttributes(WindowInstance& window, std::int32_t va
         for(std::size_t index=0;index<life.size();++index)life[index].value=player->values78[index+5];
     }
     DrawResistanceNumbers(session, 0, window.x + 235, window.y + 48, 72, 16, 24);
-    DrawCombatDistances(session, 0, window.x + 18, window.y + 130, 78, 58);
-    DrawCombatNumbers(PlayerCombatAttributes(session), window.x + 76, window.y + 169, 78, 16);
+    DrawPlayerDistances(window);
+    DrawCombatNumbers(PlayerCombatAttributes(session), window.x + 76, window.y + kCombatFirstY,
+        kPlayerColumnStep, kPlayerRowHeight);
     for (int row = 0; row < 3; ++row) {
-        const int y = window.y + 169 + row * 16;
+        const int y = window.y + kCombatFirstY + row * kPlayerRowHeight;
         DrawAttributeNumber(window.x + 235, y, 34, modifiers[row].value);
         DrawAttributeNumber(window.x + 307, y, 34, life[row].value);
     }
