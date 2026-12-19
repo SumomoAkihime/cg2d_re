@@ -6,6 +6,7 @@
 #include "cg/tactical/Arcane.hpp"
 #include "cg/render/PngImage.hpp"
 #include "cg/ui/HitTest.hpp"
+#include "../WindowComponentHost.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
@@ -57,6 +58,9 @@ void WindowRuntime_SetInventoryPages(session::ClientSession& session,
 
 namespace detail {
 
+static constexpr int ArcaneEntryWidth = 60;
+static constexpr int ArcaneEntryHeight = 33;
+
 static bool WindowInventory_ArcaneOpen(session::ClientSession& session)
 {
     const auto* panel = WindowRuntime_States(session)[WindowId_Arcane].window;
@@ -82,7 +86,8 @@ static void WindowInventory_UpdateArcane(WindowInstance& window)
         element->type = WindowElementType_MouseArea;
         element->data.mouse = static_cast<WindowMouseData*>(std::calloc(1, sizeof(WindowMouseData)));
         if (!element->data.mouse) throw std::bad_alloc{};
-        element->width = 48; element->height = 25;
+        element->width = ArcaneEntryWidth;
+        element->height = ArcaneEntryHeight;
         element->seqNo = -1; element->mouseCallback = WindowInventory_Arcane;
         WindowRuntime_UpdateElementOrder(window);
     }
@@ -719,15 +724,33 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
         const bool open = WindowInventory_ArcaneOpen(session);
         const bool pressed = arcaneButton->mouseState == WindowMouseState_Press && WindowDrag_ReadKind(session) == 0;
         const bool hover = arcaneButton->mouseState == WindowMouseState_Hover;
-        // 同一图集依次为普通、悬停、按下、已打开、已打开悬停；字标随底色一次绘制。
+        // 五格按普通、悬停、按下、已打开、已打开悬停排列。
         const int frame = pressed ? 2 : (open ? 3 : 0) + (hover ? 1 : 0);
         const int x = currentWindow->x + arcaneButton->x, y = currentWindow->y + arcaneButton->y;
         const int width = arcaneButton->width, height = arcaneButton->height;
-        const render::PngRectangle source{frame * width, 0, (frame + 1) * width, height};
-        if (render::DrawPngImage(L"effects/arcane-ui/astrolabe-entry-v3.png", &source,
-                x, y, width, height, 0xFFFFFFFFu, 225) < 0) {
-            render::DrawText2_456670(static_cast<std::int16_t>(x + 12), static_cast<std::int16_t>(y + 6),
-                3, 12, 12, L"星盘", 0);
+        struct EntryAtlas { const wchar_t* path; int width; int height; };
+        static constexpr EntryAtlas atlases[] {
+            {L"effects/arcane-ui/astrolabe-entry-v7.png", ArcaneEntryWidth, ArcaneEntryHeight},
+            {L"effects/arcane-ui/astrolabe-entry-v6.png", 52, 31},
+            {L"effects/arcane-ui/astrolabe-entry-v5.png", 52, 27},
+            {L"effects/arcane-ui/astrolabe-entry-v4.png", 48, 25},
+            {L"effects/arcane-ui/astrolabe-entry-v3.png", 48, 25},
+        };
+        // 旧图集也保持原尺寸居中，与装备侧栏同层绘制。
+        bool drawn = false;
+        for (const auto& atlas : atlases) {
+            const render::PngRectangle source{frame * atlas.width, 0, (frame + 1) * atlas.width, atlas.height};
+            const int left = x + (width - atlas.width) / 2;
+            const int top = y + (height - atlas.height) / 2;
+            if (render::DrawPngImage(atlas.path, &source, left, top, atlas.width, atlas.height,
+                    0xFFFFFFFFu, component_detail::LAYER_UI) >= 0) {
+                drawn = true;
+                break;
+            }
+        }
+        if (!drawn) {
+            render::DrawText2_456670(static_cast<std::int16_t>(x + (width - 24) / 2), static_cast<std::int16_t>(y + (height - 12) / 2),
+                component_detail::FONT_LAYER_WINDOW, 12, 12, L"星盘", 0);
         }
     }
     static constexpr std::wstring_view selectionText586B14[] { // 原常量参考：0x00586B14。

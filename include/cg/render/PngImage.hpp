@@ -9,10 +9,10 @@ namespace cg::render {
 struct GraphicDescriptor16;
 // 回路图标使用左上坐标，盘面、背包和拖动图标共用原作七属性图集。
 std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, std::int32_t y,
-    std::int32_t size, std::uint8_t layer, std::uint32_t color = 0xFFFFFFFFu);
+    std::int32_t size, std::uint8_t layer, std::uint32_t color = 0xFFFFFFFFu, bool smooth = false);
 
 std::int32_t DrawArcaneFragmentIcon(std::int32_t school, std::int32_t x, std::int32_t y,
-    std::int32_t size, std::uint8_t layer, std::uint32_t color = 0xFFFFFFFFu);
+    std::int32_t size, std::uint8_t layer, std::uint32_t color = 0xFFFFFFFFu, bool smooth = false);
 // 物品中心坐标，回路与七属性碎片使用独立图标。
 std::int32_t DrawItemIcon(const world::PlayerItemRecord&, std::int32_t x, std::int32_t y,
     std::uint8_t layer, const GraphicDescriptor16* descriptor = nullptr);
