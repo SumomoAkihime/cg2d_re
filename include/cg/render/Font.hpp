@@ -25,13 +25,13 @@ struct FontMetrics {
     std::uint8_t field17; // 原成员偏移：+0x17。
 };
 
-inline constexpr std::int32_t kMaxFontId = 32;
+inline constexpr std::int32_t kMaxFontId = 32; // cgmsv-display.yml 可配置的最大 ID。
 
 // FC01：查询私有字体map；未注册或加载失败时统一回退0号，不插入新条目。
 [[nodiscard]] std::int32_t ResolveFontId(std::int32_t id) noexcept;
 [[nodiscard]] const FontMetrics& GetFontMetrics(std::int32_t id) noexcept;
-// 表现文字就近使用24/28/34/42像素字高；复用当前字体族，不覆盖已注册ID。
-// 派生最多四项；初始化前或资源不足时返回最接近的现有字体，实际尺寸仍查GetFontMetrics。
+// 表现文字就近使用16/24/28/34/42像素字高，派生字体使用配置ID范围以外的内部ID。
+// 初始化前或资源不足时返回最接近的现有字体，实际尺寸仍查GetFontMetrics。
 [[nodiscard]] std::int32_t ResolvePresentationFont(std::int32_t pixelHeight) noexcept;
 // BMUI01：图形标记与文字共用现有128色表，返回0xAARRGGBB。
 [[nodiscard]] std::uint32_t GetTextColor(std::uint8_t color) noexcept;
