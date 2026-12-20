@@ -1796,13 +1796,14 @@ static void ProcessBattleMStatusHeader(
         }
         AppendBattleCast_4392A0(scene, actor, BattleAction_FaceFormation);
         scene->ownerSession->WorldScene().battle.mResultFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
-        const std::int32_t image = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
+        const std::int32_t rawImage = TakeBattleMInteger_438F70(scene);
+        const std::int32_t image = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, rawImage);
         if ((scene->ownerSession->WorldScene().battle.mResultFlags & BattleResultFlag_Success) != 0) {
             scene->ownerSession->WorldScene().battle.mTargetPosition = TakeBattleMInteger_438F70(scene);
         }
         const std::uint32_t effectFlags = scene->ownerSession->WorldScene().battle.mResultFlags;
         const std::int32_t effectPosition = scene->ownerSession->WorldScene().battle.mTargetPosition;
-        const BattleEntryEffectRecord effect {effectPosition, effectFlags, 0, image};
+        const BattleEntryEffectRecord effect {effectPosition, effectFlags, rawImage, image};
         AppendBattleEffect_439400(scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], effect);
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_TransitionRebirthForm);
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetIdlePose);
@@ -2103,7 +2104,8 @@ static void ProcessBattleMMonsterHeader(
             static_cast<void>(input::UnescapeLegacyText_52D150(nameBytes));
             defender->nameC4 = cg::text::FromGbkWide(nameBytes);
         }
-        defender->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
+        const std::int32_t rawBodyAnimeNo = TakeBattleMInteger_438F70(scene);
+        defender->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, rawBodyAnimeNo);
         defender->field1D0 = TakeBattleMInteger_438F70(scene);
         {
             defender->readiness = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
@@ -2118,6 +2120,7 @@ static void ProcessBattleMMonsterHeader(
             defender->barMaximum1C0 = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
         }
         defenderPayload->flagsFDC = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+        defenderPayload->rebirthFormAnimeNo = (defenderPayload->flagsFDC & BattleActorFlag_Rebirth) != 0 ? rawBodyAnimeNo : 0;
         defenderPayload->stateFE0 = 0;
         defender->fields288[3] = 0;
         defender->fields288[2] = 0;
@@ -2609,7 +2612,8 @@ static void ProcessBattleMGmnHeader(
         TakeBattleMString_438FE0(scene, nameBytes, 29);
         created->nameC4 = cg::text::FromGbkWide(nameBytes);
     }
-    created->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
+    const std::int32_t rawBodyAnimeNo = TakeBattleMInteger_438F70(scene);
+    created->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, rawBodyAnimeNo);
     created->field1D0 = TakeBattleMInteger_438F70(scene);
     {
         created->readiness = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
@@ -2624,6 +2628,7 @@ static void ProcessBattleMGmnHeader(
         created->barMaximum1C0 = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
     }
     actorPayload->flagsFDC = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+    actorPayload->rebirthFormAnimeNo = (actorPayload->flagsFDC & BattleActorFlag_Rebirth) != 0 ? rawBodyAnimeNo : 0;
     actorPayload->stateFE0 = 0;
     actorPayload->castPlayIndexFC4 = 0;
     actorPayload->castListIndexFC8 = BattleCastQueueIndex_BeforeFirst;
@@ -2780,7 +2785,8 @@ static void ProcessBattleMRideHeader(
                 TakeBattleMString_438FE0(scene, nameBytes, 29);
                 carrierAction->nameC4 = cg::text::FromGbkWide(nameBytes);
             }
-            carrierAction->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
+            const std::int32_t rawBodyAnimeNo = TakeBattleMInteger_438F70(scene);
+            carrierAction->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, rawBodyAnimeNo);
             carrier->gearImage0C = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
             carrierAction->field1D0 = TakeBattleMInteger_438F70(scene);
             {
@@ -2796,6 +2802,7 @@ static void ProcessBattleMRideHeader(
                 carrierAction->barMaximum1C0 = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
             }
             carrier->flags08 = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+            carrier->rebirthFormAnimeNo = (carrier->flags08 & BattleActorFlag_Rebirth) != 0 ? rawBodyAnimeNo : 0;
             carrierAction->origin_x_offset40 = static_cast<float>(
                 scene->ownerSession->WorldScene().battle.graphicPoints[cg::world::gBattlePointIndices5536FC[firstPosition]][2]);
             carrierAction->origin_y_offset44 = static_cast<float>(
@@ -2847,7 +2854,8 @@ static void ProcessBattleMRideHeader(
             TakeBattleMString_438FE0(scene, nameBytes, 29);
             first->nameC4 = cg::text::FromGbkWide(nameBytes);
         }
-        first->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
+        const std::int32_t firstRawBodyAnimeNo = TakeBattleMInteger_438F70(scene);
+        first->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, firstRawBodyAnimeNo);
         carrier->gearImage0C = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
         first->field1D0 = TakeBattleMInteger_438F70(scene);
         {
@@ -2863,6 +2871,7 @@ static void ProcessBattleMRideHeader(
             first->barMaximum1C0 = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
         }
         firstPayload->flagsFDC = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+        firstPayload->rebirthFormAnimeNo = (firstPayload->flagsFDC & BattleActorFlag_Rebirth) != 0 ? firstRawBodyAnimeNo : 0;
         firstPayload->stateFE0 = 0;
         first->fields288[3] = 0;
         first->fields288[2] = 0;
@@ -2918,7 +2927,8 @@ static void ProcessBattleMRideHeader(
             TakeBattleMString_438FE0(scene, nameBytes, 29);
             second->nameC4 = cg::text::FromGbkWide(nameBytes);
         }
-        second->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, TakeBattleMInteger_438F70(scene));
+        const std::int32_t secondRawBodyAnimeNo = TakeBattleMInteger_438F70(scene);
+        second->imageNo = character_select::ResolveCharacterImageForVersion(*scene->ownerSession, secondRawBodyAnimeNo);
         second->field1D0 = TakeBattleMInteger_438F70(scene);
         {
             second->readiness = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
@@ -2933,6 +2943,7 @@ static void ProcessBattleMRideHeader(
             second->barMaximum1C0 = static_cast<std::int32_t>(TakeBattleMInteger_438F70(scene));
         }
         secondPayload->flagsFDC = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+        secondPayload->rebirthFormAnimeNo = (secondPayload->flagsFDC & BattleActorFlag_Rebirth) != 0 ? secondRawBodyAnimeNo : 0;
         secondPayload->stateFE0 = 0;
         second->fields288[3] = 0;
         second->fields288[2] = 0;
@@ -3138,7 +3149,8 @@ void ParseBattleMRide_4239D0(YobiAction* const action)
             TakeBattleMString_438FE0(action, nameBytes, 29);
             firstActor->nameC4 = cg::text::FromGbkWide(nameBytes);
         }
-        firstActor->imageNo = character_select::ResolveCharacterImageForVersion(*action->ownerSession, TakeBattleMInteger_438F70(action));
+        const std::int32_t firstRawBodyAnimeNo = TakeBattleMInteger_438F70(action);
+        firstActor->imageNo = character_select::ResolveCharacterImageForVersion(*action->ownerSession, firstRawBodyAnimeNo);
         const std::int32_t gearImage = character_select::ResolveCharacterImageForVersion(*action->ownerSession, TakeBattleMInteger_438F70(action));
         firstActor->field1D0 = TakeBattleMInteger_438F70(action);
         {
@@ -3158,6 +3170,7 @@ void ParseBattleMRide_4239D0(YobiAction* const action)
             firstActor->barMaximum1C0 = static_cast<std::int32_t>(value);
         }
         firstPayload->flagsFDC = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(action));
+        firstPayload->rebirthFormAnimeNo = (firstPayload->flagsFDC & BattleActorFlag_Rebirth) != 0 ? firstRawBodyAnimeNo : 0;
         firstPayload->stateFE0 = 0;
         firstActor->fields288[3] = 0;
         firstActor->fields288[2] = 0;
@@ -3213,7 +3226,8 @@ void ParseBattleMRide_4239D0(YobiAction* const action)
             TakeBattleMString_438FE0(action, nameBytes, 29);
             secondActor->nameC4 = cg::text::FromGbkWide(nameBytes);
         }
-        secondActor->imageNo = character_select::ResolveCharacterImageForVersion(*action->ownerSession, TakeBattleMInteger_438F70(action));
+        const std::int32_t secondRawBodyAnimeNo = TakeBattleMInteger_438F70(action);
+        secondActor->imageNo = character_select::ResolveCharacterImageForVersion(*action->ownerSession, secondRawBodyAnimeNo);
         secondActor->field1D0 = TakeBattleMInteger_438F70(action);
         {
             const std::int32_t value = TakeBattleMInteger_438F70(action);
@@ -3232,6 +3246,7 @@ void ParseBattleMRide_4239D0(YobiAction* const action)
             secondActor->barMaximum1C0 = static_cast<std::int32_t>(value);
         }
         secondPayload->flagsFDC = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(action));
+        secondPayload->rebirthFormAnimeNo = (secondPayload->flagsFDC & BattleActorFlag_Rebirth) != 0 ? secondRawBodyAnimeNo : 0;
         secondPayload->stateFE0 = 0;
         secondActor->fields288[3] = 0;
         secondActor->fields288[2] = 0;
@@ -3420,7 +3435,8 @@ void ParseBattleC_438550(session::ClientSession& session)
         // 4384C0内部已反转义；原438673仍独立再次执行。
         input::UnescapeLegacyText_52D150(nameBytes);
         actor->nameC4 = cg::text::FromGbkWide(nameBytes);
-        actor->imageNo = character_select::ResolveCharacterImageForVersion(session, detail::TakeBattleCInteger_438450(battle));
+        const std::int32_t rawBodyAnimeNo = detail::TakeBattleCInteger_438450(battle);
+        actor->imageNo = character_select::ResolveCharacterImageForVersion(session, rawBodyAnimeNo);
         payload->baseImage13AC = character_select::ResolveCharacterImageForVersion(session, detail::TakeBattleCInteger_438450(battle));
         actor->field1D0 = detail::TakeBattleCInteger_438450(battle);
         {
@@ -3575,6 +3591,7 @@ void ParseBattleC_438550(session::ClientSession& session)
             payload->flagsFDC &= ~detail::BattleActorFlag_AgilityUp;
         }
         if ((inputFlags & detail::BattleCharacterFlag_Rebirth) != 0) {
+            payload->rebirthFormAnimeNo = rawBodyAnimeNo;
             if (payload->rebirthEffectType1080 == 0) {
                 if ((inputFlags & detail::BattleCharacterFlag_Earth) != 0) {
                     payload->rebirthEffectType1080 = 1;
@@ -3644,6 +3661,7 @@ void ParseBattleC_438550(session::ClientSession& session)
             }
             const std::uint32_t rebirthFlags = payload->flagsFDC & ~detail::BattleActorFlag_Rebirth;
             payload->rebirthEffectType1080 = 0;
+            payload->rebirthFormAnimeNo = 0;
             payload->flagsFDC = rebirthFlags;
         }
         actor->fields288[3] = 0;

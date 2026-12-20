@@ -804,6 +804,8 @@ std::int32_t CgConnection::Impl::NetworkDispatch_512E40(
     }
     restoreArguments();
 
+    if (yobi::HandleVisualConfigPacket(owner.Owner(), head, this->pointerTable58B614[1])) return 0;
+
     // I为完整S32解析，T为同编号工作区char*；顺序与原108条比较路径一致。
     using I = std::int32_t;
     using T = char*;
@@ -1146,6 +1148,7 @@ void CgConnection::Impl::HandleResponse_508800(cg::network::CgConnection& connec
 platform::ConnectionId CgConnection::Impl::BeginConnect(std::wstring host, std::uint16_t port, bool noDelay)
 {
     Close();
+    yobi::InitializeBattleEffects(owner.Owner(), true);
     try {
         platform::PrepareServerAddressPolicy(host, port);
         this->frameModuloD9F3C8 = 0;

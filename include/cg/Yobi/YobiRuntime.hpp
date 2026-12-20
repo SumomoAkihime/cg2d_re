@@ -26,8 +26,9 @@ namespace cg::yobi {
 
 // 启动时保留 EffectHook 配置，脚本运行时按会话初始化／释放特效表。
 void SetBattleEffectConfiguration(const YAML::Node& config);
-void InitializeBattleEffects(session::ClientSession& session);
+void InitializeBattleEffects(session::ClientSession& session, bool newConnection = false);
 void ShutdownBattleEffects(session::ClientSession& session);
+bool HandleVisualConfigPacket(session::ClientSession& session, std::string_view head, const char* payload);
 
 // 原 x86 YobiAction 的原生 x64 承载；具体布局只由 Yobi runtime 持有。
 // runtime/list 是唯一 owner，场景中的 YobiAction* 均为非拥有观察者。

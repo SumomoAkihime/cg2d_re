@@ -798,7 +798,7 @@ inline constexpr std::uint32_t BattleActorParameterChangeMask = BattleActorFlag_
 struct BattleEntryEffectRecord {
     std::int32_t position; // 原记录+00；命中目标、245特效类型或-1队列哨兵。
     std::uint32_t flags; // 原记录+04，保持完整W32标志。
-    std::int32_t position3; // 原记录+08；数值/附加图号，245用作寿命输入。
+    std::int32_t position3; // 原记录+08；数值/附加图号，245用作寿命输入；REB保存版本映射前的形态动画号。
     std::int32_t position4; // 原记录+0C；图号/附加值，三字段4393A0不写此字段。
 };
 
@@ -810,9 +810,11 @@ struct BattleRideCarrierPayload {
     std::uint32_t flags08; // 原成员偏移：+0x08。 42912D写M整数、414820恢复FDC；4239D0/RID不写此字段。
     std::int32_t gearImage0C; // 原成员偏移：+0x0C。 428FEC/42933E写51B740结果，恢复时严格>0才建主装备。
     std::array<std::uint8_t, 8> bytes10; // 原+10..17；仅见清零，未见独立业务读取，不解释为指针。
+    std::int32_t rebirthFormAnimeNo; // 原始形态动画号快照，骑乘临时载体返回时同步给角色。
 };
 
-static_assert(sizeof(BattleRideCarrierPayload) == 2 * sizeof(YobiAction*) + 16);
+static_assert(offsetof(BattleRideCarrierPayload, rebirthFormAnimeNo) == 2 * sizeof(YobiAction*) + 16);
+static_assert(sizeof(BattleRideCarrierPayload) == 3 * sizeof(YobiAction*) + 16);
 
 // E01：SKL 归一化前的技能标识，供原生特效使用，随战斗载荷复制／清理。
 struct BattleSkillMeta {
@@ -897,6 +899,7 @@ struct BattleActorPayload {
     std::int32_t statusEffectImageIndex13E0; // 原+13E0；扩展技能2019按S32查54D4C0，变体数见CG_BATTLE_EXT_SKILL_2019_IMAGE_COUNT。
     std::int32_t image13E4; // 原成员偏移：+0x13E4。 427470技能链生产图号；41CD00的type43从重取的源载荷读取。
     BattleSkillMeta skillMeta; // E01：本机具名扩展，分配及完整克隆统一按 sizeof(BattleActorPayload)。
+    std::int32_t rebirthFormAnimeNo; // REB原始身体动画号；保存进场形态供退场效果按原始动画号匹配。
 };
 
 static_assert(sizeof(BattleEntryEffectRecord) == 16);

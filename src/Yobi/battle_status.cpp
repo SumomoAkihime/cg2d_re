@@ -9,6 +9,7 @@
 #include "battle_attachment.hpp"
 #include "battle_display.hpp"
 #include "battle_effect.hpp"
+#include "battle_skill_effect.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "../world/BattleState.hpp"
@@ -448,7 +449,8 @@ void UpdateBattleAction163_4113A0(YobiAction* const action)
             const std::int32_t effectIndex = payload->effectRunningC9C;
             payload->valueFD4 = BattleRebirthEnterPhase_FadeAndWaitTransition;
             YobiAction* const effect = NewBattleTransitionEffect_419C10(action,
-                kRebirthEnterImages[payload->effects1C[effectIndex].position][side]);
+                ResolveRebirthTransitionImage(*action, payload->effects1C[effectIndex].position3, true,
+                    kRebirthEnterImages[payload->effects1C[effectIndex].position][side]));
             payload->rebirthEffect106C = effect;
             if (effect != nullptr) {
                 SetYobiActionMixFlagsOverrideMask(effect, render::GraphicMixFlag_OriginalPalette);
@@ -482,6 +484,7 @@ void UpdateBattleAction163_4113A0(YobiAction* const action)
                     SetYobiActionField30F(action, 255);
                     reinterpret_cast<unsigned char*>(&action->drawMode.color)[3] = 255;
                     payload->flagsFDC |= BattleActorFlag_Rebirth;
+                    payload->rebirthFormAnimeNo = payload->effects1C[payload->effectRunningC9C].position3;
                     static_cast<void>(PlayFrame_517DA0(action, AnimationPlayback_Loop));
                 } else {
                     SetYobiActionField30F(action, static_cast<std::uint8_t>(alpha - 7));
@@ -549,6 +552,7 @@ void UpdateBattleAction163_4113A0(YobiAction* const action)
             SetYobiActionField30F(action, 255);
             action->flags = flags;
             payload->flagsFDC |= BattleActorFlag_Rebirth;
+            payload->rebirthFormAnimeNo = payload->effects1C[payload->effectRunningC9C].position3;
             action->characterAction = CharacterAnimation_Stand;
             static_cast<void>(PlayFrame_517DA0(action, AnimationPlayback_Loop));
             static_cast<void>(AdvanceBattleEffect_439470(action));
@@ -594,6 +598,12 @@ void UpdateBattleAction163_4113A0(YobiAction* const action)
         }
     } else if (payload->valueFD4 == BattleRebirthExitPhase_PrepareFadeIn) {
         const std::int8_t initialType = payload->rebirthEffectType1080;
+        const std::int32_t direction = action->direction;
+        const bool side = direction < YobiDirection_DownLeft && static_cast<std::uint32_t>(direction) > static_cast<std::uint32_t>(YobiDirection_UpRight);
+        const std::int32_t originalTransitionImage = initialType > 0
+            ? kRebirthExitImages4118BF[initialType - 1][side] : 0;
+        const std::int32_t transitionImage = ResolveRebirthTransitionImage(
+            *action, payload->rebirthFormAnimeNo, false, originalTransitionImage);
         if (initialType > 0) {
             static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, kRebirthExitSounds411901[initialType - 1], action->x));
         }
@@ -609,22 +619,20 @@ void UpdateBattleAction163_4113A0(YobiAction* const action)
             }
             slot = nullptr;
         }
-        const std::int32_t direction = action->direction;
-        const bool side = direction < YobiDirection_DownLeft && static_cast<std::uint32_t>(direction) > static_cast<std::uint32_t>(YobiDirection_UpRight);
         const std::int32_t imageNo = payload->effects1C[payload->effectRunningC9C].position4;
         SetYobiActionField308(action, static_cast<std::int32_t>(YobiColorChannelFlag_Alpha));
         action->imageNo = imageNo;
         SetYobiActionField30F(action, 0);
         SetYobiActionMixFlagsOverrideMask(action, render::GraphicMixFlag_None);
         payload->flagsFDC &= ~BattleActorFlag_Rebirth;
+        payload->rebirthFormAnimeNo = 0;
         static_cast<void>(PlayFrame_517DA0(action, AnimationPlayback_StopAtEnd));
         if (render::HasLegacy3DDevice_44B610() == 0) {
             action->flags |= YobiActionFlag_SkipDrawWhenParityOne;
         }
-        const std::int8_t currentType = payload->rebirthEffectType1080;
-        if (currentType > 0) {
+        if (transitionImage != 0) {
             payload->rebirthEffect106C = NewBattleTransitionEffect_419C10(
-                action, kRebirthExitImages4118BF[currentType - 1][side]);
+                action, transitionImage);
         }
         YobiAction* const effect = payload->rebirthEffect106C;
         if (effect != nullptr) {
@@ -667,6 +675,12 @@ void UpdateBattleAction164_411A50(YobiAction* const action)
         return;
     }
     const std::int8_t initialType = payload->rebirthEffectType1080;
+    const std::int32_t direction = action->direction;
+    const bool side = direction < YobiDirection_DownLeft && static_cast<std::uint32_t>(direction) > static_cast<std::uint32_t>(YobiDirection_UpRight);
+    const std::int32_t originalTransitionImage = initialType > 0
+        ? kRebirthExitImages4118BF[initialType - 1][side] : 0;
+    const std::int32_t transitionImage = ResolveRebirthTransitionImage(
+        *action, payload->rebirthFormAnimeNo, false, originalTransitionImage);
     if (initialType > 0) {
         static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, kRebirthExitSounds411901[initialType - 1], action->x));
     }
@@ -682,23 +696,21 @@ void UpdateBattleAction164_411A50(YobiAction* const action)
         }
         slot = nullptr;
     }
-    const std::int32_t direction = action->direction;
-    const bool side = direction < YobiDirection_DownLeft && static_cast<std::uint32_t>(direction) > static_cast<std::uint32_t>(YobiDirection_UpRight);
     const std::int32_t imageNo = payload->baseImage13AC;
     SetYobiActionField308(action, static_cast<std::int32_t>(YobiColorChannelFlag_Alpha));
     action->imageNo = imageNo;
     SetYobiActionField30F(action, 0);
     SetYobiActionMixFlagsOverrideMask(action, render::GraphicMixFlag_None);
     payload->flagsFDC &= ~BattleActorFlag_Rebirth;
+    payload->rebirthFormAnimeNo = 0;
     payload->appearanceOverrideActive13B0 = 0;
     static_cast<void>(PlayFrame_517DA0(action, AnimationPlayback_StopAtEnd));
     if (render::HasLegacy3DDevice_44B610() == 0) {
         action->flags |= YobiActionFlag_SkipDrawWhenParityOne;
     }
-    const std::int8_t currentType = payload->rebirthEffectType1080;
-    if (currentType > 0) {
+    if (transitionImage != 0) {
         payload->rebirthEffect106C = NewBattleTransitionEffect_419C10(
-            action, kRebirthExitImages4118BF[currentType - 1][side]);
+            action, transitionImage);
     }
     YobiAction* const effect = payload->rebirthEffect106C;
     if (effect != nullptr) {

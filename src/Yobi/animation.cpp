@@ -1,4 +1,5 @@
 #include "animation.hpp"
+#include "battle_skill_effect.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "map_actor.hpp"
@@ -37,7 +38,9 @@ void GetYobiAttachmentCoordinate(
 {
     std::int16_t coordinateX;
     std::int16_t coordinateY;
-    render::ReadGraphicCoordinate(action->graphicIndex, coordinateX, coordinateY);
+    if (!ReadServerAnimeAnchor(*action, coordinateX, coordinateY)) {
+        render::ReadGraphicCoordinate(action->graphicIndex, coordinateX, coordinateY);
+    }
     x = applyFlip && (action->drawMode.mixFlags & render::GraphicMixFlag_FlipX) != 0
         ? -static_cast<std::int32_t>(coordinateX) : coordinateX;
     y = coordinateY;
@@ -153,7 +156,11 @@ static bool ApplyYobiAnimeFrame(
     const std::uint32_t frameIndex = action->frameIndex;
     action->frameX = frames[frameIndex].x;
     action->frameY = frames[frameIndex].y;
-    if (coordinates != nullptr && coordinateIndex < animation.coordinateCount) {
+    std::int16_t anchorX = 0, anchorY = 0;
+    if (ReadServerAnimeAnchor(*action, anchorX, anchorY)) {
+        action->frameX += anchorX;
+        action->frameY += anchorY;
+    } else if (coordinates != nullptr && coordinateIndex < animation.coordinateCount) {
         const std::int32_t coordinateX = coordinates[coordinateIndex].x;
         const std::int32_t frameX = action->frameX;
         const std::int32_t x = frameX + coordinateX;

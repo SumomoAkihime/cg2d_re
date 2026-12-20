@@ -242,6 +242,7 @@ void UpdateBattleAction224_414050(YobiAction* const action)
             const std::uint32_t restoredFlags = carrier->flags08;
             payload->stateFE0 = 0;
             payload->flagsFDC = restoredFlags;
+            payload->rebirthFormAnimeNo = carrier->rebirthFormAnimeNo;
             action->origin_x_offset40 = effect->origin_x_offset40;
             action->origin_y_offset44 = effect->origin_y_offset44;
             const std::int32_t x = static_cast<std::int32_t>(action->origin_x_offset40);
