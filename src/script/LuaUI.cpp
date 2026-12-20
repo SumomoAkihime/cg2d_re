@@ -1039,6 +1039,10 @@ static void LuaApplyExistingWindowParam(lua_State* L, int index, LuaWindow* wind
         if (auto ext = GetExtWindowById(GetLuaConnection(L).Owner(), window->window.id))
             ext->dragMove = LuaGetIntField(L, index, "dragMove", ext->dragMove);
     }
+    if (LuaHasField(L, index, "nativeFrame")) {
+        if (auto ext = GetExtWindowById(GetLuaConnection(L).Owner(), window->window.id))
+            ext->nativeFrame = LuaGetBoolField(L, index, "nativeFrame", ext->nativeFrame);
+    }
     LuaApplyWindowCallbacks(L, index, window);
 }
 
@@ -2107,6 +2111,7 @@ LuaFunction(WinMgr_newWindow) {
     LuaApplyNewWindowParam(L, 1, window);
     WindowExOpen(windowBase);
     windowBase->dragMove = LuaGetIntField(L, 1, "dragMove", 0);
+    windowBase->nativeFrame = LuaGetBoolField(L, 1, "nativeFrame", false);
     lua_pushinteger(L, 0);
     PushWindowRef(L, window->ref());
     return 2;

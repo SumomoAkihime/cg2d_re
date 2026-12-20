@@ -54,7 +54,7 @@ void RebuildRenderer_466B80(session::ClientSession& session)
     }
     const std::int32_t sceneType = session.WorldScene().sceneType;
     if (sceneType == 10) {
-        cg::render::gGraphicQueue.count = 0;
+        ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         static_cast<void>(ResetGraphicCache_456D30());
         static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
@@ -67,7 +67,7 @@ void RebuildRenderer_466B80(session::ClientSession& session)
         DrawAllQueued_520DD0(session);
         static_cast<void>(CopyBackToTemp());
         gRenderQueueMode103CF10 = previousQueueMode;
-        cg::render::gGraphicQueue.count = 0;
+        ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         static_cast<void>(ResetGraphicCache_456D30());
         platform::gLastRenderDt = static_cast<double>(platform::ReadTickCount64());

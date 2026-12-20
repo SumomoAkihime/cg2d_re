@@ -39,7 +39,7 @@ std::int32_t InitLoading_457B10(network::CgConnection& connection)
             static_cast<void>(ShutdownClient_457A40());
             return 0;
         }
-        cg::render::gGraphicQueue.count = 0;
+        render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
         static_cast<void>(render::ResetGraphicCache_456D30());
         if ((static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(connection.Owner())) & 3u) != 0

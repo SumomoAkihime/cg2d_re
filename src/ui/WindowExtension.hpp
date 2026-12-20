@@ -22,6 +22,7 @@ struct WindowExtension {
     WindowInstance window{};
     detail::WindowState state{};
     int dragMove = 0;
+    bool nativeFrame = false;
     bool dragMoving = false;
     int dragMoveLastX = 0;
     int dragMoveLastY = 0;
