@@ -752,6 +752,14 @@ struct GatherWindowRuntimeState {
 
 // 制作窗的选择、请求、阶段与两类结果；保留查询索引和实际请求索引的独立身份。
 struct CraftWindowRuntimeState {
+    // 自动制作只在收到当前轮的制造结果后预约下一轮。
+    enum class AutoPhase : std::uint8_t { Off, Preparing, AwaitingResult, NextRound };
+    AutoPhase autoPhase = AutoPhase::Off;
+    bool recipeWindow = false; // 打开的窗口是否来自普通配方，用于原生制造按钮的显示。
+    std::int32_t autoExtraItemId = -1; // 开启时选中的附加材料；后续轮次按道具 ID 和等级重新选择。
+    std::int32_t autoExtraItemLevel = 0;
+    std::uint64_t recipeRequestConnection = 0; // JgO 无请求编号；按连接跟踪已发送的制造请求。
+    std::uint32_t pendingRecipeResults = 0;
     std::uint8_t lookupSkillPair = 0; // 原0xD67AD8，按S8解释。
     std::int32_t lookupRecipe = -1; // 原0x5846BC。
     std::int32_t petAssistActive = 0; // 原0xD67B00，非地址。

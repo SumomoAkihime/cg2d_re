@@ -3,6 +3,7 @@
 #include "cg/core/LegacyNoOp.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/resource/GraphicInfo.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
@@ -10,6 +11,8 @@
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/WorldMapState.hpp"
+
+#include <algorithm>
 
 namespace cg::ui {
 
@@ -46,9 +49,22 @@ enum class WindowCraftElementId : ElementId {
     HandleInventory = 29,
     Element30 = 30,
     HandleSideArea = 31,
+    ButtonAutoCraft = 32,
 };
 
 namespace detail {
+
+using AutoCraftPhase = CraftWindowRuntimeState::AutoPhase;
+
+// 原生执行按钮位于相同的 x，自动按钮在其上方留 4 像素空隙。
+static constexpr std::int16_t kAutoCraftButtonX = 21;
+static constexpr std::int16_t kAutoCraftButtonY = 188;
+static constexpr std::int16_t kAutoCraftButtonWidth = 49;
+static constexpr std::int16_t kAutoCraftButtonHeight = 17;
+static constexpr std::int32_t kAutoButtonNormalMapNo = 60077;
+static constexpr std::int32_t kAutoButtonActiveMapNo = 60078;
+static constexpr std::int32_t kAutoButtonHoverMapNo = 60079;
+static constexpr std::uint64_t kAutoCraftReplyTimeoutMs = 30000;
 
 // 控件载荷、窗口状态、组件表与原型。
 
@@ -133,6 +149,7 @@ static std::int32_t WindowCraft_ButtonExecute(WindowInstance& callbackWindow, El
 
 // 原函数：0x00482FA0。
 static std::int32_t WindowCraft_ButtonContinue(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 续作，初始化后独立重读模式5。
+static std::int32_t WindowCraft_ButtonAutoCraft(WindowInstance& window, ElementId id, std::int32_t state);
 
 // 原函数：0x004830B0。
 static std::int32_t WindowCraft_ButtonClose(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 底部关闭，点击仍返回0。
@@ -225,7 +242,7 @@ static std::int32_t gWindowAnimationImage5620D8 = 0x1AF16; // 原全局：0x0056
 
 static std::int32_t gWindowAnimationImage5620DC = 0x1AF16; // 原全局：0x005620DC。
 
-static WindowElementPrototype gWindowElements5620E0[31] { // 原全局：0x005620E0。
+static WindowElementPrototype gWindowElements5620E0[] { // 原全局：0x005620E0。
     {WindowElementType_EventArea, 0, 0, 330, 110, 1, {.unusedValue = 0}, &WindowCraft_DrawInvalidEngravingNotice, -1, static_cast<ElementId>(WindowCraftElementId::DrawInvalidEngravingNotice)},
     {WindowElementType_EventArea, 0, 0, 330, 110, 1, {.unusedValue = 0}, &WindowCraft_DrawEmptyEngravingNotice, -1, static_cast<ElementId>(WindowCraftElementId::DrawEmptyEngravingNotice)},
     {WindowElementType_Graphic, 543, 8, 11, 11, 1, {.graphic = &gWindowGraphic561FE0}, &WindowCraft_ButtonCloseIcon, -1, static_cast<ElementId>(WindowCraftElementId::ButtonCloseIcon)},
@@ -257,10 +274,13 @@ static WindowElementPrototype gWindowElements5620E0[31] { // 原全局：0x00562
     {WindowElementType_EventArea, 307, 28, 248, 204, 1, {.unusedValue = 0}, &WindowCraft_HandleInventory, -1, static_cast<ElementId>(WindowCraftElementId::HandleInventory)},
     {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gWindowGraphic561FF8}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowCraftElementId::Element30)},
     {WindowElementType_EventArea, 566, 5, 18, 79, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowCraftElementId::HandleSideArea)},
+    {WindowElementType_EventArea, kAutoCraftButtonX, kAutoCraftButtonY, kAutoCraftButtonWidth, kAutoCraftButtonHeight,
+        0, {.unusedValue = 0}, &WindowCraft_ButtonAutoCraft, -1, static_cast<ElementId>(WindowCraftElementId::ButtonAutoCraft)},
 };
 
 // 原型：窗口11；原全局：0x0054E450。
-WindowPrototype gWindowPrototypeCraft {0, 4, 37, 102, 563, 239, 0x80010101u, 31, gWindowElements5620E0, &WindowCraft_Update, &WindowCraft_Draw, &WindowCraft_Release}; // 11: 54E450
+WindowPrototype gWindowPrototypeCraft {0, 4, 37, 102, 563, 239, 0x80010101u,
+    static_cast<std::int32_t>(std::size(gWindowElements5620E0)), gWindowElements5620E0, &WindowCraft_Update, &WindowCraft_Draw, &WindowCraft_Release}; // 11: 54E450
 
 // 窗口函数实现。
 
@@ -1394,6 +1414,196 @@ static void WindowCraft_ReleaseMaterialSlot(
     craft.itemMarks[source] = 1;
 }
 
+static bool WindowCraft_AutoButtonGraphicsAvailable()
+{
+    const auto available = [](const std::int32_t imageNo) {
+        std::int32_t graphicIndex = 0;
+        resource::GetGraphicMapNoIndex(imageNo, &graphicIndex);
+        return graphicIndex != 0;
+    };
+    return available(kAutoButtonNormalMapNo) && available(kAutoButtonActiveMapNo)
+        && available(kAutoButtonHoverMapNo);
+}
+
+static bool WindowCraft_AutoCraftAvailable(WindowInstance& window)
+{
+    auto& session = *window.ownerSession;
+    return session.UiFrame().native.craft.recipeWindow && (window.state & 0x8000u) == 0
+        && session.WorldScene().sceneType == 9 && session.WorldScene().player && !session.Disconnected()
+        && session.Connection().Active() && session.Connection().GameplaySettings().craftAutoEnabled
+        && WindowCraft_AutoButtonGraphicsAvailable();
+}
+
+static bool WindowCraft_RecipeRequestPending(session::ClientSession& session)
+{
+    const auto& craft = session.UiFrame().native.craft;
+    return craft.recipeRequestConnection == session.Connection().Id() && craft.pendingRecipeResults != 0;
+}
+
+static const world::SkillRecipeRecord* WindowCraft_AutoRecipe(session::ClientSession& session)
+{
+    const auto& craft = session.UiFrame().native.craft;
+    const auto& skills = session.WorldScene().playerSkills.skills;
+    if (craft.skillIndex < 0 || craft.skillIndex >= static_cast<std::int32_t>(skills.size())) return nullptr;
+    const auto& recipes = skills[craft.skillIndex].recipes8E8;
+    if (craft.recipeIndex < 0 || craft.recipeIndex >= static_cast<std::int32_t>(recipes.size())) return nullptr;
+    const auto& recipe = recipes[craft.recipeIndex];
+    return recipe.itemId >= 0 && recipe.itemId == craft.recipeId ? &recipe : nullptr;
+}
+
+static std::int32_t WindowCraft_RecipeCost(session::ClientSession& session)
+{
+    const auto& craft = session.UiFrame().native.craft;
+    const auto& skill = session.WorldScene().playerSkills.skills[craft.skillIndex];
+    return skill.recipes8E8[craft.recipeIndex].value04 * skill.fpReduce / 100;
+}
+
+static void WindowCraft_StopAutoCraft(session::ClientSession& session, const wchar_t* reason = nullptr)
+{
+    auto& craft = session.UiFrame().native.craft;
+    craft.autoPhase = AutoCraftPhase::Off;
+    if (reason) world::AppendChatMessage_44B050(session, reason, 4, 0);
+}
+
+// 按配方材料顺序预选当前页的背包槽。完整匹配后才替换原选择。
+static bool WindowCraft_FillAutoMaterials(
+    WindowInstance& window, const world::SkillRecipeRecord& recipe, const bool initializeWindow)
+{
+    auto& session = *window.ownerSession;
+    auto& native = session.UiFrame().native;
+    auto& craft = native.craft;
+    const auto& inventory = session.WorldScene().playerItems;
+    const auto* const marks = reinterpret_cast<const unsigned char*>(native.inventory.slotUseCounts.data());
+    const auto skillId = session.WorldScene().playerSkills.skills[craft.skillIndex].skillId;
+    std::array<std::int32_t, 6> slots;
+    slots.fill(-1);
+    const auto select = [&](const std::int32_t id, const std::int32_t quantity, const bool extra) {
+        for (std::int32_t slot = 8; slot < 28; ++slot) {
+            const auto& item = inventory[slot];
+            if (!item.used || !item.hasDescription || item.itemId != id
+                || marks[slot] > craft.itemMarks[slot]
+                || std::find(slots.begin(), slots.end(), slot) != slots.end()) continue;
+            const bool special = skillId != 215 && skillId != 216
+                && WindowCraft_ClassifySpecialMaterial(item.itemType, skillId) != 0;
+            const auto count = item.count == 0 ? 1 : item.count;
+            if (special == extra && count >= quantity
+                && (!extra || item.level == craft.autoExtraItemLevel)) return slot;
+        }
+        return -1;
+    };
+    for (std::size_t material = 0; material < recipe.items6C.size(); ++material) {
+        const auto& required = recipe.items6C[material];
+        if (required.itemId < 0) continue;
+        slots[material] = select(required.itemId, required.count, false);
+        if (slots[material] < 0) return false;
+    }
+    if (craft.autoExtraItemId >= 0) {
+        slots.back() = select(craft.autoExtraItemId, 1, true);
+        if (slots.back() < 0) return false;
+    }
+
+    if (initializeWindow) {
+        WindowCraft_InitializeRecipe(session, &window);
+    } else {
+        for (std::int32_t slot = 0; slot < static_cast<std::int32_t>(slots.size()); ++slot) {
+            WindowCraft_ReleaseMaterials(session, slot);
+        }
+    }
+    for (std::size_t material = 0; material < slots.size(); ++material) {
+        if (slots[material] < 0) continue;
+        const auto index = material < recipe.items6C.size() ? static_cast<std::int32_t>(material) : -1;
+        if (index >= 0) native.material.materialValues[material] = 1;
+        WindowCraft_ReleaseMaterialSlot(session, static_cast<std::int32_t>(material), slots[material], index);
+    }
+    return true;
+}
+
+static bool WindowCraft_StartAutoRound(WindowInstance& window)
+{
+    auto& session = *window.ownerSession;
+    auto& craft = session.UiFrame().native.craft;
+    const auto* const recipe = WindowCraft_AutoRecipe(session);
+    if (!recipe || !session.WorldScene().player) {
+        WindowCraft_StopAutoCraft(session, L"自动制作已停止：配方已变更。");
+        return false;
+    }
+    if (session.WorldScene().player->fp < WindowCraft_RecipeCost(session)) {
+        WindowCraft_StopAutoCraft(session, L"自动制作已停止：魔力不足。");
+        return false;
+    }
+    if (!WindowCraft_FillAutoMaterials(window, *recipe, true)) {
+        WindowCraft_StopAutoCraft(session, L"自动制作已停止：材料不足。");
+        return false;
+    }
+    craft.autoPhase = AutoCraftPhase::Preparing;
+    WindowCraft_WaitCraft(session, &window);
+    return true;
+}
+
+static bool WindowCraft_AutoMaterialsStillValid(
+    session::ClientSession& session, const world::SkillRecipeRecord& recipe)
+{
+    const auto& craft = session.UiFrame().native.craft;
+    const auto& inventory = session.WorldScene().playerItems;
+    for (std::size_t material = 0; material < recipe.items6C.size(); ++material) {
+        const auto& required = recipe.items6C[material];
+        if (required.itemId < 0) continue;
+        const auto slot = craft.selectedSlots[material];
+        if (slot < 0 || slot >= 20) return false;
+        const auto& item = inventory[slot + 8];
+        if (!item.used || !item.hasDescription || item.itemId != required.itemId
+            || (item.count == 0 ? 1 : item.count) < required.count) return false;
+    }
+    if (craft.autoExtraItemId >= 0) {
+        const auto slot = craft.selectedSlots.back();
+        if (slot < 0 || slot >= 20) return false;
+        const auto& item = inventory[slot + 8];
+        return item.used && item.hasDescription && item.itemId == craft.autoExtraItemId
+            && item.level == craft.autoExtraItemLevel;
+    }
+    return true;
+}
+
+static std::int32_t WindowCraft_ButtonAutoCraft(WindowInstance& window, const ElementId, const std::int32_t state)
+{
+    auto& session = *window.ownerSession;
+    auto& uiFrame = session.UiFrame();
+    auto& craft = uiFrame.native.craft;
+    if (!WindowCraft_AutoCraftAvailable(window)) return 0;
+    const bool active = craft.autoPhase != AutoCraftPhase::Off;
+    if ((state & MouseFlag_Hover) != 0) {
+        uiFrame.hoverText = active ? L"停止自动制作。" : L"开始自动制作。";
+    }
+    if ((state & MouseFlag_LDownEvent) == 0) return 0;
+    if (active) {
+        if (craft.autoPhase == AutoCraftPhase::Preparing && craft.selectionMode == 1) {
+            if (WindowCraft_AutoRecipe(session)) {
+                WindowCraft_InitializeRecipe(session, &window);
+            } else {
+                window.state |= 0x8000u;
+            }
+        }
+        WindowCraft_StopAutoCraft(session);
+    } else {
+        const auto* const next = window.FindElementById(WindowCraftElementId::ButtonContinue);
+        const bool resultShown = craft.selectionMode == 2 && next && next->visible;
+        if ((craft.selectionMode != 0 && !resultShown) || WindowCraft_RecipeRequestPending(session)) return 1;
+        craft.autoExtraItemId = -1;
+        for (std::size_t i = 0; i < craft.selectedSlots.size(); ++i) {
+            const auto slot = craft.selectedSlots[i];
+            if (slot < 0 || slot >= 20 || craft.materialIndices[i] >= 0) continue;
+            const auto& item = session.WorldScene().playerItems[slot + 8];
+            if (!item.used) continue;
+            craft.autoExtraItemId = item.itemId;
+            craft.autoExtraItemLevel = item.level;
+            break;
+        }
+        if (!WindowCraft_StartAutoRound(window)) return 1;
+    }
+    static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
+    return 1;
+}
+
 // 原函数：0x004880D0。
 static std::int32_t WindowCraft_ReadRequiredSkillLevel(session::ClientSession& session, const std::int32_t skillId, const std::int32_t extraLevel)
 {
@@ -1610,11 +1820,8 @@ static std::int32_t WindowCraft_ButtonExecute(WindowInstance& callbackWindow, co
     auto* const graphic = element->data.graphic;
     std::int32_t consumed = 0;
     bool enabled = false;
-    const auto recipeCost = [&craft, &callbackWindow] {
-        const std::int32_t skill = craft.skillIndex;
-        const std::int32_t recipe = craft.recipeIndex;
-        const auto* const record = &callbackWindow.ownerSession->WorldScene().playerSkills.skills[skill];
-        return record->recipes8E8[recipe].value04 * record->fpReduce / 100;
+    const auto recipeCost = [&callbackWindow] {
+        return WindowCraft_RecipeCost(*callbackWindow.ownerSession);
     };
     switch (std::bit_cast<std::int8_t>(craft.selectionMode)) {
     case 0:
@@ -1757,7 +1964,8 @@ static std::int32_t WindowCraft_ButtonExecute(WindowInstance& callbackWindow, co
             uiFrame.hoverText = kWindow12NoFp5864F0;
         }
     }
-    if (craft.selectionMode == 0 && (state & MouseFlag_LDownEvent) != 0) {
+    if (craft.selectionMode == 0 && craft.autoPhase == AutoCraftPhase::Off
+        && (state & MouseFlag_LDownEvent) != 0) {
         if (enabled) {
             static_cast<void>(WindowCraft_WaitCraft(*callbackWindow.ownerSession, currentWindow));
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
@@ -2867,6 +3075,8 @@ static std::int32_t WindowCraft_Update(WindowInstance& callbackWindow, const std
         craft.selectedItem = -1;
         craft.selectionImages.fill(-1);
         const std::uint8_t mode = craft.selectionMode;
+        craft.recipeWindow = mode == 0;
+        craft.autoPhase = AutoCraftPhase::Off;
         craft.selectedImage = -1;
         craft.selectedCount = -1;
         initializeMode(mode);
@@ -2901,6 +3111,43 @@ static std::int32_t WindowCraft_Update(WindowInstance& callbackWindow, const std
     if (WindowProfile_CheckDistance(*callbackWindow.ownerSession, 1, 1) != 0) {
         WindowRuntime_States(*callbackWindow.ownerSession)[WindowId_Craft].window->state |= 0x8000u;
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 57, 320));
+    }
+    auto& session = *callbackWindow.ownerSession;
+    const bool autoAvailable = WindowCraft_AutoCraftAvailable(callbackWindow);
+    if (auto* const button = currentWindow->FindElementById(WindowCraftElementId::ButtonAutoCraft)) {
+        button->visible = autoAvailable;
+    }
+    if (!autoAvailable) {
+        const bool unsentRound = craft.autoPhase == AutoCraftPhase::Preparing && craft.selectionMode == 1;
+        WindowCraft_StopAutoCraft(session);
+        if (unsentRound) {
+            if ((currentWindow->state & 0x8000u) != 0 || !WindowCraft_AutoRecipe(session)) {
+                currentWindow->state |= 0x8000u;
+                return 1;
+            }
+            initializeMode(0);
+        }
+    } else if (craft.autoPhase == AutoCraftPhase::NextRound) {
+        static_cast<void>(WindowCraft_StartAutoRound(callbackWindow));
+    } else if (craft.autoPhase == AutoCraftPhase::AwaitingResult && craft.deadline <= platform::ReadTickCount64()) {
+        WindowCraft_StopAutoCraft(session, L"自动制作已停止：未收到制作结果。");
+    }
+    if (craft.autoPhase == AutoCraftPhase::Preparing) {
+        const auto* const recipe = WindowCraft_AutoRecipe(session);
+        if (craft.selectionMode != 1 || !recipe) {
+            WindowCraft_StopAutoCraft(session, L"自动制作已停止：配方已变更。");
+            if (craft.selectionMode == 1) {
+                currentWindow->state |= 0x8000u;
+                return 1;
+            }
+        } else if (session.WorldScene().player->fp < WindowCraft_RecipeCost(session)) {
+            initializeMode(0);
+            WindowCraft_StopAutoCraft(session, L"自动制作已停止：魔力不足。");
+        } else if (!WindowCraft_AutoMaterialsStillValid(session, *recipe)
+            && !WindowCraft_FillAutoMaterials(callbackWindow, *recipe, false)) {
+            initializeMode(0);
+            WindowCraft_StopAutoCraft(session, L"自动制作已停止：材料不足。");
+        }
     }
     bool matchingCrystal = false;
     bool petAvailable = false;
@@ -3012,7 +3259,7 @@ static std::int32_t WindowCraft_Update(WindowInstance& callbackWindow, const std
             }
             skill = craft.skillIndex;
         }
-        static_cast<void>(callbackWindow.ownerSession->Connection().SendSkillUseRequest(skill + offset, request, target, requestText));
+        return callbackWindow.ownerSession->Connection().SendSkillUseRequest(skill + offset, request, target, requestText);
     };
     bool hideControls = false;
     if (craft.selectionMode == 1 && expired()) {
@@ -3034,8 +3281,25 @@ static std::int32_t WindowCraft_Update(WindowInstance& callbackWindow, const std
             }
         }
         cg::core::NullSub_509080();
-        sendRequest(true, false);
-        craft.selectionMode = 2;
+        const auto connection = session.Connection().Id();
+        const auto sent = sendRequest(true, false);
+        if (sent == network::SendResult::Queued && connection == session.Connection().Id()) {
+            if (craft.recipeRequestConnection != connection) {
+                craft.recipeRequestConnection = connection;
+                craft.pendingRecipeResults = 0;
+            }
+            ++craft.pendingRecipeResults;
+            if (craft.autoPhase == AutoCraftPhase::Preparing) {
+                craft.autoPhase = AutoCraftPhase::AwaitingResult;
+                craft.deadline = platform::ReadTickCount64() + kAutoCraftReplyTimeoutMs;
+            }
+            craft.selectionMode = 2;
+        } else if (craft.autoPhase == AutoCraftPhase::Preparing) {
+            initializeMode(0);
+            WindowCraft_StopAutoCraft(session, L"自动制作已停止：制作请求发送失败。");
+        } else {
+            craft.selectionMode = 2;
+        }
         hideControls = true;
     } else if (craft.selectionMode == 4 && expired()) {
         if (callbackWindow.ownerSession->WorldScene().playerSkills.skills[craft.skillIndex].skillId == 220) {
@@ -3169,6 +3433,8 @@ static void WindowCraft_Release(WindowInstance& releasedWindow)
 {
     auto& craft = releasedWindow.ownerSession->UiFrame().native.craft;
     auto& operations = releasedWindow.ownerSession->UiFrame().native.operations;
+    craft.autoPhase = AutoCraftPhase::Off;
+    craft.recipeWindow = false;
     WindowInstance* const quantityWindow = WindowRuntime_States(*releasedWindow.ownerSession)[WindowId_Quantity].window;
     if (quantityWindow != nullptr && WindowRuntime_States(*releasedWindow.ownerSession)[WindowId_Quantity].value20 == 11) {
         quantityWindow->state |= 0x8000u;
@@ -3188,6 +3454,18 @@ static void WindowCraft_Release(WindowInstance& releasedWindow)
             static_cast<void>(world::RequestPlayerStatusIcon_51BE50(*releasedWindow.ownerSession, 0));
         }
     }
+}
+
+// MapNos 60077/60078/60079 对应自动制作按钮的默认、锁定和悬停状态。
+static void WindowCraft_DrawAutoButton(const WindowInstance& window, const WindowElement& button, const bool active)
+{
+    const std::int32_t imageNo = active ? kAutoButtonActiveMapNo
+        : button.mouseState == WindowMouseState_Hover ? kAutoButtonHoverMapNo : kAutoButtonNormalMapNo;
+    render::GraphicDescriptor16 descriptor{};
+    descriptor.color = 0xFFFFFFFFu;
+    descriptor.mixFlags = render::GraphicMixFlag_OriginalPalette;
+    static_cast<void>(render::DrawGraphic3_520970(
+        window.x + button.x, window.y + button.y, 0xDF, imageNo, 0, 1, 0, &descriptor));
 }
 
 // 原函数：0x00482000。
@@ -3252,6 +3530,10 @@ static std::int32_t WindowCraft_Draw(WindowInstance& callbackWindow, const std::
             static_cast<void>(render::DrawText_456780(
                 x, y, 3, 12, 127, inputs.engraving.text, 0, 0));
         }
+    }
+    const auto* const automatic = currentWindow->FindElementById(WindowCraftElementId::ButtonAutoCraft);
+    if (automatic && automatic->visible) {
+        WindowCraft_DrawAutoButton(callbackWindow, *automatic, craft.autoPhase != AutoCraftPhase::Off);
     }
     WindowRuntime_DrawCurrent(callbackWindow);
     return 1;
@@ -3489,6 +3771,10 @@ static WindowAnimationData* WindowCraft_RefreshRecipeResult(session::ClientSessi
 WindowAnimationData* WindowCraft_ReceiveRecipeResult(session::ClientSession& session, const std::int32_t result, const char* const text)
 {
     auto& craft = session.UiFrame().native.craft;
+    const bool matchedRequest = WindowCraft_RecipeRequestPending(session);
+    if (matchedRequest) --craft.pendingRecipeResults;
+    const bool completedAutoRound = matchedRequest && craft.pendingRecipeResults == 0
+        && craft.autoPhase == AutoCraftPhase::AwaitingResult;
     craft.resultDetails.clear();
     craft.result = result;
     craft.experience = network::ParseDelimitedInteger_52CFA0(text, '|', 1);
@@ -3508,6 +3794,7 @@ WindowAnimationData* WindowCraft_ReceiveRecipeResult(session::ClientSession& ses
     char buffer[768];
     std::wstring lostItem;
     std::int32_t lines = 0;
+    bool consumedMaterial = false;
     const auto appendValue = [&](const std::wstring_view format, const std::int32_t value) {
         // 四种数值行按原GBK最多22字节，始终低于28列换行门槛。
         craft.resultDetails += std::vformat(format, std::make_wformat_args(value)) + L'\n';
@@ -3536,6 +3823,7 @@ WindowAnimationData* WindowCraft_ReceiveRecipeResult(session::ClientSession& ses
         if (std::strlen(buffer) == 0) {
             break;
         }
+        consumedMaterial = true;
         lostItem = std::format(L"{} 失去了！" /* 原常量参考：0x00589F9C。 */, cg::text::FromGbkWide(buffer));
         if (std::strlen(buffer) + 9 < 28) { // 原GBK行宽：名称字节数 + 空格1B +「失去了！」8B。
             lostItem += L'\n';
@@ -3546,6 +3834,14 @@ WindowAnimationData* WindowCraft_ReceiveRecipeResult(session::ClientSession& ses
     if (craft.injury != 0 && lines < 8) {
         craft.resultDetails += LR"(受伤了！
 )" /* 原常量参考：0x00589CD4。 */;
+    }
+    // 制作失败但有消耗仍是正常的一轮；无消耗的拒绝不能反复重试。
+    if (completedAutoRound) {
+        if (result != 0 || consumedMaterial || craft.experience > 0) {
+            craft.autoPhase = AutoCraftPhase::NextRound;
+        } else {
+            WindowCraft_StopAutoCraft(session, L"自动制作已停止：制作未完成。");
+        }
     }
     return WindowCraft_RefreshRecipeResult(session);
 }

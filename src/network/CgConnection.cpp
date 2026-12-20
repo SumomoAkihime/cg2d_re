@@ -1172,6 +1172,7 @@ void CgConnection::Impl::Close()
     if (tacticalEndpoint) tactical::ResetProtocol(owner.Owner());
     tacticalEndpoint = false;
     ioEnabled = false;
+    this->gameplaySettings.craftAutoEnabled = false;
     this->receiveLengthD69790 = 0;
     this->compressedReceive.frame.clear();
     this->compressedReceive.frameBytes = 0;
@@ -1245,6 +1246,18 @@ std::int32_t CgConnection::Impl::Initialize()
         RegisterReceive("SpDt", [](CgConnection& connection, const char*, char** const arguments) {
             connection.GameplaySettings().chatMinimumIntervalMs = std::bit_cast<std::uint32_t>(
                 ParseProtocolInteger_517190(arguments[1]));
+        });
+        RegisterReceive("craftAuto", [](CgConnection& connection, const char*, char** const arguments) {
+            if (!arguments || !arguments[1]) return;
+            // 引擎帧的尾空格可能分出空字段，正文只允许一个非空值。
+            for (auto** extra = arguments + 2; *extra; ++extra) {
+                if (**extra != '\0') return;
+            }
+            if (std::strcmp(arguments[1], "1") == 0) {
+                connection.GameplaySettings().craftAutoEnabled = true;
+            } else if (std::strcmp(arguments[1], "0") == 0) {
+                connection.GameplaySettings().craftAutoEnabled = false;
+            }
         });
         RegisterReceive("INVCF", [](CgConnection& connection, const char*, char** const arguments) {
             const std::int32_t bagPages = ParseProtocolInteger_517190(arguments[1]);

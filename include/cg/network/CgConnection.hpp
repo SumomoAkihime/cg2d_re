@@ -40,6 +40,7 @@ struct GameplayServerSettings {
     std::uint32_t battleCommandWaitMs = 300000;
     bool showEnemyHpBars = false;
     std::uint32_t chatMinimumIntervalMs = 200;
+    bool craftAutoEnabled = false;
 };
 
 // CTO01：主线程协议与会话owner，组合私有CgTransport；当前业务仅接入一个实例。
