@@ -309,7 +309,11 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         input::InputContext* const activeInput = currentWindow->ownerSession->UiFrame().inputState.currentContext;
         // 原名分支在输入身份判断前固定elements，自定义名分支在判断后读取。
         auto* originalNameElement = customName ? nullptr : currentWindow->FindElementById(WindowPetAttributesElementId::Element15);
-        if (activeInput == &inputs.petName) {
+        const bool battle = WindowRuntime_UsesTacticalHud(*currentWindow->ownerSession);
+        if (battle) {
+            const auto& pet = selectedPet();
+            copyTextAfterScan(14, customName ? pet.name6BD.data() : pet.name6AC.data());
+        } else if (activeInput == &inputs.petName) {
             if (customName) {
                 if (auto* const element15 = currentWindow->FindElementById(WindowPetAttributesElementId::Element15); element15) element15->visible = 0;
             } else {
@@ -342,15 +346,25 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         const auto& compared = selectedPet();
         const wchar_t* const name = customName ? compared.name6BD.data() : compared.name6AC.data();
         const bool changed = business.petNameDraftD45E74.compare(name) != 0;
-        if (auto* const handleButtonsElement = currentWindow->FindElementById(WindowPetAttributesElementId::HandleButtons); handleButtonsElement) handleButtonsElement->visible = changed ? 1 : 0;
+        if (auto* const handleButtonsElement = currentWindow->FindElementById(WindowPetAttributesElementId::HandleButtons); handleButtonsElement) handleButtonsElement->visible = !battle && changed ? 1 : 0;
 
         writeNumber(15, selectedPet().value08);
-        const std::int32_t maxHp = static_cast<std::int32_t>(selectedPet().values0C[1]);
-        const std::int32_t hp = static_cast<std::int32_t>(selectedPet().values0C[0]);
+        const tactical::Unit* active = nullptr;
+        const auto& snapshot = currentWindow->ownerSession->Tactical().latest;
+        if (battle && snapshot && selectedPet().flags6AA == 2) {
+            for (const auto& unit : snapshot->units) {
+                if (unit.owner == snapshot->owner && unit.id != unit.owner && !unit.escaped) {
+                    active = &unit;
+                    break;
+                }
+            }
+        }
+        const std::int32_t maxHp = active ? active->maxHp : static_cast<std::int32_t>(selectedPet().values0C[1]);
+        const std::int32_t hp = active ? active->hp : static_cast<std::int32_t>(selectedPet().values0C[0]);
         buffer = std::format(L"{:>4}/{:>4}", hp, maxHp);
         copyTextAfterScan(16, buffer);
-        const std::int32_t maxFp = static_cast<std::int32_t>(selectedPet().values0C[3]);
-        const std::int32_t fp = static_cast<std::int32_t>(selectedPet().values0C[2]);
+        const std::int32_t maxFp = active ? active->maxMp : static_cast<std::int32_t>(selectedPet().values0C[3]);
+        const std::int32_t fp = active ? active->mp : static_cast<std::int32_t>(selectedPet().values0C[2]);
         buffer = std::format(L"{:>4}/{:>4}", fp, maxFp);
         copyTextAfterScan(17, buffer);
         writeNumber(19, selectedPet().lvFlag6C);
@@ -373,7 +387,7 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
             if (auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(element)); indexedElement) indexedElement->visible = 0;
         }
         const auto& allocationPet = selectedPet();
-        if (allocationPet.lvFlag6C > 0) {
+        if (!battle && allocationPet.lvFlag6C > 0) {
             const std::array<std::int32_t, 6> values {
                 allocationPet.values70[0], allocationPet.values70[1], allocationPet.values70[2],
                 allocationPet.values70[3], allocationPet.values70[4], allocationPet.lvFlag6C,
@@ -409,6 +423,22 @@ static std::int32_t WindowPetAttributes_Update(WindowInstance& callbackWindow, c
     auto& inputs = callbackWindow.ownerSession->UiFrame().native.inputs;
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
+    if (WindowRuntime_UsesTacticalHud(*callbackWindow.ownerSession)) {
+        // 信息卡为只读视图，不能启动改名输入或写回地图上的宠物编辑草稿。
+        auto& session = *callbackWindow.ownerSession;
+        const int row = session.UiFrame().tacticalHud.battlePetRow;
+        const auto& world = session.WorldScene();
+        const int slot = row >= 0 && row < 5 ? world.petPairs[row].index : -1;
+        if (!world.petRecords || slot < 0 || slot >= 5 || !(*world.petRecords)[slot].used
+            || (*world.petRecords)[slot].flags6AA != 2) {
+            callbackWindow.state |= 0x8000u;
+            return 1;
+        }
+        business.selectedPetCC3E5C = row;
+        if (value == -1) static_cast<void>(audio::PlaySe_52C450(session, 56, 320));
+        static_cast<void>(WindowPetAttributes_Refresh(&callbackWindow));
+        return 1;
+    }
     if (value == -1) {
         static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
         WindowPetDetail_InitializeDraft(&callbackWindow);
@@ -454,6 +484,7 @@ static void WindowPetAttributes_Release(WindowInstance& releasedWindow)
 // 原函数：0x0048E430。
 static std::int32_t WindowPetAttributes_HandleButtons(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (WindowRuntime_UsesTacticalHud(*callbackWindow.ownerSession)) return 0;
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     auto& inputs = callbackWindow.ownerSession->UiFrame().native.inputs;

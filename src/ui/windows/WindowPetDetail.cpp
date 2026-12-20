@@ -667,6 +667,7 @@ static std::int32_t WindowPetDetail_HandleButtons(WindowInstance& callbackWindow
 // 原函数：0x0048F380。
 std::int32_t WindowPetDetail_EditName(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (WindowRuntime_UsesTacticalHud(*callbackWindow.ownerSession)) return 0;
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     auto& inputs = callbackWindow.ownerSession->UiFrame().native.inputs;
     WindowInstance* const currentWindow = &callbackWindow;
@@ -692,6 +693,7 @@ std::int32_t WindowPetDetail_EditName(WindowInstance& callbackWindow, const Elem
 // 原函数：0x0048F410。
 std::int32_t WindowPetDetail_SwitchPage(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
+    if (WindowRuntime_UsesTacticalHud(*callbackWindow.ownerSession)) return 0;
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;

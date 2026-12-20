@@ -682,6 +682,19 @@ static void UpdateItemStorageWindowOpeningAnimation_4ACDF0(YobiAction* const act
 
 } // namespace detail
 
+// 战棋不推进地图和场景动作。只让战斗中可用的原生窗口执行原展开回调和正常回收。
+void UpdateTacticalWindowOpenings(session::ClientSession& session)
+{
+    detail::UpdateSelectedYobiActions(session, [](const YobiAction& action) {
+        if (action.payloadKind != YobiPayloadKind::WindowOpening ||
+            action.callback != detail::UpdateWindowOpeningAnimation_4758D0 || !action.payload.windowOpening)
+            return false;
+        const auto id = action.payload.windowOpening->id;
+        return id == ui::WindowId_PlayerAttributes || id == ui::WindowId_PetAttributes
+            || id == ui::WindowId_Settings || id == ui::WindowId_Hotkeys;
+    });
+}
+
 // 原函数：0x0049BE00。
 void DrawNineGrid_49BE00(
     const std::int32_t baseImageNo,

@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/PngImage.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../TacticalBattleWindows.hpp"
@@ -355,8 +356,13 @@ static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std:
                 static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
             }
         }
-        graphic.color = option ? 0xFFFFFFFFu : 0x80FFFFFFu;
-        static_cast<void>(render::DrawGraphic(left + 24, top + 25, 223, item.imageNo, 0, &graphic));
+        const int centerX = left + 24, centerY = top + 25;
+        if (!option) {
+            // 与交易、银行共用居中红叉。同层逆序绘制，红叉先入队才会盖在图标上。
+            static_cast<void>(render::DrawGraphic(centerX, centerY, 223, 23040, 0, nullptr));
+        }
+        graphic.color = 0xFFFFFFFFu;
+        static_cast<void>(render::DrawItemIcon(item, centerX, centerY, 223, &graphic));
         if (item.count > 0) {
             cg::text::FormatTo(count, L"{:3}", item.count);
             static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(left + 21),

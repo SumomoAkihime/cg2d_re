@@ -54,6 +54,10 @@ struct ExtensionWindowState {
 struct TacticalHudState {
     bool active = false;
     bool chatExpanded = false;
+    int battlePetRow = -1; // 仅在点击己方出战宠物后显示战斗中的原生明细。
+    int mapPetRow = -1;
+    bool mapPetAttributes = false;
+    bool mapPlayerAttributes = false;
     bool mapChatFocused = false;
     int mapChatPanelVisible = 0;
     int mapChatLogSuppressed = 0;
