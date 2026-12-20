@@ -2422,7 +2422,8 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     const auto selection = ReadSelection(state, *unit, choice);
     const Unit* cardTarget = nullptr;
     const bool craftAlly = choice.kind == Kind::Skill && IsJobCraftTech(choice.tech);
-    const bool medicine = choice.kind == Kind::Item && selection.reach == 5;
+    // 普通回复药也可从队伍栏指定目标。射程、寻路与受体资格仍由 UpdateHighlight 统一判定。
+    const bool medicine = choice.kind == Kind::Item && selection.aim == Aim::Ally;
     if (mouse && !pointerWasCaptured && (selection.revive || craftAlly || medicine) && selection.aim == Aim::Ally) {
         const int x = mouse->mouseX.Peek();
         const int y = mouse->mouseY.Peek();
@@ -2803,6 +2804,8 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 if (item && item->type == ItemKind::Recovery && item->range == 5)
                     hint = (item->diameter == 3 ? L"群体施药 · 射程 5 格 · 目标与上下左右" : L"远程施药 · 射程 5 格")
                         + (target ? L" · " + DisplayName(*target) : std::wstring(L" · 选择存活友军或自己"));
+                else if (item && item->type == ItemKind::Recovery && !target)
+                    hint = L"选择存活友军或自己 · 可点击下方队伍栏";
             }
             const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16,render::TextMeasure(hint,12)+20);
             if (hintWidth>20) {
