@@ -131,12 +131,11 @@ static void CreateSystemFont(FontResource& resource, const std::wstring& family,
 static std::unique_ptr<FontSession> gFontSession;
 static std::map<std::int32_t, std::unique_ptr<FontResource>> gFonts;
 
-struct PresentationFontEntry {
-    std::int32_t id = -1;
-    bool attempted = false;
-};
 static constexpr std::array<std::int32_t, 5> kPresentationFontHeights {16, 24, 28, 34, 42};
-static std::array<PresentationFontEntry, kPresentationFontHeights.size()> gPresentationFonts {};
+static constexpr std::int32_t kFirstPresentationFontId = kMaxFontId + 1;
+static_assert(kFirstPresentationFontId + static_cast<std::int32_t>(kPresentationFontHeights.size()) - 1
+    <= (std::numeric_limits<std::int8_t>::max)());
+static std::array<bool, kPresentationFontHeights.size()> gPresentationFontAttempted {};
 
 static std::int32_t FontCellHeight(const FontMetrics& metrics) noexcept
 {
@@ -168,18 +167,14 @@ std::int32_t ResolvePresentationFont(const std::int32_t pixelHeight) noexcept
             < std::abs(kPresentationFontHeights[profile] - bounded)) profile = index;
     }
     const int height = kPresentationFontHeights[profile];
-    auto& cached = gPresentationFonts[profile];
-    if (cached.id >= 0) return cached.id;
+    // 原生地图头顶文字使用14号。即使配置未注册该ID，也必须保留其原有0号回退。
+    const std::int32_t id = kFirstPresentationFontId + static_cast<std::int32_t>(profile);
+    if (gFonts.contains(id)) return id;
     const int fallback = ClosestRegisteredFont(height);
     if (!gFontSession || gFonts.empty()) return fallback;
     if (FontCellHeight(GetFontMetrics(fallback)) == height) return fallback;
-    if (cached.attempted) return fallback;
-    cached.attempted = true;
-
-    // 原界面0～13号不动；配置已有的14～32号也不得被表现字体覆盖。
-    int id = 14;
-    while (id <= kMaxFontId && gFonts.contains(id)) ++id;
-    if (id > kMaxFontId) return fallback;
+    if (gPresentationFontAttempted[profile]) return fallback;
+    gPresentationFontAttempted[profile] = true;
     const auto base = gFonts.find(0);
     if (base == gFonts.end() || !base->second->font) return fallback;
     try {
@@ -205,7 +200,6 @@ std::int32_t ResolvePresentationFont(const std::int32_t pixelHeight) noexcept
             static_cast<std::uint8_t>(height), 0, 0};
         const auto inserted = gFonts.emplace(id, std::move(resource));
         if (!inserted.second) return fallback;
-        cached.id = id;
         return id;
     } catch (const std::exception& error) {
         static_cast<void>(error);
@@ -522,7 +516,7 @@ std::int32_t InitializeFont_456190(const std::int32_t)
 std::int32_t ReleaseFont_456530()
 {
     ResetFontGlyphCache();
-    gPresentationFonts = {};
+    gPresentationFontAttempted = {};
     gFonts.clear();
     gFontSession.reset();
     return 0;

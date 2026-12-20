@@ -19,133 +19,133 @@ ServerGroups:
 # 可选 RasterWidth、RasterHeight 为实际创建字体的宽高，默认分别为 0 和 Height。使用字体文件时 RasterWidth 必须为 0。
 Fonts:
   - Id: 0
-    Family: "宋体"
+    Family: "SimSun"
     Width: 9
     Height: 17
-    FullWidth: 17
-    GlyphHeight: 0
+    FullWidth: 18
+    GlyphHeight: 17
     RasterWidth: 0
-    RasterHeight: 16
+    RasterHeight: 17
     Style: normal
     Weight: 700
   - Id: 1
-    Family: "宋体"
+    Family: "SimSun"
     Width: 8
     Height: 15
-    FullWidth: 15
-    GlyphHeight: 0
+    FullWidth: 16
+    GlyphHeight: 15
     RasterWidth: 0
-    RasterHeight: 14
+    RasterHeight: 15
     Style: normal
     Weight: 700
   - Id: 2
-    Family: "宋体"
+    Family: "SimSun"
     Width: 11
     Height: 21
-    FullWidth: 21
-    GlyphHeight: 0
+    FullWidth: 22
+    GlyphHeight: 21
     RasterWidth: 0
-    RasterHeight: 20
+    RasterHeight: 21
     Style: normal
     Weight: 700
   - Id: 3
-    Family: "宋体"
+    Family: "SimSun"
     Width: 9
     Height: 17
-    FullWidth: 17
-    GlyphHeight: 0
+    FullWidth: 18
+    GlyphHeight: 17
     RasterWidth: 0
-    RasterHeight: 16
+    RasterHeight: 17
     Style: normal
     Weight: 700
   - Id: 4
-    Family: "宋体"
+    Family: "SimSun"
     Width: 8
     Height: 15
-    FullWidth: 15
-    GlyphHeight: 0
+    FullWidth: 16
+    GlyphHeight: 15
     RasterWidth: 0
-    RasterHeight: 14
+    RasterHeight: 15
     Style: normal
     Weight: 700
   - Id: 5
-    Family: "宋体"
+    Family: "SimSun"
     Width: 11
     Height: 21
-    FullWidth: 21
-    GlyphHeight: 0
+    FullWidth: 22
+    GlyphHeight: 21
     RasterWidth: 0
-    RasterHeight: 20
+    RasterHeight: 21
     Style: normal
     Weight: 700
   - Id: 7
-    Family: "宋体"
+    Family: "SimSun"
     Width: 25
     Height: 49
-    FullWidth: 49
-    GlyphHeight: 48
+    FullWidth: 50
+    GlyphHeight: 49
     RasterWidth: 0
-    RasterHeight: 48
+    RasterHeight: 49
     Style: normal
     Weight: 700
   - Id: 8
-    Family: "宋体"
+    Family: "SimSun"
     Width: 5
     Height: 11
     FullWidth: 10
     GlyphHeight: 11
-    RasterWidth: 5
+    RasterWidth: 0
     RasterHeight: 11
     Style: normal
     Weight: 400
   - Id: 9
-    Family: "宋体"
+    Family: "SimSun"
     Width: 6
     Height: 12
     FullWidth: 12
     GlyphHeight: 12
-    RasterWidth: 6
+    RasterWidth: 0
     RasterHeight: 12
     Style: normal
     Weight: 400
   - Id: 10
-    Family: "宋体"
+    Family: "SimSun"
     Width: 8
     Height: 16
     FullWidth: 16
     GlyphHeight: 16
-    RasterWidth: 8
+    RasterWidth: 0
     RasterHeight: 16
     Style: normal
     Weight: 400
   - Id: 11
-    Family: "宋体"
+    Family: "SimSun"
     Width: 10
     Height: 20
     FullWidth: 20
     GlyphHeight: 20
-    RasterWidth: 10
+    RasterWidth: 0
     RasterHeight: 20
     Style: normal
     Weight: 400
   - Id: 12
-    Family: "宋体"
+    Family: "SimSun"
     Width: 6
     Height: 12
     FullWidth: 12
     GlyphHeight: 12
-    RasterWidth: 6
+    RasterWidth: 0
     RasterHeight: 12
     Style: normal
     Weight: 400
   - Id: 13
-    Family: "宋体"
+    Family: "SimSun"
     Width: 7
     Height: 13
-    FullWidth: 13
-    GlyphHeight: 12
+    FullWidth: 14
+    GlyphHeight: 13
     RasterWidth: 0
-    RasterHeight: 12
+    RasterHeight: 13
     Style: normal
     Weight: 700
   - Id: 14
