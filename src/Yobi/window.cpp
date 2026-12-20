@@ -1,5 +1,7 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/ui/WindowRuntime.hpp"
+#include "cg/session/ClientSession.hpp"
+#include "cg/network/CgConnection.hpp"
 #include "window.hpp"
 #include "base.hpp"
 #include "../scene/login/LoginMessageDependencies.hpp"
@@ -545,6 +547,25 @@ static void UpdateModalAction_5046D0(YobiAction* const action)
 }
 
 // 原函数：0x004758D0。
+// 常用人物资料页沿用原生展开轨迹和结束回调，战棋端缩短等待；其他类型保持原节奏。
+static int PanelOpeningFrames(session::ClientSession& session, int id)
+{
+    if (!session.Connection().TacticalEndpoint()) return 10;
+    switch (id) {
+    case ui::WindowId_PlayerProfile:
+    case ui::WindowId_PlayerAttributes:
+    case ui::WindowId_Skill:
+    case ui::WindowId_Inventory:
+    case ui::WindowId_PetList:
+    case ui::WindowId_PetDetail:
+    case ui::WindowId_PetAttributes:
+    case ui::WindowId_PetSkills:
+        return 4;
+    default:
+        return 10;
+    }
+}
+
 static void UpdateWindowOpeningAnimation_4758D0(YobiAction* const action)
 {
     auto* const payload = action->payload.windowOpening;
@@ -565,7 +586,7 @@ static void UpdateWindowOpeningAnimation_4758D0(YobiAction* const action)
     const std::int32_t previousHeight = payload->halfHeight;
     payload->halfWidth = previousWidth + deltaX;
     const std::int32_t deltaY = action->deltaY;
-    const bool complete = std::bit_cast<std::int16_t>(payload->counter) >= 10;
+    const bool complete = std::bit_cast<std::int16_t>(payload->counter) >= PanelOpeningFrames(*action->ownerSession, windowId);
     payload->halfHeight = previousHeight + deltaY;
     if (complete) {
         static_cast<void>(ui::WindowRuntime_Open(*action->ownerSession, windowId));
@@ -752,18 +773,19 @@ YobiAction* CreateWindowOpeningAnimation_475950(
     payload->counter = 0;
     payload->width = lowWidth;
     action->windowCompletionSlot1D0 = completionSlot;
+    const int frames = detail::PanelOpeningFrames(session, id);
     const auto lowMode = static_cast<std::uint8_t>(mode);
     if (lowMode == detail::WindowOpeningExpansionMode_Vertical) {
         payload->centerX = lowWidth / 2 + lowX;
         payload->centerY = lowHeight / 2 + lowY;
         action->deltaX = 0;
-        action->deltaY = (payload->centerY - lowY) / 10;
+        action->deltaY = (payload->centerY - lowY) / frames;
         payload->halfWidth = payload->centerX - lowX;
     } else if (lowMode == detail::WindowOpeningExpansionMode_BothAxes) {
         payload->centerX = lowWidth / 2 + lowX;
         payload->centerY = lowHeight / 2 + lowY;
-        action->deltaX = (payload->centerX - lowX) / 10;
-        action->deltaY = (payload->centerY - lowY) / 10;
+        action->deltaX = (payload->centerX - lowX) / frames;
+        action->deltaY = (payload->centerY - lowY) / frames;
     }
     return action;
 }
