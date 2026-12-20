@@ -18,6 +18,9 @@ struct Crystal {
     std::array<int,7> repairCost{};
     std::array<int,7> cost{};
     std::array<int,7> points{};
+    bool matchesCraftFilter(int filterSchool) const {
+        return enabled&&craftable&&(filterSchool==-1||school==filterSchool);
+    }
 };
 struct Socket { int status=0,grade=1; std::array<int,7> upgradeCost{},openCost{}; std::optional<Crystal> crystal; };
 struct Modifiers {
@@ -71,9 +74,15 @@ struct RepairTarget {
     const Crystal* item=nullptr;
     int socket=-1; // -1 为随身背包；同模板以实例身份区分。
 };
+struct SpellGuideFilter {
+    enum class Status : std::uint8_t { All, Unlocked, Locked };
+    std::int8_t school=-1; // -1 表示全部属性，与工房的制作属性分开。
+    Status status=Status::All;
+};
 struct State {
     std::optional<Snapshot> snapshot;
     bool initialSyncSent=false,busy=false,waitingPreview=false,openRequested=false;
+    bool workshopPreviewRequested=false; // 只保留最近一次选择，上一条预览返回后再发送。
     std::uint64_t requestedAt=0,inventoryChangedAt=0,nextSyncAt=0;
     bool inventoryDirty=false,forceFullSync=false,activationRequested=false;
     // 仅存储失败或修订冲突可触发有条件的版本回退。普通同步保持单调。
@@ -82,9 +91,10 @@ struct State {
     std::string request,confirmPayload,confirmCommand="ArApply";
     std::wstring feedback;
     int socket=0,bagPage=0;
-    int tab=0,school=0,selectedTemplate=-1;
+    int tab=0,school=-1,selectedTemplate=-1; // 工房属性 -1 表示全部。
     std::string selectedCrystal;
     bool workshop=false,showGuide=false;
+    SpellGuideFilter guideFilter;
     int detailScroll=0,selectedSpell=-1;
     std::optional<CrystalDrag> drag;
 };
@@ -103,6 +113,7 @@ bool PreviewUnlock(session::ClientSession&);
 void RememberCrystalDrag(session::ClientSession&, int sourceSlot);
 bool DropCrystal(session::ClientSession&, int socket, int sourceSlot);
 std::wstring EquipRestriction(const Snapshot&, const Crystal&, int socket);
+bool CanConfirmWorkshop(const State& state);
 bool ConfirmChange(session::ClientSession&);
 std::wstring ModifiersText(const Modifiers&);
 void ObserveTimeout(session::ClientSession&);

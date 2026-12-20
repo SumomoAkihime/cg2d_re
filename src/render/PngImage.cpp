@@ -30,7 +30,7 @@
 
 namespace cg::render {
 std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, std::int32_t y,
-    std::int32_t size, std::uint8_t layer, std::uint32_t color) {
+    std::int32_t size, std::uint8_t layer, std::uint32_t color, bool smooth) {
     // 物品模板、七属性索引、图档档位。1/2级、3/4级、5级分别用0/1/2行。
     static constexpr std::array<std::array<int, 3>, 107> schools{{
         {20213000, 0, 0},
@@ -146,8 +146,9 @@ std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, st
     if (found == schools.end() || (*found)[0] != itemTemplate) return -1;
     const int school = (*found)[1], tier = (*found)[2];
     const PngRectangle source{school * 128, tier * 128, school * 128 + 128, tier * 128 + 128};
+    constexpr PngImageStyle linearSampling{};
     const auto result = DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,
-        x, y, size, size, color, layer);
+        x, y, size, size, color, layer, nullptr, smooth ? &linearSampling : nullptr);
     if (result >= 0) return result;
     const PngRectangle original{school * 16, 0, school * 16 + 16, 16};
     return DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png", &original,
@@ -155,11 +156,12 @@ std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, st
 }
 
 std::int32_t DrawArcaneFragmentIcon(std::int32_t school, std::int32_t x, std::int32_t y,
-    std::int32_t size, std::uint8_t layer, std::uint32_t color) {
+    std::int32_t size, std::uint8_t layer, std::uint32_t color, bool smooth) {
     if (school < 0 || school >= 7) return -1;
     const PngRectangle source{school * 128, 384, school * 128 + 128, 512};
+    constexpr PngImageStyle linearSampling{};
     const auto result = DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,
-        x, y, size, size, color, layer);
+        x, y, size, size, color, layer, nullptr, smooth ? &linearSampling : nullptr);
     if (result >= 0) return result;
     const PngRectangle original{school * 16, 0, school * 16 + 16, 16};
     return DrawPngImage(L"effects/arcane-ui/quartz-fragments-original.png", &original,
