@@ -346,6 +346,19 @@ static void WindowSkill_SyncTabs(WindowInstance& window)
     for (const auto id : {WindowSkillElementId::SkillTab, WindowSkillElementId::ProfessionTab}) {
         if (auto* tab = window.FindElementById(id)) tab->visible = tabs;
     }
+    const bool profession = tabs && skill.professionRow >= 0;
+    // 两个页签共用原生十行事件区。切页时同步行高和可见性，避免透明的旧行截走点击。
+    if (skill.mode == 0 || skill.professionRow >= 0) {
+        const int rows = profession ? static_cast<int>(session.TacticalProtocol().statusResistances.profession->rows.size()) : 10;
+        const int pitch = profession ? professionGuide::RowHeight : professionGuide::NativeRowHeight;
+        for (int i = 0; i < 10; ++i) {
+            if (auto* row = window.FindElementById(NativeElementKey(17 + i))) {
+                row->y = professionGuide::RowTop + pitch * i;
+                row->height = pitch;
+                row->visible = i < rows;
+            }
+        }
+    }
     if (!tabs) skill.professionRow = -1;
     if (auto* job = window.FindElementById(WindowSkillElementId::Element2)) {
         // 长职业名为右上角的技能格数留出间距，常用短称号保留原坐标。
@@ -2361,6 +2374,7 @@ static std::int32_t WindowSkill_Scroll(WindowInstance& callbackWindow, const Ele
     if (!currentWindow) return 0;
     auto& session = *currentWindow->ownerSession;
     auto& skillState = session.UiFrame().native.skill;
+    if (skillState.mode == 0 && skillState.professionRow >= 0) return 0;
     if ((state & (MouseFlag_Hover | MouseFlag_Dragging)) != 0) {
         const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(*callbackWindow.ownerSession));
         const std::int32_t maximum = skillState.maximum;
