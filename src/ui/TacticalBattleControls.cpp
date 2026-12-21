@@ -1084,6 +1084,16 @@ void InspectPartyMember(session::ClientSession& session, ControlsState& controls
         hud.battlePetRow = row;
         frame.native.business.selectedPetCC3E5C = row;
     }
+    if (!pet) {
+        hud.hideMapProfile = false;
+        // 四张资料页互斥。已有页面时直接前置，避免叠开一个明细页，导致切页失效。
+        for (const int page : ui::detail::kPlayerInfoPages) {
+            if (auto* existing = VisibleNativeWindow(session, page)) {
+                existing->state |= ui::component_detail::WIN_STATE_FOCUS;
+                return;
+            }
+        }
+    }
     const int id = pet ? ui::WindowId_PetAttributes : ui::WindowId_PlayerAttributes;
     if (auto* window = VisibleNativeWindow(session, id)) {
         window->state |= ui::component_detail::WIN_STATE_FOCUS;

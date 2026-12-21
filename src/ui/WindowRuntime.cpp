@@ -4563,7 +4563,6 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_CollapsedStatusBar:
     case WindowId_ShortcutBar:
     case WindowId_CollapsedShortcutBar:
-    case WindowId_PlayerProfile:
     case WindowId_PetList:
     case WindowId_PetDetail:
     case WindowId_PetSkills:
@@ -4574,6 +4573,8 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_TimerNotice:
     case 80001: // Lua 高级功能。
         return true;
+    case WindowId_PlayerProfile:
+        return session.UiFrame().tacticalHud.hideMapProfile;
     case WindowId_PetAttributes:
         return session.UiFrame().tacticalHud.battlePetRow < 0;
     case WindowId_Chat:
@@ -4692,7 +4693,10 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session)
             hud.active = true;
             hud.mapPetRow = frame.native.business.selectedPetCC3E5C;
             hud.mapPetAttributes = detail::WindowRuntime_States(session)[WindowId_PetAttributes].window != nullptr;
-            hud.mapPlayerAttributes = detail::WindowRuntime_States(session)[WindowId_PlayerAttributes].window != nullptr;
+            const auto& states = detail::WindowRuntime_States(session);
+            hud.mapPlayerPageOpen = std::ranges::any_of(detail::kPlayerInfoPages,
+                [&](int id) { return states[id].window != nullptr; });
+            hud.hideMapProfile = states[WindowId_PlayerProfile].window != nullptr;
             hud.mapChatPanelVisible = frame.inputState.chatPanelVisible;
             hud.mapChatLogSuppressed = frame.inputState.chatLogSuppressed;
             hud.mapChatFocused = frame.inputState.currentContext == &frame.native.inputs.chat;
@@ -4712,8 +4716,10 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session)
             RestoreMapChatPosition(session);
             // 退战只回收战斗中新开的明细，不关掉进战前已有的地图窗口。
             auto& states = detail::WindowRuntime_States(session);
-            if (!hud.mapPlayerAttributes && states[WindowId_PlayerAttributes].window)
-                states[WindowId_PlayerAttributes].window->state |= component_detail::WIN_STATE_CLOSE;
+            if (!hud.mapPlayerPageOpen) {
+                for (const int id : detail::kPlayerInfoPages)
+                    if (states[id].window) states[id].window->state |= component_detail::WIN_STATE_CLOSE;
+            }
             if (hud.battlePetRow >= 0) {
                 if (!hud.mapPetAttributes && states[WindowId_PetAttributes].window)
                     states[WindowId_PetAttributes].window->state |= component_detail::WIN_STATE_CLOSE;
