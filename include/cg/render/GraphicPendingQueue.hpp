@@ -30,7 +30,7 @@ enum GraphicBatchType : std::uint8_t {
     GraphicBatch_BattleBackground = 18, // 战斗蒙版铺满画布，实际缩放时使用线性采样。
     GraphicBatch_ZoomedGraphic = 19, // 战棋原图档，缩放比例由队列引用槽承载。
     GraphicBatch_SpatialEffect = 21, // 实时三维魔法，深度缓冲与原队列共同合成。
-    GraphicBatch_TurnedTile = 20, // 战棋地板，原地图轴到战场轴的变换。
+    GraphicBatch_BattleTile = 20, // 战棋地板使用原地图方向，保留缩放时的亚像素位置。
     GraphicBatch_BattleGrid = 22, // 菱形战场按原格距向四周扩展。
     GraphicBatch_BattleScreenEffect = 23, // 全屏法术光幕保留覆盖范围及采样方式。
 };
@@ -78,7 +78,11 @@ union GraphicQueueReference {
     PngImageBatch* pngImage; // R04：纹理由帧批次保留，非SDK对象。
     CanvasBatchData* canvas; // R08：原生形状快照，无底层SDK对象。
     std::uint32_t textToken;
-    float zoom; // 仅缩放图档和战棋地板批次读取。
+    float zoom;
+    struct {
+        float zoom;
+        std::int16_t fractionX, fractionY; // 屏幕像素的小数部分，单位为 1/256 像素。
+    } tile;
 };
 
 static_assert(sizeof(cg::yobi::YobiAction*) == 0x08);
@@ -208,9 +212,9 @@ std::int32_t DrawRectangle(
 std::int32_t DrawBattleBackground(
     std::uint8_t layer, std::int32_t imageNo, const GraphicDescriptor16* descriptor = nullptr);
 
-// x/y 为图档像素原点的屏幕坐标；地板模式将原横轴转至屏幕纵轴。
+// x/y 为图档像素原点的屏幕坐标。地砖的各分块沿同一对原始坐标轴等比缩放。
 std::int32_t DrawZoomedGraphic(float x, float y, float zoom, std::uint8_t layer,
-    std::int32_t graphicIndex, const GraphicDescriptor16& descriptor, bool turnTile = false);
+    std::int32_t graphicIndex, const GraphicDescriptor16& descriptor, bool floorTile = false);
 
 // 将成功入队的背景改为全屏批次；保留原索引／失败值、层序与描述符。
 // trimTransparentBorder 仅在需要排除源图外围透明行列时启用，默认完整源图。

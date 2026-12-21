@@ -150,9 +150,11 @@ bool BoardXY(int x, int y)
     return x >= 0 && x < kBoardWidth && y >= 0 && y < kBoardWidth;
 }
 
-ViewPoint TilePoint(float x, float y)
+// 与普通地图 ProjectWorldToScreen_46CE30 一致。格号和网络坐标保持不变，
+// 地图 +X 指向屏幕右上，+Y 指向右下。该变换也用于格子间的位移向量。
+constexpr ViewPoint TilePoint(float x, float y)
 {
-    return {(x - y) * kHalfTileWidth, (x + y) * kHalfTileHeight};
+    return {(x + y) * kHalfTileWidth, (y - x) * kHalfTileHeight};
 }
 
 ViewPoint CellPoint(int cell)
@@ -212,8 +214,9 @@ ViewPoint ScreenCell(const ViewState& view, const Viewport& board, int cell)
 
 ViewPoint GridPoint(ViewPoint point)
 {
-    return {(point.y / kHalfTileHeight + point.x / kHalfTileWidth) * 0.5f,
-        (point.y / kHalfTileHeight - point.x / kHalfTileWidth) * 0.5f};
+    const float column = point.x / kHalfTileWidth;
+    const float row = point.y / kHalfTileHeight;
+    return {(column - row) * 0.5f, (column + row) * 0.5f};
 }
 
 int HoverCell(const ViewState& view, const Viewport& board, int x, int y)
@@ -243,8 +246,9 @@ ViewPoint UnitCenterOffset(const Snapshot& snapshot, int id)
 
 int DirectionFromGrid(int dx, int dy)
 {
-    const float angle = std::atan2(-static_cast<float>(dy), -static_cast<float>(dx));
-    return (static_cast<int>(std::lround(angle * (4.0f / std::numbers::pi_v<float>))) + 8) % 8;
+    const float angle = std::atan2(static_cast<float>(dy), static_cast<float>(dx));
+    const int turns = static_cast<int>(std::lround(angle * (4.0f / std::numbers::pi_v<float>)));
+    return (YobiDirection_UpRight + turns + 8) % 8;
 }
 
 int Direction(int from, int to, int fallback = 0)
@@ -3561,8 +3565,8 @@ int OwnerCell(const Snapshot& snapshot)
     return candidate == snapshot.units.end() ? (kBoardCells - 1) / 2 : candidate->cell;
 }
 
-constexpr ViewPoint kCameraMinimum {-(kBoardWidth - 1) * kHalfTileWidth, 0.0f};
-constexpr ViewPoint kCameraMaximum {(kBoardWidth - 1) * kHalfTileWidth, (kBoardWidth - 1) * 2.0f * kHalfTileHeight};
+constexpr ViewPoint kCameraMinimum {TilePoint(0, 0).x, TilePoint(kBoardWidth - 1, 0).y};
+constexpr ViewPoint kCameraMaximum {TilePoint(kBoardWidth - 1, kBoardWidth - 1).x, TilePoint(0, kBoardWidth - 1).y};
 
 ViewPoint ClampCamera(ViewPoint center)
 {
@@ -3582,20 +3586,20 @@ void IncludeUnitBounds(FramingPoint& point, const ViewState& view, const Snapsho
     float zoom, bool hit)
 {
     const int direction = view.directions[unit.id] >= 0 ? view.directions[unit.id] : StandingDirection(state, unit);
-    const float centerY = UnitCenterOffset(unit.size).y * zoom;
+    const auto centerOffset = UnitCenterOffset(unit.size) * zoom;
     if (unit.size > 1 && EligibleRecipient(unit, false)) {
-        point.left = std::max(point.left, unit.size * kHalfTileWidth * zoom);
-        point.right = std::max(point.right, unit.size * kHalfTileWidth * zoom);
-        point.above = std::max(point.above, unit.size * kHalfTileHeight * zoom - centerY);
-        point.below = std::max(point.below, unit.size * kHalfTileHeight * zoom + centerY);
+        point.left = std::max(point.left, unit.size * kHalfTileWidth * zoom - centerOffset.x);
+        point.right = std::max(point.right, unit.size * kHalfTileWidth * zoom + centerOffset.x);
+        point.above = std::max(point.above, unit.size * kHalfTileHeight * zoom - centerOffset.y);
+        point.below = std::max(point.below, unit.size * kHalfTileHeight * zoom + centerOffset.y);
     }
     const auto includePose = [&](int facing, int pose, int elapsed, bool loop = false, bool windup = false) {
         const auto sprite = ResolvePoseSprite(unit.graphic, facing, pose, elapsed, loop, windup);
         if (!sprite) return;
-        point.left = std::max(point.left, -sprite->offset.x * zoom + 8.0f);
-        point.right = std::max(point.right, (sprite->offset.x + sprite->width) * zoom + 8.0f);
-        point.above = std::max(point.above, -sprite->offset.y * zoom - centerY + 8.0f);
-        point.below = std::max(point.below, (sprite->offset.y + sprite->height) * zoom + centerY + 8.0f);
+        point.left = std::max(point.left, -sprite->offset.x * zoom - centerOffset.x + 8.0f);
+        point.right = std::max(point.right, (sprite->offset.x + sprite->width) * zoom + centerOffset.x + 8.0f);
+        point.above = std::max(point.above, -sprite->offset.y * zoom - centerOffset.y + 8.0f);
+        point.below = std::max(point.below, (sprite->offset.y + sprite->height) * zoom + centerOffset.y + 8.0f);
     };
     includePose(direction, unit.hp > 0 ? CharacterAnimation_Stand : CharacterAnimation_Down, 0);
     if (unit.hp > 0) {
@@ -3615,8 +3619,8 @@ void IncludeUnitBounds(FramingPoint& point, const ViewState& view, const Snapsho
         const auto& play = *view.playback;
         includePose(play.direction, play.pose, std::max(0, play.impact - play.travel + play.poseOffset));
     }
-    point.right = std::max(point.right, static_cast<float>(render::TextMeasure(unit.name, 12)) - 10.0f);
-    point.below = std::max(point.below, (unit.pushImmune ? 42.0f : 28.0f) + centerY);
+    point.right = std::max(point.right, static_cast<float>(render::TextMeasure(unit.name, 12)) - 10.0f + centerOffset.x);
+    point.below = std::max(point.below, (unit.pushImmune ? 42.0f : 28.0f) + centerOffset.y);
 }
 
 std::optional<ViewPoint> FindFraming(session::ClientSession& session, const ViewState& view, const Viewport& board,
@@ -4689,8 +4693,8 @@ void DrawFloor(const ViewState& view, const Viewport& board, const Viewport& ful
     // 本层按等角行、列采样，棋盘之外保留同一地图的连续地板。
     for (int row = bottom; row >= top; --row) {
         for (int column = right - ((right - row) & 1); column >= left; column -= 2) {
-            const int gx = (row + column) / 2;
-            const int gy = (row - column) / 2;
+            const int gx = (column - row) / 2;
+            const int gy = (column + row) / 2;
             const auto p = ScreenPoint(view, board, TilePoint(static_cast<float>(gx), static_cast<float>(gy)));
             const bool inside = BoardXY(gx, gy);
             if (fullClient.Intersects(p.x - halfW, p.y - halfH, 2.0f * halfW, 2.0f * halfH)) {
@@ -4706,11 +4710,8 @@ void DrawFloor(const ViewState& view, const Viewport& board, const Viewport& ful
             if (info == nullptr || info->w <= 0 || info->h <= 0) {
                 continue;
             }
-            const ViewPoint anchor {p.x - info->y * view.zoom * (32.0f / 24.0f),
-                p.y + info->x * view.zoom * (24.0f / 32.0f)};
-            const float w = info->h * view.zoom * (32.0f / 24.0f);
-            const float h = info->w * view.zoom * (24.0f / 32.0f);
-            if (fullClient.Intersects(anchor.x - w, anchor.y, w, h)) {
+            const ViewPoint anchor {p.x + info->x * view.zoom, p.y + info->y * view.zoom};
+            if (fullClient.Intersects(anchor.x, anchor.y, info->w * view.zoom, info->h * view.zoom)) {
                 const auto style = GraphicStyle(inside ? 0xffffffffu : 0xffc4c4c4u);
                 static_cast<void>(render::DrawZoomedGraphic(anchor.x, anchor.y, view.zoom,
                     4, static_cast<int>(info->seqNo), style, true));
@@ -4755,15 +4756,14 @@ std::vector<Wall> FindWalls(const ViewState& view, std::bitset<kBoardCells>& cov
         }
         const float hx = (info->sx - 1) * 0.5f;
         const float hy = (info->sy - 1) * -0.5f;
-        const ViewPoint native {static_cast<float>(info->x) - (hx + hy) * kHalfTileWidth,
-            static_cast<float>(info->y) - (hy - hx) * kHalfTileHeight};
+        const ViewPoint offset {static_cast<float>(info->x), static_cast<float>(info->y)};
+        const auto native = offset - TilePoint(hx, hy);
         const float reach = static_cast<float>(info->sx + info->sy) * 0.5f;
         if (native.x < -reach * kHalfTileWidth - 8.0f || native.x + info->w > reach * kHalfTileWidth + 8.0f
             || native.y < -reach * kHalfTileHeight - 36.0f || native.y + info->h > reach * kHalfTileHeight + 4.0f
             || native.y + info->h < -reach * kHalfTileHeight * 0.5f) {
             continue;
         }
-        const auto offset = TilePoint(hx, hy) + native;
         const auto base = CellPoint(cell) + offset;
         const std::array corners {base, base + ViewPoint{static_cast<float>(info->w), 0},
             base + ViewPoint{0, static_cast<float>(info->h)},
@@ -5123,8 +5123,9 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         const auto d = Diamond(p, halfW, halfH);
         const int x = cell % kBoardWidth;
         const int y = cell / kBoardWidth;
-        const std::array neighbors {y > 0 ? cell - kBoardWidth : -1, x + 1 < kBoardWidth ? cell + 1 : -1,
-            y + 1 < kBoardWidth ? cell + kBoardWidth : -1, x > 0 ? cell - 1 : -1};
+        // Diamond 顶点从上方顺时针排列，四条边的外侧依次为 +X、+Y、-X、-Y。
+        const std::array neighbors {x + 1 < kBoardWidth ? cell + 1 : -1, y + 1 < kBoardWidth ? cell + kBoardWidth : -1,
+            x > 0 ? cell - 1 : -1, y > 0 ? cell - kBoardWidth : -1};
         const bool blocked = view.visual.blocked.test(cell);
         for (std::size_t edge = 0; edge < d.size(); ++edge) {
             const int adjacent = neighbors[edge];
@@ -6022,10 +6023,11 @@ void SampleCraftPose(ActorPose& actor, const craft::Playback& track, int time)
     auto delta = key.pose == craft::Pose::Rush || key.pose == craft::Pose::Strike ? end - start : track.aim - start;
     if (std::hypot(delta.x, delta.y) < 6.0f) delta = track.aim - start;
     if (std::hypot(delta.x, delta.y) < 6.0f) delta = track.aim - track.origin;
-    const float x = delta.x / kHalfTileWidth, y = delta.y / kHalfTileHeight;
-    if (std::hypot(delta.x, delta.y) >= 1.0f)
-        actor.direction = DirectionFromGrid(static_cast<int>(std::lround((x + y) * 100.0f)),
-            static_cast<int>(std::lround((y - x) * 100.0f)));
+    if (std::hypot(delta.x, delta.y) >= 1.0f) {
+        const auto grid = GridPoint(delta);
+        actor.direction = DirectionFromGrid(static_cast<int>(std::lround(grid.x * 200.0f)),
+            static_cast<int>(std::lround(grid.y * 200.0f)));
+    }
     actor.loop = false;
     actor.windup = false;
     actor.elapsed = time - key.begin;
