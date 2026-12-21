@@ -278,6 +278,8 @@ struct ViewState {
     float zoom = 0.0f;
     float zoomGoal = 0.0f;
     float zoomVelocity = 0.0f;
+    float commandReferenceZoom = 1.0f; // 当前行动者自动构图时的正常视距。
+    std::optional<ViewPoint> wheelAnchor; // 本次平滑缩放时固定的屏幕位置。
     float framingScale = 1.0f;
     int cameraStage = -2;
     int cameraStageStarted = 0;

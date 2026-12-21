@@ -1482,6 +1482,8 @@ Node Ui(session::ClientSession& session)
             auto menus = Object();
             menus["ready"] = Boolean(tactical::CommandFrameReady(session));
             menus["commands"] = Boolean(controls.commands);
+            menus["commands_collapsed"] = Boolean(controls.commandsCollapsed);
+            menus["command_toggle_visible"] = Boolean(controls.ShowCommandToggle() && tactical::CommandFrameReady(session));
             menus["skills"] = Boolean(controls.skills);
     menus["skillCategory"] = String(controls.skillMenu == tactical::SkillMenu::Magic ? "magic" : "crafts");
     menus["magicSchool"] = Integer(controls.magicSchool);

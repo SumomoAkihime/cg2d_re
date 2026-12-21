@@ -94,7 +94,7 @@ struct ControlsState {
     ControlBounds timeline;
     ControlBounds timelineDetail;
     std::array<ControlBounds, 5> partyCards;
-    ControlBounds statusDetail; // 队伍栏和场上单位共用同一张悬停详情。
+    ControlBounds statusDetail; // 仅可滚动的详情占用输入，普通悬浮卡不拦截战场。
     int statusUnit = -1;
     int inspectedAlly = -1; // 非本机成员只显示服务器下发的战斗信息。
     int statusScroll = 0;
@@ -105,15 +105,24 @@ struct ControlsState {
     bool pointerCaptured = false;
     bool ready = false;
     bool commands = false;
+    bool commandsCollapsed = false; // 仅当前行动，和子菜单、选目标暂时隐藏主环分开。
     bool skills = false;
+
+    bool ShowCommandToggle() const noexcept
+    {
+        return ready && (commands || commandsCollapsed) && !skills && !optionMenu && !selection;
+    }
 };
 
 void UpdateControls(session::ClientSession& session, bool ready, int hoverCell);
 void DrawControls(session::ClientSession& session, const Snapshot& visual, const Snapshot& schedule);
 void ResetControls(session::ClientSession& session);
 int TacticalPartyTop() noexcept;
+ControlBounds CommandToggleBounds() noexcept;
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom);
 bool ControlsCover(session::ClientSession& session, int x, int y);
+bool ControlsBlockWheel(session::ClientSession& session, int x, int y);
+ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit);
 const Highlight& CurrentHighlight(session::ClientSession& session);
 bool IsTargeting(session::ClientSession& session);
 std::bitset<kBoardCells> TacticalAreaCells(const Area& area, int origin, int target, int reach,

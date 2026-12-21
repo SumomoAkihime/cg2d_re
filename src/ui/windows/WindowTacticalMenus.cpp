@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
-#include <numbers>
 
 namespace cg::ui::detail {
 namespace {
@@ -159,16 +158,6 @@ bool MouseSelects(session::ClientSession& session)
     return !controls.menuKeyboardFocus;
 }
 
-std::array<int, 4> CommandRect(const tactical::CommandMenuLayout& layout, int index)
-{
-    const double angle = kCommands[index].direction * std::numbers::pi / 3.0;
-    const double rx = (layout.width - layout.buttonWidth) / 2.0 - 4.0;
-    const double ry = (layout.height - layout.buttonHeight) / 2.0 - 12.0;
-    return {static_cast<int>(std::lround(layout.width / 2.0 + std::cos(angle) * rx)) - layout.buttonWidth / 2,
-        static_cast<int>(std::lround(layout.height / 2.0 + std::sin(angle) * ry)) - layout.buttonHeight / 2,
-        layout.buttonWidth, layout.buttonHeight};
-}
-
 bool CommandEnabled(session::ClientSession& session, const CommandButton& button)
 {
     const auto* actor = tactical::CommandUnit(session);
@@ -213,11 +202,11 @@ std::int32_t CommandClick(WindowInstance& window, ElementId id, std::int32_t mou
 
 std::int32_t CommandUpdate(WindowInstance& window, std::int32_t)
 {
-    const auto layout = tactical::ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
+    const auto layout = tactical::CurrentCommandMenuLayout(*window.ownerSession);
     window.width = layout.width; window.height = layout.height;
     for (int index = 0; index < 6; ++index) {
-        const auto rect = CommandRect(layout, index);
-        SetArea(window, kCommandFirst + index, rect[0], rect[1], rect[2], rect[3]);
+        const auto [x, y, w, h] = layout.ButtonRect(kCommands[index].direction);
+        SetArea(window, kCommandFirst + index, x, y, w, h);
     }
     return 1;
 }
@@ -227,27 +216,29 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
     auto& session = *window.ownerSession;
     if (!tactical::CommandUnit(session)) return 1;
     const auto& controls = *session.Tactical().controls;
-    const auto layout = tactical::ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    const int font = layout.buttonWidth == 100 ? 1 : MenuFont(layout.fontSize);
+    const auto layout = tactical::CurrentCommandMenuLayout(session);
+    // 直接用现有的粗宋体字格，缩小的按钮不拉伸文字纹理。
+    const int font = layout.fontSize <= 14 && render::ResolveFontId(13) == 13 ? 13
+        : layout.fontSize <= 16 ? 1 : MenuFont(layout.fontSize);
     constexpr render::PngImageStyle linear{};
-    const int d = layout.width - layout.buttonWidth + 12;
+    const int d = layout.dialDiameter;
     render::ClearTextQueueTail_456D50(4);
     render::DrawPngImage(L"effects/arcane-ui/battle-dial.png", nullptr,
         window.x + (layout.width-d)/2, window.y + (layout.height-d)/2,
         d,d,0xFFFFFFFFu,221,nullptr,d == 232 ? nullptr : &linear);
     for (int i = 0; i < 6; ++i) {
-        const auto [rx,ry,w,h] = CommandRect(layout,i);
-        const int x = window.x+rx, y = window.y+ry;
         const auto* el = window.FindElementById(kCommandFirst+i);
+        if (!el || !el->visible) continue;
+        const int x = window.x + el->x, y = window.y + el->y, w = el->width, h = el->height;
         const bool enabled = CommandEnabled(session,kCommands[i]);
-        const bool pressed = enabled && el && el->mouseState==WindowMouseState_Press;
-        const bool hovered = el && el->mouseState==WindowMouseState_Hover;
+        const bool pressed = enabled && el->mouseState==WindowMouseState_Press;
+        const bool hovered = el->mouseState==WindowMouseState_Hover;
         const int frame = !enabled ? 3 : pressed ? 2 : hovered ? 1 : controls.commandFocus==i ? 2 : 0;
         const render::PngRectangle src{0,frame*40,100,(frame+1)*40};
         if (render::DrawPngImage(L"effects/arcane-ui/battle-plaques.png",&src,x,y,w,h,
-                0xFFFFFFFFu,223,nullptr,w==100?nullptr:&linear)<0)
+                0xFFFFFFFFu,223,nullptr,w==100 && h==40?nullptr:&linear)<0)
             nativeMenuSkin::Panel(x,y,w,h,kBronze,frame==1||frame==2?0xFF336975u:kIvoryLight);
-        const int size = std::min(40, w*32/100);
+        const int size = layout.iconSize;
         DrawBadge(i,x+(w*40/100-size)/2+int(pressed),y+(h-size)/2+int(pressed),size,enabled);
         CenterText(x+w*40/100+int(pressed),y+int(pressed),w*48/100,h,kCommands[i].label,font,
             true,4,!enabled?kMutedInk:frame==0?kTitleInk:0);
@@ -756,6 +747,19 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
     return 1;
 }
 } // namespace
+
+bool TacticalCommandButtonAt(const WindowInstance& window, int x, int y)
+{
+    if (window.update != CommandUpdate) return true;
+    // 滚轮在本帧相机更新前分派，按上一帧实际显示的按钮热区判断。
+    for (int i = 0; i < static_cast<int>(std::size(kCommands)); ++i) {
+        const auto* el = window.FindElementById(kCommandFirst + i);
+        if (!el || !el->visible) continue;
+        const int left = window.x + el->x, top = window.y + el->y;
+        if (x >= left && x < left + el->width && y >= top && y < top + el->height) return true;
+    }
+    return false;
+}
 
 void OpenTacticalCommands(session::ClientSession& session, const tactical::Unit&)
 {

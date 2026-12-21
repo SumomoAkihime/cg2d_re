@@ -784,7 +784,7 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
     const int bottom = TacticalPartyTop();
     const int timelineRight = TimelineRight();
     // 主环只在一级指令出现；窗口矩形包含透明中心，阻止点击穿透。
-    if (controls.skills || controls.optionMenu) {
+    if (controls.commandsCollapsed || controls.skills || controls.optionMenu) {
         CloseWindow(session, ui::WindowId_BattleCommand);
         controls.commands = false;
     } else {
@@ -795,7 +795,7 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
                 ui::detail::OpenTacticalCommands(session, unit);
             }
             if (auto* command = VisibleNativeWindow(session, ui::WindowId_BattleCommand)) {
-                const auto layout = ReadCommandMenuLayout(width, height);
+                const auto layout = CurrentCommandMenuLayout(session);
                 command->width = layout.width;
                 command->height = layout.height;
                 command->x = anchorX - layout.width / 2;
@@ -808,7 +808,8 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
     }
     if (controls.optionMenu && !VisibleNativeWindow(session, OptionWindow(*controls.optionMenu)))
         controls.optionMenu.reset();
-    if (controls.commands || controls.skills || controls.optionMenu)
+    // 收起仅改变主环的可见性，不暂停回合的输入确认与倒计时。
+    if (controls.commands || controls.commandsCollapsed || controls.skills || controls.optionMenu)
         (void)AcknowledgeInputReady(session);
     if (!controls.skills) return;
     const auto* opened = VisibleNativeWindow(session, ui::WindowId_Skill);
@@ -1033,10 +1034,11 @@ PartyLayout ReadPartyLayout(const Snapshot& state)
     party.members.resize(count);
     const int width = platform::gWindowWidth;
     const int top = TacticalPartyTop() + 4;
-    const auto chat = ui::detail::WindowBottomBar_TacticalRect();
+    // 固定给右下两枚按钮留位，避免切换菜单时多人队伍栏来回跳动。
+    const auto toggle = CommandToggleBounds();
     const int pets = static_cast<int>(std::ranges::count_if(party.members,
         [](const PartyMember& member) { return member.pet != nullptr; }));
-    const int right = (top + PartyLayout::portraitHeight > chat.y ? chat.x : width) - 8;
+    const int right = (top + PartyLayout::portraitHeight > toggle.top ? toggle.left : width) - 8;
     const int fullSpan = (count + pets) * (PartyLayout::portraitWidth + PartyLayout::gap) - PartyLayout::gap;
     party.portraits = fullSpan <= right - 8;
     const int compactWidth = std::min(416, (right - 8 - (count - 1) * PartyLayout::gap) / count);
@@ -1264,7 +1266,7 @@ void DrawPartyMember(session::ClientSession& session, const Unit& unit, int x, i
     Meter(x + 4 + pitch*2, y + 16, pitch-3, L"CP", unit.cp, unit.maxCp, 0xFFCB8625u, 0xFFFFDC71u, cost.cp ? spend : 0);
 }
 
-const Unit* DrawParty(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
+void DrawParty(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
     const auto party = ReadPartyLayout(visual);
     auto* controls = session.Tactical().controls.get();
@@ -1301,7 +1303,6 @@ const Unit* DrawParty(session::ClientSession& session, const Snapshot& visual, i
                 party.portraits, false, cost);
         }
     }
-    return hovered;
 }
 
 std::wstring AffinityHint(int mask)
@@ -1316,31 +1317,60 @@ std::wstring AffinityHint(int mask)
     return L"有利：" + result;
 }
 
-// 详情优先放在队伍栏上方的空隙，鼠标从场上单位进入面板时保留原位置。
+// 选目标时把信息卡停在战场边缘。检查裁剪后的实际矩形，鼠标、单位和操作区都优先。
 std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, const ControlsState& controls,
-    int width, int height, int mouseX, int mouseY, bool fromParty, const ControlBounds& previous)
+    const Snapshot& visual, const Unit& unit, int width, int height, int mouseX, int mouseY,
+    bool fromParty, const ControlBounds& previous)
 {
-    const int screenWidth=platform::gWindowWidth;
-    const int maxX=screenWidth-width-8;
-    const int bottom=TacticalPartyTop() + 2 - (controls.selection ? 30 : 0);
-    const int maxY=std::max(6,bottom-height);
-    const auto box=[&](int x,int y) {
-        x=std::clamp(x,8,maxX);
-        y=std::clamp(y,6,maxY);
-        return ControlBounds{x,y,x+width,y+height};
+    const bool targeting = controls.selection.has_value();
+    const int maxX = platform::gWindowWidth - width - 8;
+    const int maxY = TacticalPartyTop() - height - (targeting ? 30 : 4);
+    if (maxX < 8 || maxY < 6) return std::nullopt;
+    const auto box = [&](int x, int y) {
+        x = std::clamp(x, 8, maxX);
+        y = std::clamp(y, 6, maxY);
+        return ControlBounds{x, y, x + width, y + height};
     };
-    const auto available=[&](const ControlBounds& rect) {
+    const ControlBounds timer{platform::gWindowWidth - 83, 8, platform::gWindowWidth - 11, 33};
+    const auto available = [&](const ControlBounds& rect) {
         return !controls.timeline.Overlaps(rect) && !controls.timelineDetail.Overlaps(rect)
-            && !controls.returnToController.Overlaps(rect)
-            && !NativeWindowsObscure(session,rect.left,rect.top,rect.right,rect.bottom);
+            && !controls.returnToController.Overlaps(rect) && !timer.Overlaps(rect)
+            && !NativeWindowsObscure(session, rect.left, rect.top, rect.right, rect.bottom);
     };
-    if (previous.Contains(mouseX,mouseY) && previous.right-previous.left==width &&
-        previous.bottom-previous.top==height && available(previous)) return previous;
-    const auto preferred=fromParty ? box((screenWidth-width)/2,maxY) : box(mouseX+18,mouseY-12);
-    if (available(preferred)) return preferred;
-    for (const auto& candidate : {box(mouseX-width-18,mouseY-12),box(mouseX-width/2,maxY),
-                                 box(8,6),box(maxX,6),box(8,maxY),box(maxX,maxY)}) {
-        if (!candidate.Contains(mouseX,mouseY) && available(candidate)) return candidate;
+    if (!targeting && previous.Contains(mouseX, mouseY) && previous.right - previous.left == width
+        && previous.bottom - previous.top == height && available(previous)) return previous;
+
+    const ControlBounds cursor{mouseX - 18, mouseY - 18, mouseX + 24, mouseY + 26};
+    const auto subject = BattleUnitScreenBounds(session, unit);
+    const auto clear = [&](const ControlBounds& rect) {
+        return !rect.Overlaps(cursor) && !subject.Overlaps(rect) && available(rect);
+    };
+    if (!targeting) {
+        if (fromParty) {
+            const auto above = box(mouseX - width / 2, maxY);
+            if (clear(above)) return above;
+        }
+        for (auto candidate : {box(mouseX + 36, mouseY - height / 2), box(mouseX - width - 36, mouseY - height / 2),
+                               box(mouseX - width / 2, mouseY + 32), box(mouseX - width / 2, mouseY - height - 58)})
+            if (clear(candidate)) return candidate;
+    }
+    // 先尝试远离指针的一侧。满场时宁可暂时不显示，也不盖住其他可选目标。
+    std::array<ControlBounds, kBattleSlots> actors{};
+    int count = 0;
+    if (targeting) {
+        for (const auto& member : visual.units) {
+            if (member.id == unit.id || member.escaped || count == kBattleSlots) continue;
+            actors[count++] = BattleUnitScreenBounds(session, member);
+        }
+    }
+    const int left = TimelineRight() + 8;
+    const bool rightFirst = mouseX < platform::gWindowWidth / 2;
+    for (int x : {rightFirst ? maxX : left, rightFirst ? left : maxX, 8, (platform::gWindowWidth - width) / 2}) {
+        for (int y : {40, maxY, maxY / 2, 6}) {
+            const auto candidate = box(x, y);
+            if (clear(candidate) && std::none_of(actors.begin(), actors.begin() + count,
+                [&](const auto& actor) { return actor.Overlaps(candidate); })) return candidate;
+        }
     }
     return std::nullopt;
 }
@@ -1349,10 +1379,8 @@ void DrawStatusFrame(const ControlBounds& bounds)
 {
     const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
     constexpr auto path = L"effects/arcane-ui/battle-status-panel.png";
-    // 常见的两行抗性直接使用原尺寸。窄卡与多状态面板仅延伸无装饰的中段。
-    if (width == PartyLayout::pairWidth && height == 50) {
-        if (render::DrawPngImage(path, nullptr, bounds.left, bounds.top, width, height, 0xFFFFFFFFu, 226) >= 0) return;
-    } else if (height >= 26) {
+    // 保留原图的金边、角饰和标题，只有中段按卡片尺寸延伸。
+    if (height >= 26) {
         const std::array sx{0, 18, 424, 442}, sy{0, 20, 44, 50};
         const std::array dx{0, 18, width - 18, width}, dy{0, 20, height - 6, height};
         bool failed = false;
@@ -1368,8 +1396,7 @@ void DrawStatusFrame(const ControlBounds& bounds)
     Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, 228);
 }
 
-void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual,
-    const Unit* partyUnit, int active, const Cost& cost)
+void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
     auto* controls = session.Tactical().controls.get();
     const auto* mouse = session.UiFrame().mouse.state.get();
@@ -1380,12 +1407,16 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual,
     const int mouseX = mouse->mouseX.Peek();
     const int mouseY = mouse->mouseY.Peek();
     if (NativeWindowsObscure(session,mouseX,mouseY,mouseX+1,mouseY+1)) return;
-    const bool pinned = previous.Contains(mouseX,mouseY);
-    if (controls->inspectedAlly >= 0 && !controls->selection)
-        partyUnit = FindUnit(visual, controls->inspectedAlly);
-    if (partyUnit && !controls->selection && partyUnit->owner == visual.owner) {
-        const int id = partyUnit->id == visual.owner ? ui::WindowId_PlayerAttributes : ui::WindowId_PetAttributes;
-        if (VisibleNativeWindow(session, id) && !ui::WindowRuntime_HidesHudWindow(session, id)) return;
+    const bool pinned = !controls->selection && previous.Contains(mouseX, mouseY);
+    // 队伍栏悬停只高亮卡片。点击查看队友时仍可用战斗快照，场上单位按格子悬停。
+    const auto* partyUnit = controls->inspectedAlly >= 0 && !controls->selection
+        ? FindUnit(visual, controls->inspectedAlly) : nullptr;
+    if (partyUnit && partyUnit->owner == visual.owner) {
+        const auto open = [&](int id) {
+            return VisibleNativeWindow(session, id) && !ui::WindowRuntime_HidesHudWindow(session, id);
+        };
+        if (partyUnit->id == visual.owner ? std::ranges::any_of(ui::detail::kPlayerInfoPages, open)
+                                        : open(ui::WindowId_PetAttributes)) return;
     }
     const Unit* unit = partyUnit;
     if (!unit && pinned) unit=FindUnit(visual,controls->statusUnit);
@@ -1399,79 +1430,65 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual,
     if (!partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
         !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->statusResistances &&
         (!unit->unifiedStatus || unit->effects.empty())) return;
-    const auto statuses=OrderedStatuses(*unit);
-    const auto* knight = unit->oathGuard >= 0 ? FindUnit(visual, unit->oathGuard) : nullptr;
-    const int oathHeight = knight ? 18 : 0;
-    const int craftHeight = unit->dualForm || unit->insightTurns ? 18 : 0;
-    const int intelHeight=unit->intel?36:0;
-    const int darkHeight=unit->darkness?18:0;
-    // 普通单人/宠物详情在 640×480 下用三行排完，避免压住指令环的移动、魔法按钮。
-    const auto name=DisplayName(*unit);
-    const auto hp=std::format(L"HP {}/{}",unit->hp,unit->maxHp);
-    const auto mp=std::format(L"MP {}/{}",unit->mp,unit->maxMp);
-    const auto cp=std::format(L"CP {}/{}",unit->cp,unit->maxCp);
-    const int spend=PartySpend(*unit,active,cost);
-    const auto fee=spend>0 ? std::wstring(cost.cp?L"预计 CP -":L"预计 MP -")+std::to_wstring(spend) : std::wstring{};
-    // 队伍栏已有三项资源，悬停时将标题右侧留给魔攻、魔防。场上敌人仍显示完整资源。
-    const bool magicInTitle = IsPartyUnit(*unit) && unit->combatAttributes && unit->statusResistances
-        && ReadPartyLayout(visual).portraits;
-    auto resources = magicInTitle
-        ? std::format(L"魔攻 {}    魔防 {}", unit->combatAttributes->magicAttack, unit->combatAttributes->magicDefense)
-        : hp + L"  " + mp + L"  " + cp;
-    if (!fee.empty()) resources += L"   " + fee;
-    const int nameWidth = render::TextMeasure(name, 12);
-    const int resourceWidth = render::TextMeasure(resources, 12);
-    const int baseWidth = std::min(platform::gWindowWidth-16, std::max(PartyLayout::pairWidth, 48+nameWidth+resourceWidth));
-    const bool oneLine = nameWidth+resourceWidth+48 <= baseWidth;
-    int titleHeight = oneLine ? 18 : 35;
-    const int statCount = (unit->combatAttributes && !magicInTitle ? 2 : 0)
-        + (unit->statusResistances ? static_cast<int>(kStatusResistanceCount) : 0);
-    int statColumns = std::clamp((baseWidth-16)/64, 1, statCount == 10 ? 5 : 6);
-    const int statRows = (statCount + statColumns - 1) / statColumns;
-    const int headerHeight = titleHeight + oathHeight + craftHeight + intelHeight + darkHeight + statRows*15 + 2;
-    constexpr int rowHeight=kStatusIconSize+8;
-    const int maximumHeight=(std::max)(rowHeight+headerHeight+18,TacticalPartyTop()-12);
-    const int count=static_cast<int>(statuses.size());
-    int maximumRows=(std::max)(1,(maximumHeight-headerHeight)/rowHeight);
-    const bool scrolling=count>maximumRows*3;
-    const int footerHeight=scrolling ? 18 : 0;
-    maximumRows=(std::max)(1,(maximumHeight-headerHeight-footerHeight)/rowHeight);
-    const int columns=std::clamp((count+maximumRows-1)/maximumRows,1,3);
-    const int visible=(std::min)(count,maximumRows*columns);
-    const int rows=(visible+columns-1)/columns;
-    const int maximumScroll=(std::max)(0,count-visible);
-    if (controls->statusUnit!=unit->id) controls->statusScroll=0;
-    const auto wheel=std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
-    if (pinned && maximumScroll>0 && wheel!=0)
-        controls->statusScroll+=wheel>0 ? -columns : columns;
-    controls->statusScroll=std::clamp(controls->statusScroll,0,maximumScroll);
-    int width=std::min(platform::gWindowWidth-16,std::max(baseWidth,columns*300));
-    int height=headerHeight+rows*rowHeight+footerHeight;
-    auto placement=FindStatusBounds(session,*controls,width,height,mouseX,mouseY,partyUnit!=nullptr,previous);
-    // 640×480 的战技/魔法窗下方放不下横卡时，利用时间线下方的空位竖排。
-    bool narrow=false;
-    int statPitch=15;
-    if (!placement && count==0 && !knight && !craftHeight && !intelHeight && !darkHeight) {
-        constexpr int sideWidth=124;
-        const int head=fee.empty()?64:78;
-        // 窄卡标题只能容纳名字，魔攻和魔防放回数值区。
-        const int sideHeight=head+((statCount+(magicInTitle?2:0)+1)/2)*14+3;
-        if (auto side=FindStatusBounds(session,*controls,sideWidth,sideHeight,mouseX,mouseY,partyUnit!=nullptr,previous)) {
-            placement=side;
-            narrow=true;
-            titleHeight=head;
-            statColumns=2;
-            statPitch=14;
-            width=sideWidth;
-            height=sideHeight;
-        }
+    const auto statuses = OrderedStatuses(*unit);
+    const int spend = PartySpend(*unit, active, cost);
+    const int width = std::min(platform::gWindowWidth - 16, statuses.empty() && !unit->intel ? 168 : 202);
+    constexpr int meterPitch = 15;
+    constexpr int statsPitch = 16;
+    constexpr int effectPitch = 21;
+    constexpr int statsTop = 22 + 3 * meterPitch + 3;
+
+    // 魔攻、魔防固定成对。仅列出已知且非零的抗性，不用十个零值撑宽浮窗。
+    struct Stat { std::wstring_view label; int value; };
+    std::array<Stat, kStatusResistanceCount + 2> stats{};
+    int statCount = 0;
+    if (unit->combatAttributes) {
+        stats[statCount++] = {L"魔攻", unit->combatAttributes->magicAttack};
+        stats[statCount++] = {L"魔防", unit->combatAttributes->magicDefense};
     }
-    // 多状态详情比剩余的空白更大时，按一个整体置于前景，保留滚轮操作。
-    const int fallbackX=std::clamp(mouseX-width/2,8,platform::gWindowWidth-width-8);
-    const int fallbackY=std::max(6,TacticalPartyTop()-height-(controls->selection?30:0));
-    const auto bounds=placement.value_or(ControlBounds{fallbackX,fallbackY,fallbackX+width,fallbackY+height});
-    const int columnWidth=width/columns;
-    const int x=bounds.left,y=bounds.top;
+    if (unit->statusResistances) for (std::size_t i = 0; i < kStatusResistanceCount; ++i) {
+        const bool known = i < kAilmentResistanceCount ||
+            (i == kInstantDeathResistance && unit->instantDeathResistanceKnown) ||
+            (i == kAttributeDownResistance && unit->attributeDownResistanceKnown);
+        const int value = (*unit->statusResistances)[i];
+        if (known && value != 0) stats[statCount++] = {kAilmentNames[i], value};
+    }
+    std::vector<std::wstring> notes;
+    if (const auto* guard = unit->oathGuard >= 0 ? FindUnit(visual, unit->oathGuard) : nullptr) {
+        const bool nearby = FootprintDistance(unit->cell, unit->size, guard->cell, guard->size) <= 3;
+        notes.push_back((unit->lanceCharges > 0 ? std::format(L"枪阵余{}次 ", unit->lanceCharges)
+            : std::wstring(nearby ? L"誓约代挡 " : L"守护超距 ")) + DisplayName(*guard));
+    }
+    if (unit->dualForm) notes.push_back(std::format(L"{}  余{}动",
+        unit->dualForm == 1 ? L"攻姿 攻+15% 防-10%" : L"守姿 防+20% 攻-10%", unit->formTurns));
+    else if (unit->insightTurns)
+        notes.push_back(std::format(L"洞察 {}动 {}", unit->insightTurns, AffinityHint(unit->affinityMask)));
+    if (unit->intel) {
+        const auto& intel = *unit->intel;
+        notes.push_back(std::format(L"Lv{}  攻{}  防{}  敏{}", intel.level, intel.attack, intel.defense, intel.agility));
+        notes.push_back(std::format(L"移动{} 射程{} 行动{}次{}", intel.movement, unit->range, unit->actions,
+            unit->pushImmune ? L" 免击退" : L""));
+    }
+    if (unit->darkness) notes.push_back(std::format(L"黑暗 命中-30 余{}回合", unit->darkness));
+    if (spend > 0) notes.push_back(std::format(L"预计 {} -{}", cost.cp ? L"CP" : L"MP", spend));
+    const int noteTop = statsTop + ((statCount + 1) / 2) * statsPitch;
+    const int effectTop = noteTop + static_cast<int>(notes.size()) * statsPitch;
+    const int count = static_cast<int>(statuses.size());
+    const int visible = std::min(count, controls->selection ? 3 : 5);
+    const int maximumScroll = count - visible;
+    const bool scrollable = maximumScroll > 0 && !controls->selection;
+    if (controls->statusUnit != unit->id || !scrollable) controls->statusScroll = 0;
+    if (pinned && scrollable) {
+        const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
+        controls->statusScroll += (wheel < 0) - (wheel > 0);
+    }
+    controls->statusScroll = std::clamp(controls->statusScroll, 0, maximumScroll);
+    const int height = effectTop + visible * effectPitch + (maximumScroll ? 16 : 0) + 5;
+    const auto placement = FindStatusBounds(session, *controls, visual, *unit, width, height,
+        mouseX, mouseY, partyUnit != nullptr, previous);
+    if (!placement) return;
+    const auto bounds = *placement;
+    const int x = bounds.left, y = bounds.top;
     // 窗口绘制完后再提交独立文字链。底色、图标、文字一起排序，位于鼠标和原生悬停提示下方。
     render::ClearTextQueueTail_456D50(5);
     const auto first=render::gGraphicQueue.count;
@@ -1482,90 +1499,62 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual,
             static_cast<std::int8_t>(color==5?0x80:color==4?0x8C:color==7?0x8D:color==1?0x93:0xFB),line,0,&clip);
     };
     DrawStatusFrame(bounds);
-    const int titleRight = bounds.right - 19;
-    const int resourceX = oneLine ? titleRight-resourceWidth : x+9;
-    paperLabel(x+19, y+4, !narrow && oneLine ? resourceX-x-25 : width-38, name, 5);
-    if (narrow) {
-        paperLabel(x+8,y+20,width-16,hp,1);
-        paperLabel(x+8,y+34,width-16,mp,1);
-        paperLabel(x+8,y+48,width-16,cp,1);
-        if (!fee.empty()) paperLabel(x+8,y+62,width-16,fee,4);
-    } else {
-        paperLabel(resourceX,y+(oneLine?4:20),resourceWidth+2,resources,oneLine?5:1);
-    }
-    if (knight) {
-        const bool nearby = FootprintDistance(unit->cell, unit->size, knight->cell, knight->size) <= 3;
-        const auto guard = unit->lanceCharges > 0
-            ? std::format(L"不落枪阵　共享剩余 {} 次 · ", unit->lanceCharges)
-            : std::wstring(nearby ? L"誓约守护　代挡 1 次 · " : L"誓约守护　超出 3 格 · ");
-        paperLabel(x+8,y+titleHeight,width-16,guard + DisplayName(*knight),4);
-    }
-    const int craftY = y + titleHeight + oathHeight;
-    if (unit->dualForm)
-        paperLabel(x+8,craftY,width-16,std::format(L"{}　剩余 {} 次行动",
-            unit->dualForm == 1 ? L"攻姿　攻 +15% 防 −10%" : L"守姿　防 +20% 攻 −10%",unit->formTurns),4);
-    else if (unit->insightTurns)
-        paperLabel(x+8,craftY,width-16,std::format(L"洞察　{}　剩余 {} 次行动",AffinityHint(unit->affinityMask),unit->insightTurns),4);
-    const int base=craftY+craftHeight;
-    if(unit->intel) {
-        const auto& intel=*unit->intel;
-        paperLabel(x+8,base,width-16,std::format(L"情报  Lv{}  攻 {}  防 {}  敏 {}",
-            intel.level,intel.attack,intel.defense,intel.agility),4);
-        paperLabel(x+8,base+18,width-16,std::format(L"移动 {}  射程 {}  行动 {} 次{}",
-            intel.movement,unit->range,unit->actions,unit->pushImmune?L"  免击退":L""));
-    }
-    if(unit->darkness)
-        paperLabel(x+8,base+intelHeight,width-16,std::format(L"黑暗　命中 -30　剩余 {} 回合",unit->darkness),4);
-    const int attributesY=base+intelHeight+darkHeight;
-    const int cellWidth=(width-16)/statColumns;
-    const int cells = statCount + (narrow && magicInTitle ? 2 : 0);
-    const int lines = (cells + statColumns - 1) / statColumns;
-    if (cells) {
-        for (int col=1; col<std::min(statColumns,cells); ++col) {
-            const int rule = x + 8 + col*cellWidth;
-            Box(rule, attributesY+4, 1, lines*statPitch-6, 0xFFC7A670u, 228);
-            Box(rule+1, attributesY+4, 1, lines*statPitch-6, 0xFFFFF4CEu, 228);
-        }
-    }
-    int cell=0;
-    const auto stat=[&](std::wstring_view label, std::wstring value, bool emphasized=false) {
-        const int left=x+8+(cell%statColumns)*cellWidth;
-        const int top=attributesY+2+(cell/statColumns)*statPitch;
-        const int inset=narrow?3:8;
-        const int size=render::TextMeasure(value,12);
-        paperLabel(left+inset,top,cellWidth-2*inset-size,label,4);
-        paperLabel(left+cellWidth-inset-size,top,size+1,value,emphasized?1:0);
-        ++cell;
+    const auto title = PartyName(DisplayName(*unit), width - 40);
+    const int titleWidth = render::TextMeasure(title, 12);
+    paperLabel(x + (width - titleWidth) / 2, y + 4, titleWidth + 1, title, 5);
+    const auto meter = [&](int row, std::wstring_view label, int value, int maximum,
+                           std::uint32_t color, std::uint32_t light) {
+        const int top = y + 22 + row * meterPitch;
+        const int valueWidth = std::min(85, width - 76);
+        const auto text = MeterReadout(L"", value, maximum, valueWidth);
+        const int size = render::TextMeasure(text, 12);
+        const int track = width - 40 - std::max(55, size);
+        const int fill = maximum > 0 ? static_cast<int>(static_cast<std::int64_t>(track - 2)
+            * std::clamp(value, 0, maximum) / maximum) : 0;
+        paperLabel(x + 9, top, 20, label, 4);
+        Box(x + 29, top + 4, track, 6, 0xFF96734Au, 227);
+        Box(x + 30, top + 5, track - 2, 4, 0xFFD9C29Au, 228);
+        const int used = value > 0 && maximum > 0 ? std::max(1, fill) : 0;
+        Box(x + 30, top + 5, used, 4, color, 229);
+        Box(x + 30, top + 5, used, 1, light, 230);
+        paperLabel(bounds.right - 9 - size, top, size + 1, text);
     };
-    if (unit->combatAttributes && (!magicInTitle || narrow)) {
-        stat(L"魔攻",std::to_wstring(unit->combatAttributes->magicAttack),true);
-        stat(L"魔防",std::to_wstring(unit->combatAttributes->magicDefense),true);
+    meter(0, L"HP", unit->hp, unit->maxHp, 0xFFD75542u, 0xFFFFA986u);
+    meter(1, L"MP", unit->mp, unit->maxMp, 0xFF387BB2u, 0xFF8FD4F8u);
+    meter(2, L"CP", unit->cp, unit->maxCp, 0xFFCD8B23u, 0xFFFFDC71u);
+    if (statCount || !notes.empty() || visible) {
+        Box(x + 8, y + statsTop - 3, width - 16, 1, 0xFFC7A670u, 228);
+        Box(x + 8, y + statsTop - 2, width - 16, 1, 0xFFFFF4CEu, 228);
     }
-    if (unit->statusResistances) for (std::size_t index=0;index<kStatusResistanceCount;++index) {
-        const bool known=index<kAilmentResistanceCount ||
-            (index==kInstantDeathResistance && unit->instantDeathResistanceKnown) ||
-            (index==kAttributeDownResistance && unit->attributeDownResistanceKnown);
-        const auto value=(*unit->statusResistances)[index];
-        stat(kAilmentNames[index],known?std::to_wstring(value):L"—",known && value==100);
+    for (int i = 0; i < statCount; ++i) {
+        const int left = x + 9 + (i % 2) * (width / 2);
+        const int top = y + statsTop + (i / 2) * statsPitch;
+        const auto value = std::to_wstring(stats[i].value);
+        const int size = render::TextMeasure(value, 12);
+        paperLabel(left, top, 32, stats[i].label, 4);
+        paperLabel(left + width / 2 - 18 - size, top, size + 1, value, 1);
+        if (i % 2) Box(x + width / 2, top + 2, 1, 11, 0xFFC7A670u, 228);
     }
-    for (int index=0;index<visible;++index) {
-        const auto& effect=*statuses[static_cast<std::size_t>(index+controls->statusScroll)];
-        const int left=x+6+(index/rows)*columnWidth;
-        const int top=y+headerHeight+(index%rows)*rowHeight;
-        if (!DrawStatusIcon(effect,left,top+3,kStatusIconSize,229))
-            paperLabel(left,top+3,kStatusIconSize,StatusName(effect).substr(0,1),4);
-        const int textLeft=left+kStatusIconSize+8;
-        const int textWidth=columnWidth-kStatusIconSize-15;
-        paperLabel(textLeft,top+2,textWidth,StatusDescription(effect),effect.value<0 ? 7 : 0);
-        paperLabel(textLeft,top+20,textWidth,StatusOrigin(effect,visual),4);
+    for (int i = 0; i < static_cast<int>(notes.size()); ++i)
+        paperLabel(x + 9, y + noteTop + i * statsPitch, width - 18, PartyName(notes[i], width - 18), 4);
+    for (int i = 0; i < visible; ++i) {
+        const auto& effect = *statuses[static_cast<std::size_t>(controls->statusScroll + i)];
+        const int top = y + effectTop + i * effectPitch;
+        if (!DrawStatusIcon(effect, x + 8, top + 1, 18, 229))
+            paperLabel(x + 10, top + 3, 16, StatusName(effect).substr(0, 1), 4);
+        paperLabel(x + 31, top + 3, width - 39, PartyName(StatusDescription(effect), width - 39),
+            effect.value < 0 ? 7 : 0);
     }
-    if (scrolling)
-        paperLabel(x+8,y+height-footerHeight,width-16,L"滚轮查看　"+std::to_wstring(controls->statusScroll+1)
-            +L"–"+std::to_wstring(controls->statusScroll+visible)+L" / "+std::to_wstring(count),4);
+    if (maximumScroll) {
+        const auto summary = scrollable
+            ? std::format(L"滚轮查看  {}–{} / {}", controls->statusScroll + 1, controls->statusScroll + visible, count)
+            : std::format(L"另有 {} 个状态", maximumScroll);
+        paperLabel(x + 9, y + height - 20, width - 18, summary, 4);
+    }
     render::ClearTextQueueTail_456D50(5);
     render::QueueWindowStackRange(first,render::gGraphicQueue.count,0x0FFE);
     controls->statusUnit=unit->id;
-    controls->statusDetail=bounds;
+    if (scrollable) controls->statusDetail = bounds;
 }
 
 void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, int left, int top, int bottom)
@@ -2180,6 +2169,7 @@ MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction act
 
     switch (action) {
     case MenuAction::Commands:
+        controls.commandsCollapsed = false;
         controls.selection.reset();
         if (controls.skills) CloseWindow(session, ui::WindowId_Skill);
         controls.skills = false;
@@ -2246,12 +2236,14 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     }
     auto& controls = *battle.controls;
     const bool sameWave = controls.lease == display.lease && controls.wave == display.wave;
-    const bool changed = !sameWave || controls.sequence != display.sequence || controls.active != display.active
-        || controls.modeEpoch != control.modeEpoch || controls.controllerId != control.controllerId
-        || controls.centralized != control.centralized || controls.commandIdentity != identity;
+    const bool sameTurn = sameWave && controls.sequence == display.sequence && controls.active == display.active
+        && controls.modeEpoch == control.modeEpoch && controls.controllerId == control.controllerId
+        && controls.centralized == control.centralized;
+    const bool changed = !sameTurn || controls.commandIdentity != identity;
     const bool retireMenus = changed && controls.active >= 0 && (controls.centralized || control.centralized);
     if (changed) {
         HideMenus(session, controls);
+        const bool commandsCollapsed = sameTurn && controls.commandsCollapsed;
         const int timelineScroll = sameWave ? controls.timelineScroll : 0;
         const bool timelineExpanded = sameWave && controls.timelineExpanded;
         const auto timeline = controls.timeline;
@@ -2270,6 +2262,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         controls.controllerId = control.controllerId;
         controls.centralized = control.centralized;
         controls.commandIdentity = identity;
+        controls.commandsCollapsed = commandsCollapsed;
         controls.timelineScroll = timelineScroll;
         controls.timelineExpanded = timelineExpanded;
         controls.timeline = timeline;
@@ -2322,7 +2315,10 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
             && !ui::WindowRuntime_PointerDragBlocksMouse(session)
             && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
-            if (const auto* member = PartyCardRecipient(display, x, y)) {
+            if (controls.ShowCommandToggle() && CommandToggleBounds().Contains(x, y) && CommandFrameReady(session)) {
+                controls.commandsCollapsed = !controls.commandsCollapsed;
+                controls.pointerCaptured = true;
+            } else if (const auto* member = PartyCardRecipient(display, x, y)) {
                 InspectPartyMember(session, controls, display, *member);
                 controls.pointerCaptured = true;
             } else if (!controls.statusDetail.Contains(x, y)) {
@@ -2443,17 +2439,37 @@ int TacticalPartyTop() noexcept
     return std::max(1, platform::gWindowHeight - ReadTacticalLayout().footer);
 }
 
-bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom)
+ControlBounds CommandToggleBounds() noexcept
+{
+    const auto chat = ui::detail::WindowBottomBar_TacticalRect();
+    constexpr int gap = 4;
+    return {chat.x, chat.y - gap - chat.height, chat.x + chat.width, chat.y - gap};
+}
+
+static bool HudOverlaps(session::ClientSession& session, const ControlBounds& rect)
 {
     const auto* controls = session.Tactical().controls.get();
-    const ControlBounds rect{left, top, right, bottom};
     const int timerLeft = platform::gWindowWidth - 83;
     return (controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
+            || (controls->ShowCommandToggle() && CommandToggleBounds().Overlaps(rect))
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
-            || controls->statusDetail.Overlaps(rect)
+            || (!controls->selection && controls->statusDetail.Overlaps(rect))
             || controls->returnToController.Overlaps(rect)
-            || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.Overlaps(rect); })))
+            || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.Overlaps(rect); })));
+}
+
+bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom)
+{
+    return HudOverlaps(session, {left, top, right, bottom})
         || NativeWindowsObscure(session, left, top, right, bottom);
+}
+
+bool ControlsBlockWheel(session::ClientSession& session, int x, int y)
+{
+    const auto& controls = session.Tactical().controls;
+    return (controls && controls->pointerCaptured) || ui::WindowRuntime_PointerDragBlocksMouse(session)
+        || HudOverlaps(session, {x, y, x + 1, y + 1})
+        || ui::WindowRuntime_TacticalHudObscures(session, x, y, x + 1, y + 1, true);
 }
 
 bool ControlsCover(session::ClientSession& session, int x, int y)
@@ -2699,8 +2715,8 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         }
     }
     const Cost cost=forecast?ReadCost(*forecast):Cost{};
-    const auto* partyUnit=DrawParty(session,visual,current,cost);
-    DrawStatusDetails(session,visual,partyUnit,current,cost);
+    DrawParty(session, visual, current, cost);
+    DrawStatusDetails(session, visual, current, cost);
     if (controls) {
         DrawTimer(session, *controls);
         if (IsTargeting(session)) {
@@ -2816,7 +2832,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     }
     const auto control = ResolveControl(session);
     const int x = timelineRight + 8;
-    const int width = std::max(0, platform::gWindowWidth - timelineRight - ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight).width - 16);
+    const int width = std::max(0, platform::gWindowWidth - timelineRight - CurrentCommandMenuLayout(session).width - 16);
     if (controls) controls->returnToController = {};
     if (control.centralized && !visual.opening) {
         if (!control.isController) {

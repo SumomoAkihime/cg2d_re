@@ -4778,7 +4778,7 @@ bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowIn
 }
 
 bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
-    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept
+    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom, bool forWheel) noexcept
 {
     const auto overlaps = [&](int x0, int y0, int x1, int y1) {
         return x0 < x1 && y0 < y1 && left < x1 && right > x0 && top < y1 && bottom > y0;
@@ -4791,7 +4791,9 @@ bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
         return true;
     const auto intersects = [&](const WindowInstance& window) {
         std::int32_t x0, y0, x1, y1;
-        return WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1) && overlaps(x0, y0, x1, y1);
+        if (!WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1) || !overlaps(x0, y0, x1, y1)) return false;
+        // 指令环只有六个按钮使用鼠标，透明区域允许滚轮操作地图。点击与拖动沿用原判定。
+        return !forWheel || window.id != WindowId_BattleCommand || detail::TacticalCommandButtonAt(window, left, top);
     };
     for (const auto* window : detail::WindowRuntime_Windows(session))
         if (window && intersects(*window)) return true;

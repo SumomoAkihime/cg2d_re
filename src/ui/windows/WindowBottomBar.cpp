@@ -1,5 +1,6 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/platform/LegacyMouse.hpp"
+#include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/TextPendingQueue.hpp"
@@ -115,24 +116,33 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
         && platform::IsSessionInputTarget(session) && !WindowRuntime_PointerDragBlocksMouse(session);
     const int mouseX = acceptsMouse ? frame.mouse.state->mouseX.Peek() : -1;
     const int mouseY = acceptsMouse ? frame.mouse.state->mouseY.Peek() : -1;
-    const bool inside = acceptsMouse && mouseX >= rect.x && mouseX < rect.x + rect.width
-        && mouseY >= rect.y && mouseY < rect.y + rect.height;
-    const bool click = inside
-        && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown) != 0;
-    if (inside) {
-        frame.windowHasFocus = 1;
-        frame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
+    const auto drawButton = [&](tactical::ControlBounds bounds, std::wstring_view label, bool selected) {
+        const bool inside = acceptsMouse && bounds.Contains(mouseX, mouseY);
+        if (inside) {
+            frame.windowHasFocus = 1;
+            frame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
+        }
+        const bool pressed = inside && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left);
+        const bool down = pressed || selected;
+        const int shift = down ? 1 : 0;
+        const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
+        render::ClearTextQueueTail_456D50(3);
+        render::DrawText2_456670(static_cast<std::int16_t>(bounds.left + (width - render::TextMeasure(label,12))/2 + shift),
+            static_cast<std::int16_t>(bounds.top + (height - 12)/2 + shift), 3, 12, pressed ? 79 : 0, label, 0);
+        nativeMenuSkin::DrawDialogButton(bounds.left, bounds.top, width, down ? 243049 : inside ? 243050 : 243048);
+        render::ClearTextQueueTail_456D50(3);
+    };
+    const tactical::ControlBounds chat{rect.x, rect.y, rect.x + rect.width, rect.y + rect.height};
+    if (acceptsMouse && chat.Contains(mouseX, mouseY)
+        && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown))
+        WindowRuntime_ToggleTacticalChat(session);
+    drawButton(chat, frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天", frame.tacticalHud.chatExpanded);
+
+    // 主环在战斗输入阶段切换，此处只负责与聊天按钮相同的原生三态绘制。
+    const auto& controls = session.Tactical().controls;
+    if (controls && controls->ShowCommandToggle() && tactical::CommandFrameReady(session)) {
+        drawButton(tactical::CommandToggleBounds(), controls->commandsCollapsed ? L"展开指令" : L"收起指令", false);
     }
-    if (click) WindowRuntime_ToggleTacticalChat(session);
-    const bool pressed = inside && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left);
-    const bool down = pressed || frame.tacticalHud.chatExpanded;
-    const std::wstring_view label = frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天";
-    const int shift = down ? 1 : 0;
-    render::ClearTextQueueTail_456D50(3);
-    render::DrawText2_456670(static_cast<std::int16_t>(rect.x + (rect.width - render::TextMeasure(label,12))/2 + shift),
-        static_cast<std::int16_t>(rect.y + (rect.height - 12)/2 + shift), 3, 12, pressed ? 79 : 0, label, 0);
-    nativeMenuSkin::DrawDialogButton(rect.x, rect.y, rect.width, down ? 243049 : inside ? 243050 : 243048);
-    render::ClearTextQueueTail_456D50(3);
 }
 
 void WindowBottomBar_RenderTacticalHint(session::ClientSession& session)
