@@ -359,8 +359,14 @@ const std::array<const wchar_t*, 20> gTribeNames57CB54 {{ // 原全局：0x0057C
     L"邪魔系",
     L"神族",
     L"精灵族",
-    kTribeUnopened585C50, kTribeUnopened585C50, kTribeUnopened585C50, kTribeUnopened585C50,
-    kTribeUnopened585C50, kTribeUnopened585C50, kTribeUnopened585C50, kTribeUnopened585C50,
+    L"古龙族",
+    L"幽灵系",
+    L"精怪族",
+    L"深海系",
+    L"羽族",
+    L"远古族",
+    L"洪荒族",
+    kTribeUnopened585C50,
 }};
 
 static const std::array<std::int32_t, 8> gSelectorOwnX54F584 {100, 36, 36, 165, 165, 36, 165, 165}; // 原全局：0x0054F584。
@@ -532,6 +538,7 @@ static constexpr auto kWindowCategories = std::to_array<std::int8_t>({
     1, 1, 1, 2, 2, 2, 2, 4, // 大地图与小地图同为4类，入口关闭其它非默认窗口。
     1, // 72：宠物装备与其它宠物详情页同类。
     4, // 73：个人星盘与普通背包共存；工房模式在开窗时设置类别。
+    1, // 74：钓鱼选饵。
 });
 static_assert(kWindowCategories.size() == kWindowCount);
 
@@ -643,6 +650,7 @@ static auto gWindowDragPrototypes57C24C = std::to_array<WindowDragPrototype*>({ 
     &gDragPrototypes[41], // 71：标题及地图拖动由大地图元素回调区分。
     &gDragPrototypes[8], // 72：沿用宠物详情页的标题拖动区域。
     &gDragPrototypes[41], // 73：奥术星盘使用现有零矩形原型。
+    &gDragPrototypes[3], // 74：沿用采集窗标题拖动区域。
 });
 static_assert(gWindowDragPrototypes57C24C.size() == kWindowCount);
 

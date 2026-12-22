@@ -927,7 +927,7 @@ static void ProcessBattleMSkill98Mode7(YobiAction* const scene, BattleScenePaylo
                 scene->ownerSession->WorldScene().battle.allEntries[gearTargetPosition]->payload.battleActor
                     ->gear13B4->value1D4 = gearTargetPosition;
             }
-            for (std::size_t index = 0; index < 2; ++index) {
+            for (std::size_t index = 0; index < actor->payload.battleActor->auxiliaryGear13B8.size(); ++index) {
                 YobiAction* const target = scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mTargetPosition];
                 YobiAction* const auxiliary = target->payload.battleActor->auxiliaryGear13B8[index];
                 if (auxiliary != nullptr) {

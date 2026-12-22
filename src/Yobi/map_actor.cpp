@@ -356,6 +356,51 @@ static void UpdateActorSpiralPhase(YobiAction* const action, MapActorPayload* co
     ++payload->transitionProgress48;
 }
 
+static void ClearMapAuxiliaryGear(MapActorPayload& payload)
+{
+    for (auto& pair : payload.auxiliaryGear) {
+        for (auto& child : pair) {
+            if (child != nullptr) {
+                MarkDeath(child);
+                child = nullptr;
+            }
+        }
+    }
+}
+
+static YobiAction* CreateMapAuxiliaryGear(YobiAction* const action, const std::int32_t image)
+{
+    const std::int32_t y = static_cast<std::int32_t>(action->mapY1F0);
+    const std::int32_t x = static_cast<std::int32_t>(action->mapX1E0);
+    return NewYobiGearPet_441130(action, image, x, y);
+}
+
+// cg2g 444D00、51BE30：增量外观先写两路主图，再写两路相邻图，只发布第一路类型。
+void UpdateMapAppearanceGear(YobiAction* const action, const std::int32_t image,
+    const std::int32_t kind, const bool playerReply)
+{
+    auto& payload = *action->payload.mapActor;
+    if (playerReply ? image != 0 : image > 0) {
+        const auto mapped = character_select::ResolveCharacterImageForVersion(*action->ownerSession, image);
+        const int layers = kind == MapGearKind_AdjacentImagePair ? 2 : 1;
+        for (int layer = 0; layer < layers; ++layer) {
+            const auto imageNo = mapped + layer;
+            for (auto& pair : payload.auxiliaryGear) {
+                auto& child = pair[layer];
+                if (child == nullptr) child = CreateMapAuxiliaryGear(action, imageNo);
+                if (child != nullptr) {
+                    child->imageNo = playerReply
+                        ? character_select::ResolveCharacterImageForVersion(*action->ownerSession, imageNo)
+                        : imageNo;
+                }
+            }
+        }
+    } else {
+        ClearMapAuxiliaryGear(payload);
+    }
+    payload.auxiliaryGearKinds[0] = kind;
+}
+
 // 原函数：0x0043DD00。
 std::int32_t ParseMapActorAttachments_43DD00(
     session::ClientSession& session,
@@ -373,14 +418,7 @@ std::int32_t ParseMapActorAttachments_43DD00(
             MarkDeath(payload->mainGear30);
             payload->mainGear30 = nullptr;
         }
-        if (payload->firstAuxiliaryGear34 != nullptr) {
-            MarkDeath(payload->firstAuxiliaryGear34);
-            payload->firstAuxiliaryGear34 = nullptr;
-        }
-        if (payload->secondAuxiliaryGear38 != nullptr) {
-            MarkDeath(payload->secondAuxiliaryGear38);
-            payload->secondAuxiliaryGear38 = nullptr;
-        }
+        ClearMapAuxiliaryGear(*payload);
     }
 
     if ((flags & MapAttachmentInputMask_GearList) != 0) {
@@ -403,26 +441,18 @@ std::int32_t ParseMapActorAttachments_43DD00(
                 ++field;
                 const std::int32_t imageNo =
                     character_select::ResolveCharacterImageForVersion(session, std::atoi(buffer));
-                if (payload != nullptr) {
-                    if (index == 0) {
-                        const std::int32_t y =
-                            static_cast<std::int32_t>(action->mapY1F0);
-                        const std::int32_t x =
-                            static_cast<std::int32_t>(action->mapX1E0);
-                        payload->firstAuxiliaryGear34 = NewYobiGearPet_441130(action, imageNo, x, y);
-                        payload->firstAuxiliaryGearKind3C = kind;
-                    } else if (index == 1) {
-                        if (kind >= MapGearKind_DirectionalBatch10 && kind <= MapGearKind_DirectionalBatch12
-                            && payload->firstAuxiliaryGearKind3C >= MapGearKind_DirectionalBatch10 && payload->firstAuxiliaryGearKind3C <= MapGearKind_DirectionalBatch12) {
-                            MarkDeath(payload->firstAuxiliaryGear34);
-                            payload->firstAuxiliaryGear34 = nullptr;
-                        }
-                        const std::int32_t y =
-                            static_cast<std::int32_t>(action->mapY1F0);
-                        const std::int32_t x =
-                            static_cast<std::int32_t>(action->mapX1E0);
-                        payload->secondAuxiliaryGear38 = NewYobiGearPet_441130(action, imageNo, x, y);
-                        payload->secondAuxiliaryGearKind40 = kind;
+                if (payload != nullptr && (index == 0 || index == 1)) {
+                    if (index == 1 && kind >= MapGearKind_DirectionalBatch10 && kind <= MapGearKind_DirectionalBatch12
+                        && payload->auxiliaryGearKinds[0] >= MapGearKind_DirectionalBatch10
+                        && payload->auxiliaryGearKinds[0] <= MapGearKind_DirectionalBatch12) {
+                        MarkDeath(payload->auxiliaryGear[0][0]);
+                        payload->auxiliaryGear[0][0] = nullptr;
+                    }
+                    auto& pair = payload->auxiliaryGear[index];
+                    pair[0] = CreateMapAuxiliaryGear(action, imageNo);
+                    payload->auxiliaryGearKinds[index] = kind;
+                    if (kind == MapGearKind_AdjacentImagePair) {
+                        pair[1] = CreateMapAuxiliaryGear(action, imageNo + 1);
                     }
                 }
             }
@@ -612,6 +642,11 @@ static void UpdateAndQueueMapActor_4417E0(YobiAction* const action)
         static_cast<std::int64_t>(screenX + 0.5));
     action->y = static_cast<std::int32_t>(
         static_cast<std::int64_t>(screenY + 0.5));
+    // cg2g 442127 在投影后独立读 +290，只改本体动作。NI 动作 11 经 43F640 写 +2B0，
+    // 未见它设置 +290。此处保留原有的动作缓存和后续循环方式选择。
+    if (action->extraState290.sitOverride290 != 0) {
+        action->characterAction = CharacterAnimation_Sit;
+    }
     player = action->ownerSession->WorldScene().player->action;
     std::int32_t stopAtEnd;
     if (player != action && index != -1
@@ -1114,51 +1149,7 @@ void ApplyPlayerAppearanceReply(
         }
     }
 
-    if (petImage != 0) {
-        std::int32_t mappedPet = character_select::ResolveCharacterImageForVersion(session, petImage);
-        bool hasPet = payload->firstAuxiliaryGear34 != nullptr;
-        if (!hasPet) {
-            const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().player->action->mapY1F0);
-            const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().player->action->mapX1E0);
-            YobiAction* const pet = NewYobiGearPet_441130(session.WorldScene().player->action, mappedPet, x, y);
-            hasPet = pet != nullptr;
-            payload->firstAuxiliaryGear34 = pet;
-        }
-        if (hasPet) {
-            const std::int32_t converted =
-                character_select::ResolveCharacterImageForVersion(session, mappedPet);
-            payload->firstAuxiliaryGear34->imageNo = converted;
-        }
-        if (kind == MapGearKind_AdjacentImagePair) {
-            YobiAction* const previousSecondPet = payload->secondAuxiliaryGear38;
-            ++mappedPet;
-            bool hasSecondPet = previousSecondPet != nullptr;
-            if (!hasSecondPet) {
-                const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().player->action->mapY1F0);
-                const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().player->action->mapX1E0);
-                YobiAction* const pet = NewYobiGearPet_441130(session.WorldScene().player->action, mappedPet, x, y);
-                hasSecondPet = pet != nullptr;
-                payload->secondAuxiliaryGear38 = pet;
-            }
-            if (hasSecondPet) {
-                const std::int32_t converted =
-                    character_select::ResolveCharacterImageForVersion(session, mappedPet);
-                payload->secondAuxiliaryGear38->imageNo = converted;
-            }
-        }
-    } else {
-        YobiAction* const firstPet = payload->firstAuxiliaryGear34;
-        if (firstPet != nullptr) {
-            MarkDeath(firstPet);
-            payload->firstAuxiliaryGear34 = nullptr;
-        }
-        YobiAction* const secondPet = payload->secondAuxiliaryGear38;
-        if (secondPet != nullptr) {
-            MarkDeath(secondPet);
-            payload->secondAuxiliaryGear38 = nullptr;
-        }
-    }
-    payload->firstAuxiliaryGearKind3C = kind;
+    detail::UpdateMapAppearanceGear(session.WorldScene().player->action, petImage, kind, true);
 }
 
 void ApplyPlayerRideReply(
@@ -1515,13 +1506,10 @@ void SetMapActorAnimationState_43EFC0(
         if (attachment != nullptr) {
             attachment->lastCharacterAction = -1;
         }
-        attachment = payload->firstAuxiliaryGear34;
-        if (attachment != nullptr) {
-            attachment->lastCharacterAction = -1;
-        }
-        attachment = payload->secondAuxiliaryGear38;
-        if (attachment != nullptr) {
-            attachment->lastCharacterAction = -1;
+        for (const auto& pair : payload->auxiliaryGear) {
+            for (auto* child : pair) {
+                if (child != nullptr) child->lastCharacterAction = -1;
+            }
         }
     }
 }
@@ -1636,27 +1624,31 @@ void StepPartyMemberMovement_4428F0(YobiAction* const action)
     action->mapY1F0 = static_cast<std::int32_t>(mapY);
 }
 
-// WLR01：玩家519D50、单项删除4462E0与整表4464D0共用八槽/text清理；正确正文保持。
-void ClearMapActorAttachments(YobiAction* const action)
+void ClearMapActorAttachments(YobiAction* const action, const bool playerLeaving)
 {
     auto* const payload = action->payload.mapActor;
     if (payload == nullptr) {
         return;
     }
 
-    // 原清理不包含 +34/+38；只保存槽地址，每轮调用前才读取对象指针。
-    YobiAction** const slots[] {
-        &payload->overheadMarker04, &payload->transitionEffect08, &payload->statusIcon1AF4D_0C,
-        &payload->statusIcon1AF4E_10, &payload->attachedActor2C, &payload->statusIcon4C,
-        &payload->mainGear30, &payload->rideActor44,
-    };
-    for (YobiAction** const slot : slots) {
-        YobiAction* const child = *slot;
+    const auto clear = [](YobiAction*& child) {
         if (child != nullptr) {
             MarkDeath(child);
-            *slot = nullptr;
+            child = nullptr;
         }
+    };
+    clear(payload->overheadMarker04);
+    clear(payload->transitionEffect08);
+    clear(payload->statusIcon1AF4D_0C);
+    clear(payload->statusIcon1AF4E_10);
+    clear(payload->attachedActor2C);
+    clear(payload->statusIcon4C);
+    clear(payload->mainGear30);
+    // cg2g 51B391..51B3DC。446C70、446E60 从主装备直接转到坐骑。
+    if (playerLeaving) {
+        detail::ClearMapAuxiliaryGear(*payload);
     }
+    clear(payload->rideActor44);
     auto* const text = payload->text1C;
     if (text != nullptr) {
         delete text;

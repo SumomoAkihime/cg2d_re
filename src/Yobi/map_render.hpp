@@ -24,18 +24,18 @@ std::int32_t GetActorOverheadOffset_4417A0(std::int32_t imageNo); // 原40项角
 YobiAction* CreateMapAttachmentAction_444000(
     YobiAction* parent, std::int32_t imageNo, std::int32_t mapX, std::int32_t mapY,
     std::int32_t characterAction, std::int32_t direction, std::uint8_t displayPriority);
-// 原两轮kind调整；primaryIndex未使用，输出按原指针写序，不返回聚合值。
+// cg2g 441970、441B60、441CD0：逐路计算动作与位置，再提交该路的图层。
 // 原函数：0x004412D0。
 void ResolveGearPetAnimationState_4412D0(
-    YobiAction* action, std::int32_t primaryIndex,
+    YobiAction* action, std::int32_t kind,
     std::int32_t* characterAction, std::int32_t* revert);
 // 原函数：0x00441430。
 void ResolveGearPetDrawPlacement_441430(
-    YobiAction* action, std::int32_t primaryIndex,
+    YobiAction* action, std::int32_t kind,
     std::int32_t* x, std::int32_t* y, std::uint8_t* before);
 // 原函数：0x00441570。
 void DrawGear_441570(
-    YobiAction* action, std::int32_t primaryIndex,
+    YobiAction* action, std::int32_t slot, std::int32_t primaryIndex,
     std::int32_t offsetX, std::int32_t offsetY, std::uint8_t before);
 // 原43DB60：独立读两条CryptInt数值，绘条后总是绘外框，返回最后入队结果。
 std::int32_t ShowHpBar_43DB60(

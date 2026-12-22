@@ -400,6 +400,7 @@ std::array<WindowPrototype*, kWindowCount> gWindowPrototypes57C130 { // 原全�
     &gWindowPrototypeBigMap, // 71
     &gWindowPrototypePetEquipment, // 72
     &gWindowPrototypeArcane, // 73
+    &gWindowPrototypeFishingBait, // 74
 };
 
 } // namespace detail

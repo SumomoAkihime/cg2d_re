@@ -210,47 +210,7 @@ void ApplyWorldActorActionCommand_444410(
                 payload->mainGear30 = nullptr;
             }
         }
-        if (option3 > 0) {
-            std::int32_t image = character_select::ResolveCharacterImageForVersion(*action->ownerSession, option3);
-            if (payload->firstAuxiliaryGear34 == nullptr) {
-                const std::int32_t petY =
-                    static_cast<std::int32_t>(action->mapY1F0);
-                const std::int32_t petX =
-                    static_cast<std::int32_t>(action->mapX1E0);
-                payload->firstAuxiliaryGear34 = cg::yobi::NewYobiGearPet_441130(action, image, petX, petY);
-            }
-            cg::yobi::YobiAction* const firstPet = payload->firstAuxiliaryGear34;
-            if (firstPet != nullptr) {
-                firstPet->imageNo = image;
-            }
-            if (option4 == 6) {
-                cg::yobi::YobiAction* const previousSecondPet = payload->secondAuxiliaryGear38;
-                ++image;
-                if (previousSecondPet == nullptr) {
-                    const std::int32_t petY =
-                        static_cast<std::int32_t>(action->mapY1F0);
-                    const std::int32_t petX =
-                        static_cast<std::int32_t>(action->mapX1E0);
-                    payload->secondAuxiliaryGear38 = cg::yobi::NewYobiGearPet_441130(action, image, petX, petY);
-                }
-                cg::yobi::YobiAction* const secondPet = payload->secondAuxiliaryGear38;
-                if (secondPet != nullptr) {
-                    secondPet->imageNo = image;
-                }
-            }
-        } else {
-            cg::yobi::YobiAction* const firstPet = payload->firstAuxiliaryGear34;
-            if (firstPet != nullptr) {
-                cg::yobi::MarkDeath(firstPet);
-                payload->firstAuxiliaryGear34 = nullptr;
-            }
-            cg::yobi::YobiAction* const secondPet = payload->secondAuxiliaryGear38;
-            if (secondPet != nullptr) {
-                cg::yobi::MarkDeath(secondPet);
-                payload->secondAuxiliaryGear38 = nullptr;
-            }
-        }
-        payload->firstAuxiliaryGearKind3C = option4;
+        cg::yobi::detail::UpdateMapAppearanceGear(action, option3, option4, false);
         return;
     }
     case 63:

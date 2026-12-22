@@ -161,7 +161,7 @@ struct WindowState {
 };
 
 inline constexpr std::size_t kSavedWindowCount = 71; // WinSaveDate格式固定，新增窗口不扩磁盘记录。
-inline constexpr std::size_t kWindowCount = 74; // 原71槽加大地图、宠物装备原型。
+inline constexpr std::size_t kWindowCount = 75; // 原71槽加大地图、宠物装备、星盘、钓鱼选饵。
 
 // 原D40B30的521CH磁盘格式，不与含原生指针的WindowState布局混用。
 struct WindowSavedRecord {
@@ -725,8 +725,20 @@ struct SkillResultRuntimeState {
     std::wstring details {}; // 原0xCB0FDC。
 };
 
+// 选饵尚未确认时，不覆盖窗口12正在等待的请求和结果。
+struct FishingBaitWindowState {
+    std::int32_t skill = 0;
+    std::int32_t level = 0;
+    std::int32_t selected = -1;
+    std::int32_t hovered = -1;
+    std::int32_t page = 0;
+    bool unidentified = false;
+};
+
 // 窗口12的采集请求、阶段与结果；W8请求索引仍按原S8路径消费。
 struct GatherWindowRuntimeState {
+    std::int32_t baitSlot = -1; // cg2g D6A8B0，背包相对下标。
+    std::int32_t baitItemId = 0; // cg2g D6A8B4，连续采集复核。
     std::uint8_t skillIndex = 0; // 原0xCA0470。
     std::uint8_t skillLevel = 0; // 原0xCB0608。
     std::uint8_t kind = 0; // 原0xD046CC。
@@ -1416,6 +1428,7 @@ struct NativeWindowRuntimeState {
     SkillOperationRuntimeState skillOperation {};
     SkillResultRuntimeState skillResult {};
     GatherWindowRuntimeState gather {};
+    FishingBaitWindowState fishingBait {};
     CraftWindowRuntimeState craft {};
     WindowOperationRuntimeState operations {};
     WindowPointerRuntimeState pointer {};

@@ -6153,7 +6153,7 @@ std::int8_t DestroyPlayerMapPresence_519D50(session::ClientSession& session)
 {
     cg::yobi::YobiAction* const action = session.WorldScene().player->action;
     if (action != nullptr) {
-        cg::yobi::ClearMapActorAttachments(action);
+        cg::yobi::ClearMapActorAttachments(action, true);
         cg::yobi::MarkDeath(session.WorldScene().player->action);
         session.WorldScene().player->action = nullptr;
     }

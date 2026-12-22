@@ -1124,6 +1124,8 @@ static void WindowSkill_ShowTechniques(session::ClientSession& session, WindowIn
     skillState.mode = 1;
     skillState.scroll = 0;
     if (pairIndex >= 0) {
+        // cg2g 5013C6：采集回包和材料查询共用选中行，技术页刷新时保留。
+        session.UiFrame().native.craft.lookupSkillPair = static_cast<std::uint8_t>(pairIndex);
         skillState.index = std::bit_cast<std::int16_t>(
             session.WorldScene().playerSkills.pairs[pairIndex].index);
     }
@@ -2699,6 +2701,14 @@ static std::int32_t WindowSkill_SelectSkillType(WindowInstance& callbackWindow, 
                     if (world::CountFreeInventorySlots_518C60(*callbackWindow.ownerSession) <= 0) {
                         world::AppendChatMessage_44B050(*callbackWindow.ownerSession, L"物品栏已满" /* 原常量参考：0x005864E4。 */, 4, 3);
                         fail();
+                        return;
+                    }
+                    if (record->skillId == 254) {
+                        // cg2g 500A26：选饵接手当前技能后关闭技术选择页。
+                        if (operations.gatherOpening == nullptr
+                            && WindowFishingBait_Open(session, skillState.index, technique)) {
+                            currentWindow->state |= 0x8000u;
+                        }
                         return;
                     }
                     if (WindowRuntime_States(session)[WindowId_Gather].window != nullptr) {

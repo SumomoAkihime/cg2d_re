@@ -1,5 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
+#include "cg/ui/HitTest.hpp"
+#include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "../WindowRuntimeInternal.hpp"
@@ -51,10 +53,10 @@ static std::int32_t WindowGather_ButtonClose(WindowInstance& callbackWindow, Ele
 static std::int32_t WindowGather_DrawResultImage(WindowInstance& callbackWindow, ElementId elementId, std::int32_t unusedState); // 结果图及固定框，恒返0。
 
 // 原函数：0x00485AF0。
-static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& session, WindowInstance* window); // 窗口12完整结果展示及双计时槽发布。
+static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& session, WindowInstance* window, bool fishingFailure); // 窗口12完整结果展示及双计时槽发布。
 
 // 原函数：0x00486020。
-static WindowAnimationData* WindowGather_RefreshResult(session::ClientSession& session); // 仅更新已有窗口12，不自动创建。
+static WindowAnimationData* WindowGather_RefreshResult(session::ClientSession& session, bool fishingFailure); // 仅更新已有窗口12，不自动创建。
 
 // 原函数：0x00485690。
 static void WindowGather_Release(WindowInstance&);
@@ -105,6 +107,223 @@ static WindowElementPrototype gWindowElements562620[15] { // 原全局：0x00562
 // 原型：窗口12；原全局：0x0054E480。
 WindowPrototype gWindowPrototypeGather {0, 4, 383, 118, 198, 232, 0x80010101u, 15, gWindowElements562620, &WindowGather_Update, &WindowRuntime_DrawDefault, &WindowGather_Release}; // 12: 54E480
 
+// cg2g 507350。选饵窗口使用背包相对槽，只有访问玩家物品时加上八个装备槽。
+static std::int32_t FishingBait_Select(WindowInstance& window, ElementId, const std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    auto& bait = session.UiFrame().native.fishingBait;
+    std::int32_t hovered = -1;
+    if ((events & MouseFlag_Hover) != 0) {
+        for (std::int32_t slot = 0; slot < 20; ++slot) {
+            const auto x = window.x + 8 + slot % 5 * 52;
+            const auto y = window.y + 36 + slot / 5 * 53;
+            if (HitTestMouseRect_5049A0(session, x, y, x + 48, y + 48, -1)) {
+                hovered = slot;
+                break;
+            }
+        }
+    }
+    if (hovered != bait.hovered) bait.page = 0;
+    bait.hovered = hovered;
+    if (hovered < 0) return 0;
+    const auto& item = session.WorldScene().playerItems[hovered + 8];
+    if (!item.used) return 0;
+    session.UiFrame().hoverText = L"用这个道具作为饵。";
+    // cg2g 507579 检查原鼠标边沿 0x10，转换到窗口事件后是左键双击。
+    if ((events & MouseFlag_LDblClickEvent) != 0) {
+        bait.unidentified = item.hasDescription == 0;
+        if (bait.unidentified) {
+            audio::PlaySe_52C450(session, 55, 320);
+        } else {
+            bait.selected = bait.selected == hovered ? -1 : hovered;
+            audio::PlaySe_52C450(session, bait.selected < 0 ? 54 : 79, 320);
+        }
+    } else if ((events & MouseFlag_RDownEvent) != 0) {
+        bait.page ^= 1;
+    }
+    return 1;
+}
+
+static std::int32_t FishingBait_Start(WindowInstance& window, const ElementId id, const std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    auto& ui = session.UiFrame().native;
+    auto& bait = ui.fishingBait;
+    if (auto* button = window.FindElementById(id)) {
+        const bool hovered = (events & MouseFlag_Hover) != 0;
+        button->data.graphic->imageNo = bait.selected < 0 ? 23364
+            : hovered && (events & MouseFlag_LHoldPhysical) != 0 ? 23365 : 23363;
+        if (bait.selected >= 0 && hovered) {
+            // cg2g 50777F、5046E4：启用时向外扩两像素，按下时也保留边框。
+            const auto x = window.x + button->x;
+            const auto y = window.y + button->y;
+            render::DrawGraphicHover(x - 2, y - 2, x + button->width + 2, y + button->height + 2,
+                223, session.UiFrame().hoverFramePaletteIndex, 0);
+        }
+    }
+    if ((events & MouseFlag_LDownEvent) == 0) return 0;
+    if (bait.selected < 0 || ui.operations.gatherOpening != nullptr) {
+        audio::PlaySe_52C450(session, 55, 320);
+        return 1;
+    }
+    const auto& item = session.WorldScene().playerItems[bait.selected + 8];
+    if (!item.used || !item.hasDescription) {
+        bait.unidentified = item.used != 0;
+        bait.selected = -1;
+        audio::PlaySe_52C450(session, 55, 320);
+        return 1;
+    }
+    const auto& skill = session.WorldScene().playerSkills.skills[bait.skill];
+    if (skill.skillId != 254 || skill.techniques3C[bait.level].value8C == 0) {
+        window.state |= 0x8000u;
+        audio::PlaySe_52C450(session, 55, 320);
+        return 1;
+    }
+    ui.gather.baitSlot = bait.selected;
+    ui.gather.baitItemId = item.itemId;
+    window.state |= 0x8000u;
+    ui.operations.gatherOpening = WindowGather_Open(session, bait.skill, bait.level);
+    audio::PlaySe_52C450(session, 78, 320);
+    return 1;
+}
+
+// cg2g 50786E、4FC8B0：固定在物品格下方，右键只切换说明页。
+static void FishingBait_DrawItemDetails(WindowInstance& window, const world::PlayerItemRecord& item,
+    const std::int32_t page)
+{
+    const auto x = window.x;
+    const auto y = window.y + 244;
+    const bool useMemo = (item.flags & 0x100u) != 0;
+    const auto& title = useMemo ? item.memo : item.name;
+    const auto color = static_cast<std::int8_t>(useMemo ? 5 : (item.flags & 0x200u) >> 9);
+    const auto titleX = x + 136 - render::TextMeasure(title, 0) / 2;
+    render::DrawText_456780(titleX, y + 5, 4, 0, color, title, 0, 0);
+    for (std::int32_t line = 0; line < 8; ++line) {
+        const auto& text = item.description[page * 8 + line];
+        if (!text.empty()) {
+            WindowItem_SplitTooltipLines(*window.ownerSession, x + 10, y + 34 + line * 18,
+                4, 1, 0, text, 0, 0);
+        }
+    }
+    // 原生窗口图层 223 与第 4 文本层 226 之间。
+    render::DrawGraphic(x + 136, y + 92, 225, 22541, 0, nullptr);
+}
+
+static std::int32_t FishingBait_Draw(WindowInstance& window, std::int32_t)
+{
+    auto& session = *window.ownerSession;
+    const auto& bait = session.UiFrame().native.fishingBait;
+    for (std::int32_t slot = 0; slot < 20; ++slot) {
+        const auto& item = session.WorldScene().playerItems[slot + 8];
+        const auto x = window.x + 8 + slot % 5 * 52;
+        const auto y = window.y + 36 + slot / 5 * 53;
+        if (item.used) {
+            render::DrawGraphic(x + 24, y + 24, 223, item.imageNo, 0, nullptr);
+            if (item.count > 0) {
+                const auto count = std::to_wstring(item.count);
+                render::DrawText_456780(x + 21, y + 31, 3, 1, 0, count.c_str(), 0, 0);
+            }
+        }
+        if (slot == bait.hovered) {
+            render::DrawGraphicHover(x, y, x + 48, y + 48, 223, session.UiFrame().hoverFramePaletteIndex, 0);
+        }
+        if (slot == bait.selected) {
+            render::DrawGraphicHover(x + 2, y + 2, x + 46, y + 46, 223, 251, 0);
+        }
+    }
+    const auto* message = bait.unidentified ? L"未鉴定过的道具无法作为饵。"
+        : bait.selected < 0 ? L"请选择作为饵的道具。" : L"开始钓鱼。";
+    render::DrawText_456780(window.x + 9, window.y + 255, 3, 0, 0, message, 0, 0);
+    if (bait.hovered >= 0) {
+        const auto& item = session.WorldScene().playerItems[bait.hovered + 8];
+        if (item.used) FishingBait_DrawItemDetails(window, item, bait.page);
+    }
+    WindowRuntime_DrawCurrent(window);
+    return 1;
+}
+
+// cg2g 4FBA10、4FBC50。选饵和采集进度窗的 104400、120100 分组宽度不同。
+static void FishingBait_UpdatePreview(WindowInstance& window, const bool opening)
+{
+    auto* const preview = window.FindElementById(5);
+    if (preview == nullptr) return;
+    auto* const action = preview->data.animation->action;
+    const auto image = window.ownerSession->WorldScene().player->imageNo;
+    const bool special = image >= 110350 && image <= 110373;
+    if (opening) {
+        cg::yobi::SetYobiActionField2B0(action, cg::yobi::CharacterAnimation_Stand);
+        cg::yobi::SetYobiActionField2B8(action, cg::yobi::YobiDirection_Down);
+        cg::yobi::SetYobiActionMixFlagsOverrideMask(action, special ? 4 : 0);
+        if (special) cg::yobi::SetYobiActionMixFlagsOverrideValue(action, 4);
+    }
+    for (std::size_t index = 0; index < 4; ++index) {
+        const auto& range = kCraftAlternateActionImages[index];
+        if (image < range[0] || image > range[1]) continue;
+        const auto relative = image - range[0];
+        const auto width = index == 3 ? 30 : 25;
+        const auto mapped = range[0] + relative / width * width + relative % width / 6 * 6 + 2;
+        cg::yobi::SetYobiActionField2A8(action, image == 100900 || image == 100901 ? image : mapped);
+        return;
+    }
+    if (opening) {
+        cg::yobi::SetYobiActionField2A8(action, special ? 110352 + (image - 110350) / 6 * 6 : image);
+    }
+}
+
+static std::int32_t FishingBait_Update(WindowInstance& window, const std::int32_t value)
+{
+    auto& session = *window.ownerSession;
+    FishingBait_UpdatePreview(window, value == -1);
+    if (value == -1) {
+        // cg2g 500814：由技能转入选饵时保留当前操作，避免技能窗释放时提前退出。
+        WindowRuntime_IncrementOperationCount(session);
+    } else if (WindowProfile_CheckDistance(session, 1, 1) != 0) {
+        window.state |= 0x8000u;
+        audio::PlaySe_52C450(session, 57, 320);
+    }
+    return 1;
+}
+
+static void FishingBait_Release(WindowInstance& window)
+{
+    window.ownerSession->UiFrame().native.fishingBait = {};
+    WindowRuntime_DecrementOperationCount(*window.ownerSession);
+}
+
+static WindowGraphicData gFishingBackground {23354, 0, 0, 0, 0, 0xFFFFFFFFu};
+static WindowGraphicData gFishingStart {23364, 0, 0, 0, 0, 0xFFFFFFFFu};
+static WindowElementPrototype gFishingElements[] {
+    {WindowElementType_Graphic, 246, 6, 20, 20, 1, {.graphic = &gWindowGraphic562568}, &WindowRuntime_ButtonClose, -1, 1},
+    {WindowElementType_EventArea, 8, 36, 256, 207, 1, {.unusedValue = 0}, &FishingBait_Select, -1, 2},
+    {WindowElementType_Graphic, 152, 398, 80, 20, 1, {.graphic = &gFishingStart}, &FishingBait_Start, -1, 3},
+    {WindowElementType_Animation, 78, 408, 0, 0, 1, {.animationImageNo = &gWindowAnimationImage562618}, &WindowElement_NoOp, -1, 5},
+    {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gFishingBackground}, &WindowElement_NoOp, -1, 4},
+};
+WindowPrototype gWindowPrototypeFishingBait {0, 4, 368, 0, 272, 440, 0x80010101u,
+    static_cast<std::int32_t>(std::size(gFishingElements)), gFishingElements,
+    &FishingBait_Update, &FishingBait_Draw, &FishingBait_Release};
+
+bool WindowFishingBait_Open(session::ClientSession& session, const std::int32_t skill, const std::int32_t level)
+{
+    if (auto* window = WindowRuntime_Open(session, WindowId_FishingBait)) {
+        window->state &= ~0x8000u;
+        session.UiFrame().native.fishingBait = {skill, level};
+        const auto x = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
+        const auto y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
+        WindowProfile_SaveOrigin(session, x, y);
+        return true;
+    }
+    return false;
+}
+
+static bool WindowGather_BaitConsumed(session::ClientSession& session)
+{
+    const auto& gather = session.UiFrame().native.gather;
+    if (gather.kind != 4) return false;
+    const auto& item = session.WorldScene().playerItems[gather.baitSlot + 8];
+    return !item.used || item.itemId != gather.baitItemId;
+}
+
 // 窗口函数实现。
 
 // 原函数：0x004854A0。
@@ -118,6 +337,13 @@ cg::yobi::YobiAction* WindowGather_Open(session::ClientSession& session, const s
     gather.skillLevel = static_cast<std::uint8_t>(level);
     const std::int32_t skillId =
         session.WorldScene().playerSkills.skills[std::bit_cast<std::int8_t>(skillByte)].skillId;
+    if (auto* bait = WindowRuntime_States(session)[WindowId_FishingBait].window) {
+        bait->state |= 0x8000u;
+    }
+    if (skillId != 254) {
+        gather.baitSlot = -1;
+        gather.baitItemId = 0;
+    }
     skillOperation.sendMode = 0;
     gather.extra = 0;
     switch (skillId) {
@@ -136,6 +362,9 @@ cg::yobi::YobiAction* WindowGather_Open(session::ClientSession& session, const s
         case 2000:
         case 2003:
             gather.kind = 3;
+            break;
+        case 254:
+            gather.kind = 4;
             break;
         default:
             break;
@@ -167,6 +396,9 @@ cg::yobi::YobiAction* WindowGather_Open(session::ClientSession& session, const s
         case 2000:
         case 2003:
             mode = 16;
+            break;
+        case 254:
+            mode = 8;
             break;
         default:
             break;
@@ -265,6 +497,12 @@ static WindowAnimationData* WindowGather_InitializeAction(session::ClientSession
         if (auto* const indexedElement = window ? window->FindElementById(NativeElementKey(index)) : nullptr; indexedElement) indexedElement->visible = 0;
     }
     if (auto* const element9 = window ? window->FindElementById(WindowGatherElementId::Element9) : nullptr; element9) element9->visible = 1;
+    if (gather.kind == 4) {
+        if (auto* status = window->FindElementById(WindowGatherElementId::Element5)) {
+            status->data.text->text = L"钓鱼中‧‧‧";
+            status->visible = 1;
+        }
+    }
     if (auto* const element10 = window ? window->FindElementById(WindowGatherElementId::Element10) : nullptr; element10) element10->visible = 0;
     if (auto* const drawResultImageElement = window ? window->FindElementById(WindowGatherElementId::DrawResultImage) : nullptr; drawResultImageElement) drawResultImageElement->visible = 0;
     if (auto* const buttonContinueElement = window ? window->FindElementById(WindowGatherElementId::ButtonContinue) : nullptr; buttonContinueElement) buttonContinueElement->visible = 0;
@@ -302,7 +540,8 @@ static WindowAnimationData* WindowGather_InitializeAction(session::ClientSession
 }
 
 // 原函数：0x00485AF0。
-static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& session, WindowInstance* const window)
+static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& session, WindowInstance* const window,
+    const bool fishingFailure)
 {
     auto& skillOperation = session.UiFrame().native.skillOperation;
     auto& gather = session.UiFrame().native.gather;
@@ -326,7 +565,7 @@ static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& sess
         if (auto* const element62 = window ? window->FindElementById(WindowGatherElementId::Element6) : nullptr; element62) element62->data.text->text = L"　发现了。" /* 原常量参考：0x005869D4。 */;
         static_cast<void>(audio::PlaySe_52C450(session, 57, 320));
     } else {
-        if (auto* const element52 = window ? window->FindElementById(WindowGatherElementId::Element5) : nullptr; element52) element52->data.text->text = L"什么都没发现。" /* 原常量参考：0x005869C4。 */;
+        if (auto* const element52 = window ? window->FindElementById(WindowGatherElementId::Element5) : nullptr; element52) element52->data.text->text = fishingFailure ? L"没钓到任何东西。" : L"什么都没发现。";
         if (auto* const element62 = window ? window->FindElementById(WindowGatherElementId::Element6) : nullptr; element62) element62->data.text->text = L"";
         static_cast<void>(audio::PlaySe_52C450(session, 58, 320));
         gather.resultImage = -1;
@@ -397,10 +636,10 @@ static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& sess
 }
 
 // 原函数：0x00486020。
-static WindowAnimationData* WindowGather_RefreshResult(session::ClientSession& session)
+static WindowAnimationData* WindowGather_RefreshResult(session::ClientSession& session, const bool fishingFailure)
 {
     WindowInstance* const window = WindowRuntime_States(session)[WindowId_Gather].window;
-    return window != nullptr ? WindowGather_ShowResult(session, window) : nullptr;
+    return window != nullptr ? WindowGather_ShowResult(session, window, fishingFailure) : nullptr;
 }
 
 // 原函数：0x004ED6B0。
@@ -412,15 +651,18 @@ WindowAnimationData* WindowGather_ReceiveResult(session::ClientSession& session,
     gather.extra = 0;
     char buffer[768];
     if (result == 0) {
+        // cg2g 4EE830：回包时按所选行重查技能，列表可能已重新排序。
+        const auto row = std::bit_cast<std::int8_t>(session.UiFrame().native.craft.lookupSkillPair);
+        const auto& skills = session.WorldScene().playerSkills;
+        const auto index = std::bit_cast<std::int16_t>(skills.pairs[row].index);
+        const bool fishingFailure = skills.skills[index].skillId == 254;
         gather.experience = 0;
-        // 原四个dword文字复制后清两槽，再复制末尾LF/NUL；string只保存逻辑文本。
-        gather.details += LR"(没看到任何东西。)" /* 原常量参考：0x005897DC。 */;
+        gather.details += fishingFailure ? L"没钓到任何东西。\n" : L"没看到任何东西。\n";
         gather.levelUp = 0;
         gather.endurance = 0;
-        // 原两段拼接并为完整UTF-16正文追加。
         gather.dexterity = 0;
         gather.intelligence = 0;
-        return WindowGather_RefreshResult(session);
+        return WindowGather_RefreshResult(session, fishingFailure);
     }
     gather.experience = network::ParseDelimitedInteger_52CFA0(text, '|', 1);
     gather.value = network::ParseDelimitedInteger_52CFA0(text, '|', 2);
@@ -458,7 +700,7 @@ WindowAnimationData* WindowGather_ReceiveResult(session::ClientSession& session,
     if (gather.intelligence != 0 && lines < 8) {
         appendValue(kCraftIntelligence5897F0, gather.intelligence);
     }
-    return WindowGather_RefreshResult(session);
+    return WindowGather_RefreshResult(session, false);
 }
 
 // 原函数：0x00486040。
@@ -505,7 +747,7 @@ static std::int32_t WindowGather_Update(WindowInstance& callbackWindow, const st
         mode = gather.mode;
     }
     if (mode == 1) {
-        // 四条阶段路径共用原6/16选择；每次命中仍重取当前窗口和玩家图号。
+        // 旧四条阶段路径共用原6/16选择；钓鱼使用单独的起手和帧门槛。
         const auto setWorkingAction = [currentWindow](cg::yobi::YobiAction* const initialAction) {
             cg::yobi::SetYobiActionField2B0(initialAction, 6);
             std::int32_t imageNo = currentWindow->ownerSession->WorldScene().player->imageNo;
@@ -528,6 +770,20 @@ static std::int32_t WindowGather_Update(WindowInstance& callbackWindow, const st
             }
         };
         switch (std::bit_cast<std::int8_t>(gather.kind)) {
+            case 4: // cg2g 4870CD
+                if (element3) {
+                    auto* const animation = element3->data.animation;
+                    if (gather.flag == 0) {
+                        cg::yobi::SetYobiActionField2B0(animation->action, 7);
+                        animation->value04 = 0;
+                        ++gather.flag;
+                    } else if (gather.flag == 1 && cg::yobi::GetYobiActionField2DC(animation->action) >= 1) {
+                        cg::yobi::SetYobiActionField2B0(animation->action,
+                            session.WorldScene().player->imageNo == 0x18A26 ? 6 : 16);
+                        ++gather.flag;
+                    }
+                }
+                break;
             case 0:
             case 1:
                 if (gather.flag == 0) {
@@ -619,7 +875,7 @@ static std::int32_t WindowGather_Update(WindowInstance& callbackWindow, const st
                 static_cast<void>(skillOperation.sendMode); // 原cmp未被后续分支消费，没有+200。
                 skill = std::bit_cast<std::int8_t>(gather.skillIndex);
             }
-            static_cast<void>(callbackWindow.ownerSession->Connection().SendSkillUseRequest(skill, level, -1, L""));
+            static_cast<void>(session.Connection().SendSkillUseRequest(skill, level, kind == 4 ? gather.baitSlot : -1, L""));
             gather.petImage = WindowSkill_ReadBattlePetImage(*callbackWindow.ownerSession);
             gather.crystalLevel = WindowSkill_ReadCrystalLevel(*callbackWindow.ownerSession);
             gather.mode = 2;
@@ -642,6 +898,11 @@ static std::int32_t WindowGather_Update(WindowInstance& callbackWindow, const st
                 world::AppendChatMessage_44B050(*callbackWindow.ownerSession, L"物品栏没有空位。" /* 原常量参考：0x005869E0。 */, 4, 3);
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 58, 320));
+                static_cast<void>(WindowGather_Cancel(session, currentWindow));
+            } else if (WindowGather_BaitConsumed(session)) {
+                world::AppendChatMessage_44B050(session, L"饲料已经吃掉了", 4, 3);
+                audio::PlaySe_52C450(session, 55, 320);
+                audio::PlaySe_52C450(session, 58, 320);
                 static_cast<void>(WindowGather_Cancel(session, currentWindow));
             } else {
                 static_cast<void>(WindowGather_InitializeAction(session, currentWindow));
@@ -791,6 +1052,10 @@ static std::int32_t WindowGather_ButtonContinue(WindowInstance& callbackWindow, 
         }
         std::int32_t consumed = 0;
         if ((state & MouseFlag_LDownEvent) != 0) {
+            if (WindowGather_BaitConsumed(session)) {
+                WindowFishingBait_Open(session, skill, level);
+                return 1;
+            }
             const std::int32_t y = static_cast<std::int32_t>(callbackWindow.ownerSession->WorldScene().map.crypt->playerY);
             const std::int32_t x = static_cast<std::int32_t>(callbackWindow.ownerSession->WorldScene().map.crypt->playerX);
             static_cast<void>(WindowProfile_SaveOrigin(*callbackWindow.ownerSession, x, y));

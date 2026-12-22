@@ -708,9 +708,9 @@ void ScanBattleMParticipants_439B30(
     case BattleMHeader_SKL: { // SKL
         const std::int32_t technique = TakeBattleMPreviewInteger_439600(battle);
         skip(1);
-        const std::int32_t packetSkill = TakeBattleMPreviewInteger_439600(battle);
+        const std::int32_t rawSkill = TakeBattleMPreviewInteger_439600(battle);
         skip(2);
-        const std::int32_t skill = BattleSkillAnimationGroup(technique, packetSkill);
+        const std::int32_t skill = ResolveBattleMessageSkill(technique, rawSkill);
         const BattlePreviewSkillLayout layout = GetBattlePreviewSkillLayout(skill);
         bool followRide = false;
         switch (layout) {
@@ -1959,8 +1959,8 @@ static void ProcessBattleMPositionHeader(
             rider->battleAttachmentParent10 = oldActor;
             (*oldSlot)->payload.battleActor->rider13C8->value1D4 = oldPosition;
         }
-        // 原4286E8在旧槽非空门禁内重绑新槽两附件，后面仍重复同两次写入。
-        for (std::size_t index = 0; index < 2; ++index) {
+        // 原4286E8在旧槽非空门禁内重绑新槽附件，后面仍重复写入。
+        for (std::size_t index = 0; index < 4; ++index) {
             YobiAction* const actor = scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition];
             YobiAction* const gear = actor->payload.battleActor->auxiliaryGear13B8[index];
             if (gear != nullptr) {
@@ -1978,7 +1978,7 @@ static void ProcessBattleMPositionHeader(
             scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition]->payload.battleActor
                 ->gear13B4->value1D4 = scene->ownerSession->WorldScene().battle.mCasterPosition;
         }
-        for (std::size_t index = 0; index < 2; ++index) {
+        for (std::size_t index = 0; index < newActor->payload.battleActor->auxiliaryGear13B8.size(); ++index) {
             YobiAction* const actor = scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition];
             YobiAction* const auxiliary = actor->payload.battleActor->auxiliaryGear13B8[index];
             if (auxiliary != nullptr) {
@@ -3705,8 +3705,9 @@ void ParseBattleC_438550(session::ClientSession& session)
         static_cast<void>(MarkDeath(payload->rebirthAuxiliaryEffects1074[1]));
         static_cast<void>(MarkDeath(payload->rebirthAuxiliaryEffects1074[2]));
         static_cast<void>(MarkDeath(payload->gear13B4));
-        static_cast<void>(MarkDeath(payload->auxiliaryGear13B8[0]));
-        static_cast<void>(MarkDeath(payload->auxiliaryGear13B8[1]));
+        for (auto* child : payload->auxiliaryGear13B8) {
+            static_cast<void>(MarkDeath(child));
+        }
         static_cast<void>(MarkDeath(payload->rider13C8));
         static_cast<void>(MarkDeath(*slot));
         *slot = nullptr;

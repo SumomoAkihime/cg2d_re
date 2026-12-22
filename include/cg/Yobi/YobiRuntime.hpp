@@ -254,8 +254,8 @@ YobiAction* CreateMapTransitionAction_448040(
     session::ClientSession& session, std::int32_t imageNo, std::int32_t mapX, std::int32_t mapY,
     std::int32_t direction, std::int16_t mode, std::int16_t searchDirection02,
     std::int32_t objectIndex);
-// WLR01：519D50/4462E0/4464D0共用八槽/text清理；逐槽标死清引用，不处理+34/+38或释放主action/payload。
-void ClearMapActorAttachments(YobiAction* action);
+// cg2g 51B2F0 玩家离场额外清理两路辅助装备。普通地图对象仍清八槽及文本。
+void ClearMapActorAttachments(YobiAction* action, bool playerLeaving = false);
 // 519CD0 创建成功后分别操作原 +24/+284；调用方在两次写入间重读玩家。
 void SetYobiPlayerFlag(YobiAction* action) noexcept;
 void SetYobiWalkSpeed(YobiAction* action, std::int32_t speed) noexcept;

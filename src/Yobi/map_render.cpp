@@ -213,61 +213,58 @@ YobiAction* CreateMapAttachmentAction_444000(
 
 // 原函数：0x004412D0。
 void ResolveGearPetAnimationState_4412D0(
-    YobiAction* const action, [[maybe_unused]] const std::int32_t primaryIndex,
+    YobiAction* const action, const std::int32_t kind,
     std::int32_t* const characterAction, std::int32_t* const revert)
 {
-    auto* const payload = action->payload.mapActor;
-    for (std::int32_t slot = 0; slot < 2; ++slot) {
-        const std::int32_t kind = slot == 0 ? payload->firstAuxiliaryGearKind3C : payload->secondAuxiliaryGearKind40;
-        if (kind == MapGearKind_StandLoop) {
-            *characterAction = CharacterAnimation_Stand;
+    if (kind == MapGearKind_StandLoop) {
+        *characterAction = CharacterAnimation_Stand;
+        *revert = AnimationPlayback_Loop;
+    } else if (kind >= MapGearKind_DirectionalBatch10 && kind <= MapGearKind_DirectionalBatch12) {
+        switch (action->characterAction) {
+        case CharacterAnimation_Walk:
+        case CharacterAnimation_Run:
+        case CharacterAnimation_Cast:
+            *characterAction = action->characterAction;
             *revert = AnimationPlayback_Loop;
-        } else if (kind >= MapGearKind_DirectionalBatch10 && kind <= MapGearKind_DirectionalBatch12) {
-            switch (action->characterAction) {
-            case CharacterAnimation_Walk: *characterAction = CharacterAnimation_Walk; *revert = AnimationPlayback_Loop; break;
-            case CharacterAnimation_BeginRun: *characterAction = CharacterAnimation_BeginRun; *revert = AnimationPlayback_StopAtEnd; break;
-            case CharacterAnimation_Run: *characterAction = CharacterAnimation_Run; *revert = AnimationPlayback_Loop; break;
-            case CharacterAnimation_EndRun: *characterAction = CharacterAnimation_EndRun; *revert = AnimationPlayback_StopAtEnd; break;
-            case CharacterAnimation_Attack: *characterAction = CharacterAnimation_Attack; *revert = AnimationPlayback_StopAtEnd; break;
-            case CharacterAnimation_Cast: *characterAction = CharacterAnimation_Cast; *revert = AnimationPlayback_Loop; break;
-            case CharacterAnimation_Damage: *characterAction = CharacterAnimation_Damage; *revert = AnimationPlayback_StopAtEnd; break;
-            case CharacterAnimation_Guard: *characterAction = CharacterAnimation_Guard; *revert = AnimationPlayback_StopAtEnd; break;
-            case CharacterAnimation_Down: *characterAction = CharacterAnimation_Down; *revert = AnimationPlayback_StopAtEnd; break;
-            case CharacterAnimation_Stand:
-            case CharacterAnimation_Wave:
-            case CharacterAnimation_Joy:
-            case CharacterAnimation_Angry:
-            case CharacterAnimation_Sad:
-            case CharacterAnimation_Nod:
-                *characterAction = CharacterAnimation_Stand;
-                *revert = AnimationPlayback_Loop;
-                break;
-            default:
-                *characterAction = CharacterAnimation_Stand;
-                *revert = AnimationPlayback_StopAtEnd;
-                break;
-            }
-        } else if (action->characterAction == CharacterAnimation_Down) {
-            *characterAction = CharacterAnimation_Down;
+            break;
+        case CharacterAnimation_BeginRun:
+        case CharacterAnimation_EndRun:
+        case CharacterAnimation_Attack:
+        case CharacterAnimation_Damage:
+        case CharacterAnimation_Guard:
+        case CharacterAnimation_Down:
+            *characterAction = action->characterAction;
             *revert = AnimationPlayback_StopAtEnd;
-        } else {
+            break;
+        case CharacterAnimation_Stand:
+        case CharacterAnimation_Wave:
+        case CharacterAnimation_Joy:
+        case CharacterAnimation_Angry:
+        case CharacterAnimation_Sad:
+        case CharacterAnimation_Nod:
             *characterAction = CharacterAnimation_Stand;
             *revert = AnimationPlayback_Loop;
+            break;
+        default:
+            *characterAction = CharacterAnimation_Stand;
+            *revert = AnimationPlayback_StopAtEnd;
+            break;
         }
+    } else if (action->characterAction == CharacterAnimation_Down) {
+        *characterAction = CharacterAnimation_Down;
+        *revert = AnimationPlayback_StopAtEnd;
+    } else {
+        *characterAction = CharacterAnimation_Stand;
+        *revert = AnimationPlayback_Loop;
     }
 }
 
 // 原函数：0x00441430。
 void ResolveGearPetDrawPlacement_441430(
-    YobiAction* const action, [[maybe_unused]] const std::int32_t primaryIndex,
+    YobiAction* const action, const std::int32_t kind,
     std::int32_t* const x, std::int32_t* const y, std::uint8_t* const before)
 {
-    auto* const payload = action->payload.mapActor;
-    for (std::int32_t slot = 0; slot < 2; ++slot) {
-        const std::int32_t kind = slot == 0 ? payload->firstAuxiliaryGearKind3C : payload->secondAuxiliaryGearKind40;
-        if (kind < MapGearKind_DirectionalBatch10 || kind > MapGearKind_DirectionalBatch12) {
-            continue;
-        }
+    if (kind >= MapGearKind_DirectionalBatch10 && kind <= MapGearKind_DirectionalBatch12) {
         switch (action->direction) {
         case YobiDirection_UpLeft: *x = 34; *y = -4; break;
         case YobiDirection_Up: *x = 36; *y = 16; break;
@@ -297,17 +294,20 @@ void ResolveGearPetDrawPlacement_441430(
     }
 }
 
-// YGOS01：两借用槽/六kind完整消费，1919由CAC07数据关联补正常父合同，正确绘制正文保持。
+// cg2g 441ECC：类型6主图和相邻图分别提交到父对象的两侧。
 // 原函数：0x00441570。
 void DrawGear_441570(
-    YobiAction* const action, const std::int32_t primaryIndex,
+    YobiAction* const action, const std::int32_t slot, const std::int32_t primaryIndex,
     const std::int32_t offsetX, const std::int32_t offsetY,
     const std::uint8_t before)
 {
     auto* const payload = action->payload.mapActor;
-    for (std::int32_t slot = 0; slot < 2; ++slot) {
-        const std::int32_t kind = slot == 0 ? payload->firstAuxiliaryGearKind3C : payload->secondAuxiliaryGearKind40;
-        YobiAction* const child = slot == 0 ? payload->firstAuxiliaryGear34 : payload->secondAuxiliaryGear38;
+    const auto kind = payload->auxiliaryGearKinds[slot];
+    const auto& pair = payload->auxiliaryGear[slot];
+    if (pair[0] == nullptr) return;
+    const int layers = kind == MapGearKind_AdjacentImagePair ? 2 : 1;
+    for (int layer = 0; layer < layers; ++layer) {
+        YobiAction* const child = pair[layer];
         if (child == nullptr) {
             continue;
         }
@@ -331,7 +331,7 @@ void DrawGear_441570(
             const std::int32_t drawX = childX + action->x;
             const std::int32_t graphicIndex = child->graphicIndex;
             world::DrawGearNormal_46C060(
-                primaryIndex, kind == MapGearKind_StandOrDown ? 0 : 1, graphicIndex,
+                primaryIndex, kind == MapGearKind_StandOrDown || layer == 1 ? 0 : 1, graphicIndex,
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(drawX)),
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(drawY)),
                 descriptor, 0);
@@ -803,36 +803,34 @@ void DrawMapActorOverlaysAndAttachments_442F70(YobiAction* const action, const s
     }
 
     DrawMapMainGear406(action, primaryIndex);
-    if ((payload->firstAuxiliaryGear34 != nullptr || payload->secondAuxiliaryGear38 != nullptr)
+    if ((payload->auxiliaryGear[0][0] != nullptr || payload->auxiliaryGear[1][0] != nullptr)
         && payload->rideActor44 == nullptr) {
         std::int32_t characterAction = CharacterAnimation_Stand;
         std::int32_t revert = AnimationPlayback_StopAtEnd;
         std::int32_t x = 0;
         std::int32_t y = 0;
         std::uint8_t before = 1;
-        if (payload->firstAuxiliaryGear34 != nullptr) {
-            payload->firstAuxiliaryGear34->direction = action->direction;
+        for (int slot = 0; slot < 2; ++slot) {
+            const auto& pair = payload->auxiliaryGear[slot];
+            const auto kind = payload->auxiliaryGearKinds[slot];
+            for (auto* child : pair) {
+                if (child != nullptr) child->direction = action->direction;
+            }
+            ResolveGearPetAnimationState_4412D0(action, kind, &characterAction, &revert);
+            ResolveGearPetDrawPlacement_441430(action, kind, &x, &y, &before);
+            if (kind == MapGearKind_AdjacentImagePair) {
+                for (auto* child : pair) {
+                    if (child != nullptr && child->characterAction == CharacterAnimation_Down) {
+                        child->graphicIndex = -1;
+                    }
+                }
+            }
+            DrawGear_441570(action, slot, primaryIndex, x, y, before);
+            for (auto* child : pair) {
+                if (child != nullptr) child->characterAction = characterAction;
+            }
+            for (auto* child : pair) PlayFrame_517DA0(child, revert);
         }
-        if (payload->secondAuxiliaryGear38 != nullptr) {
-            payload->secondAuxiliaryGear38->direction = action->direction;
-        }
-        ResolveGearPetAnimationState_4412D0(action, primaryIndex, &characterAction, &revert);
-        ResolveGearPetDrawPlacement_441430(action, primaryIndex, &x, &y, &before);
-        if (payload->firstAuxiliaryGearKind3C == MapGearKind_AdjacentImagePair && payload->firstAuxiliaryGear34->characterAction == CharacterAnimation_Down) {
-            payload->firstAuxiliaryGear34->graphicIndex = -1;
-        }
-        if (payload->secondAuxiliaryGearKind40 == MapGearKind_AdjacentImagePair && payload->secondAuxiliaryGear38->characterAction == CharacterAnimation_Down) {
-            payload->secondAuxiliaryGear38->graphicIndex = -1;
-        }
-        DrawGear_441570(action, primaryIndex, x, y, before);
-        if (payload->firstAuxiliaryGear34 != nullptr) {
-            payload->firstAuxiliaryGear34->characterAction = characterAction;
-        }
-        if (payload->secondAuxiliaryGear38 != nullptr) {
-            payload->secondAuxiliaryGear38->characterAction = characterAction;
-        }
-        PlayFrame_517DA0(payload->firstAuxiliaryGear34, revert);
-        PlayFrame_517DA0(payload->secondAuxiliaryGear38, revert);
     }
     if (drawBars) {
         ShowHpBar_43DB60(action, -10, 3, -1);

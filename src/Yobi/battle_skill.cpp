@@ -312,14 +312,14 @@ static std::int32_t ReadBattleMSkillHeader(
     scene->ownerSession->WorldScene().battle.mSkillLevel = TakeBattleMInteger_438F70(scene);
     const std::int32_t requestedLevel = TakeBattleMInteger_438F70(scene);
     auto& battle = scene->ownerSession->WorldScene().battle;
+    const std::int32_t skill = ResolveBattleMessageSkill(initialTechnique, battle.mSkill);
+    battle.mSkill = skill;
     if (initialTechnique >= kExtendedTechnique) {
         battle.mSkillLevel = ClampBattleSkillLevel(battle.mSkillLevel % 30);
         battle.mSkillLevelIndex = BattleSkillAnimationLevel(initialTechnique, requestedLevel);
         return battle.mSkill;
     }
-    const std::int32_t skill = BattleSkillAnimationGroup(initialTechnique, battle.mSkill);
     const std::int32_t index = BattleSkillAnimationLevel(initialTechnique, requestedLevel);
-    battle.mSkill = skill;
     battle.mTechnique = index;
     battle.mSkillLevelIndex = index;
     battle.mSkillLevel = index + 1;

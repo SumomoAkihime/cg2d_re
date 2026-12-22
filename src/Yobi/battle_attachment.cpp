@@ -519,16 +519,14 @@ void SetBattleAuxGear_422C90(
 {
     auto* const payload = action->payload.battleActor;
     if (imageNo <= 0) {
-        if (type > 0) {
-            YobiAction* const firstGear = payload->auxiliaryGear13B8[0];
-            if (firstGear != nullptr) {
-                static_cast<void>(MarkDeath(firstGear));
-                payload->auxiliaryGear13B8[0] = nullptr;
-            }
-            YobiAction* const secondGear = payload->auxiliaryGear13B8[1];
-            if (secondGear != nullptr) {
-                static_cast<void>(MarkDeath(secondGear));
-                payload->auxiliaryGear13B8[1] = nullptr;
+        // cg2g 422F30：只在类型为零时撤销指定路，不清另一组。
+        if (type == 0 && (index == 0 || index == 1)) {
+            for (int layer = 0; layer < 2; ++layer) {
+                auto& child = payload->auxiliaryGear13B8[index * 2 + layer];
+                if (child != nullptr) {
+                    static_cast<void>(MarkDeath(child));
+                    child = nullptr;
+                }
             }
         }
         return;
@@ -541,7 +539,7 @@ void SetBattleAuxGear_422C90(
         }
     }
     // 原两caller只传0/1；不模拟其他index把图号当地址的异常路径。
-    YobiAction** const slot = &payload->auxiliaryGear13B8[index];
+    YobiAction** const slot = &payload->auxiliaryGear13B8[index * 2];
     payload->auxiliaryGearTypes13C0[index] = type;
     switch (type) {
     case BattleAuxGearType_StandOrDown: {
@@ -589,8 +587,9 @@ void SetBattleAuxGear_422C90(
         return;
     }
     case BattleAuxGearType_ClearGraphicOnDown:
-        if (*slot == nullptr) {
-            *slot = NewBattleAuxGear_422B00(action, imageNo, 3);
+        if (slot[0] == nullptr && slot[1] == nullptr) {
+            slot[0] = NewBattleAuxGear_422B00(action, imageNo, 3);
+            slot[1] = NewBattleAuxGear_422B00(action, imageNo + 1, -1);
         }
         return;
     default:

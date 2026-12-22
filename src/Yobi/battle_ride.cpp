@@ -49,15 +49,11 @@ static void ClearBattleRideAttachments(BattleActorPayload* const payload)
         static_cast<void>(MarkDeath(gear));
         payload->gear13B4 = nullptr;
     }
-    YobiAction* const firstAuxiliaryGear = payload->auxiliaryGear13B8[0];
-    if (firstAuxiliaryGear != nullptr) {
-        static_cast<void>(MarkDeath(firstAuxiliaryGear));
-        payload->auxiliaryGear13B8[0] = nullptr;
-    }
-    YobiAction* const secondAuxiliaryGear = payload->auxiliaryGear13B8[1];
-    if (secondAuxiliaryGear != nullptr) {
-        static_cast<void>(MarkDeath(secondAuxiliaryGear));
-        payload->auxiliaryGear13B8[1] = nullptr;
+    for (auto& child : payload->auxiliaryGear13B8) {
+        if (child != nullptr) {
+            static_cast<void>(MarkDeath(child));
+            child = nullptr;
+        }
     }
 }
 
@@ -75,17 +71,12 @@ static void RestoreBattleRideGear(YobiAction** const slot, const BattleRideCarri
         YobiAction* const newGear = NewBattleGear_422A30(*slot, image);
         (*slot)->payload.battleActor->gear13B4 = newGear;
     }
-    payload = (*slot)->payload.battleActor;
-    YobiAction* const firstAuxiliaryGear = payload->auxiliaryGear13B8[0];
-    if (firstAuxiliaryGear != nullptr) {
-        static_cast<void>(MarkDeath(firstAuxiliaryGear));
-        (*slot)->payload.battleActor->auxiliaryGear13B8[0] = nullptr;
-    }
-    payload = (*slot)->payload.battleActor;
-    YobiAction* const secondAuxiliaryGear = payload->auxiliaryGear13B8[1];
-    if (secondAuxiliaryGear != nullptr) {
-        static_cast<void>(MarkDeath(secondAuxiliaryGear));
-        (*slot)->payload.battleActor->auxiliaryGear13B8[1] = nullptr;
+    for (std::size_t i = 0; i < payload->auxiliaryGear13B8.size(); ++i) {
+        YobiAction* const child = (*slot)->payload.battleActor->auxiliaryGear13B8[i];
+        if (child != nullptr) {
+            static_cast<void>(MarkDeath(child));
+            (*slot)->payload.battleActor->auxiliaryGear13B8[i] = nullptr;
+        }
     }
 }
 
@@ -258,15 +249,11 @@ void UpdateBattleAction224_414050(YobiAction* const action)
             if (gearImage > 0) {
                 payload->gear13B4 = NewBattleGear_422A30(action, gearImage);
             }
-            YobiAction* const oldAuxiliary0 = payload->auxiliaryGear13B8[0];
-            if (oldAuxiliary0 != nullptr) {
-                static_cast<void>(MarkDeath(oldAuxiliary0));
-                payload->auxiliaryGear13B8[0] = nullptr;
-            }
-            YobiAction* const oldAuxiliary1 = payload->auxiliaryGear13B8[1];
-            if (oldAuxiliary1 != nullptr) {
-                static_cast<void>(MarkDeath(oldAuxiliary1));
-                payload->auxiliaryGear13B8[1] = nullptr;
+            for (auto& child : payload->auxiliaryGear13B8) {
+                if (child != nullptr) {
+                    static_cast<void>(MarkDeath(child));
+                    child = nullptr;
+                }
             }
             if (position != first) {
                 YobiAction* const oldSecond = action->ownerSession->WorldScene().battle.allEntries[second];

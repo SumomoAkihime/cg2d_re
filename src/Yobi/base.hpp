@@ -69,9 +69,9 @@ static_assert(alignof(YobiPayload) == alignof(void*));
 static_assert(std::is_trivially_copyable_v<YobiPayload>);
 static_assert(sizeof(YobiPayloadKind) == 1);
 
-// 原+290..2A3；只有+294已证为战斗动作113的S32时长，其余保留原字节。
+// 原+290..2A3。cg2g 442127 按 W32 判断是否覆盖为坐姿，+294 为战斗动作113的时长。
 struct YobiExtraState290 {
-    std::array<std::uint8_t, 4> bytes290;
+    std::uint32_t sitOverride290;
     std::int32_t castDuration294;
     std::array<std::uint8_t, 12> bytes298;
 };

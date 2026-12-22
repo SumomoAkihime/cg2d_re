@@ -788,24 +788,15 @@ void UpdateBattleActor_404DB0(YobiAction* const action)
         SyncBattleGear_4225D0(gear);
     }
     const bool hasRider = payload->rider13C8 != nullptr;
-    YobiAction* const firstAuxiliaryGear = payload->auxiliaryGear13B8[0];
-    if (hasRider) {
-        if (firstAuxiliaryGear != nullptr) {
-            static_cast<void>(MarkDeath(firstAuxiliaryGear));
-            payload->auxiliaryGear13B8[0] = nullptr;
-        }
-        YobiAction* const secondAuxiliaryGear = payload->auxiliaryGear13B8[1];
-        if (secondAuxiliaryGear != nullptr) {
-            static_cast<void>(MarkDeath(secondAuxiliaryGear));
-            payload->auxiliaryGear13B8[1] = nullptr;
-        }
-    } else {
-        if (firstAuxiliaryGear != nullptr) {
-            SyncBattleAuxGear_422780(firstAuxiliaryGear, 0);
-        }
-        YobiAction* const secondAuxiliaryGear = payload->auxiliaryGear13B8[1];
-        if (secondAuxiliaryGear != nullptr) {
-            SyncBattleAuxGear_422780(secondAuxiliaryGear, 1);
+    // cg2g 4056D7：两层共享同一路的类型，按 0、0、1、1 同步。
+    for (std::size_t i = 0; i < payload->auxiliaryGear13B8.size(); ++i) {
+        auto& child = payload->auxiliaryGear13B8[i];
+        if (child == nullptr) continue;
+        if (hasRider) {
+            static_cast<void>(MarkDeath(child));
+            child = nullptr;
+        } else {
+            SyncBattleAuxGear_422780(child, static_cast<std::int32_t>(i / 2));
         }
     }
 }

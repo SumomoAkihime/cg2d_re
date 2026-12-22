@@ -125,6 +125,13 @@ BinLoader:
     AnimeInfo: bin\Puk9\AnimeInfo_Puk9_1.bin
     Coordinate: ""
     CoordinateInfo: ""
+  - Name: "[Joy_Ex2]"
+    Graphic: bin\Graphic_Joy_Ex2.bin
+    GraphicInfo: bin\GraphicInfo_Joy_Ex2.bin
+    Anime: bin\Anime_Joy_Ex2.bin
+    AnimeInfo: bin\AnimeInfo_Joy_Ex2.bin
+    Coordinate: ""
+    CoordinateInfo: ""
   - Name: "[A1]"
     Graphic: bin\Graphic_v999.bin
     GraphicInfo: bin\GraphicInfo_v999.bin

@@ -110,10 +110,9 @@ struct MapActorPayload {
     std::int32_t font28; // 原成员偏移：+0x28。
     YobiAction* attachedActor2C; // 原+2C；43DD00解析的附属地图实体，非拥有引用，不猜具体宠物类别。
     YobiAction* mainGear30; // 原+30；主挂件，当前4.06接线由DrawMapMainGear406绘制，非拥有引用。
-    YobiAction* firstAuxiliaryGear34; // 原+34；firstAuxiliaryGearKind3C对应的第一路附属挂件，非拥有引用。
-    YobiAction* secondAuxiliaryGear38; // 原+38；secondAuxiliaryGearKind40对应的第二路附属挂件，非拥有引用。
-    std::int32_t firstAuxiliaryGearKind3C; // 原+3C；firstAuxiliaryGear34的种类，4412D0/441430/441570消费。
-    std::int32_t secondAuxiliaryGearKind40; // 原+40；secondAuxiliaryGear38的种类，与第一路独立。
+    // cg2g +34/+38、+3C/+40。每路独立借用主图和类型6的相邻图。
+    std::array<std::array<YobiAction*, 2>, 2> auxiliaryGear;
+    std::array<std::int32_t, 2> auxiliaryGearKinds; // cg2g +44/+48。
     YobiAction* rideActor44; // 原+44；骑乘对象，复用地图实体运动／绘制，非拥有引用。
     std::int32_t transitionProgress48; // 原+48；43E490各过渡阶段的有符号进度，阶段2可同次回调多次递增；46A700清零。
     YobiAction* statusIcon4C; // 原+4C；按地图状态选图的动态图标，具体业务未核，非拥有引用。
@@ -143,6 +142,7 @@ std::int32_t UpdateMapActorTransitionPhase_43E490(YobiAction* action);
 // 原43DD00：按字段消费EF挂件、骑乘及附属实体，返回下一字段序号。
 std::int32_t ParseMapActorAttachments_43DD00(
     session::ClientSession& session, YobiAction* action, const char* payload, std::int32_t field);
+void UpdateMapAppearanceGear(YobiAction* action, std::int32_t image, std::int32_t kind, bool playerReply);
 
 } // namespace detail
 

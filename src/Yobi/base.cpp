@@ -101,6 +101,7 @@ YobiAction& YobiAction::operator=(const YobiAction& source)
     this->movementStepYBits_280 = source.movementStepYBits_280;
     this->walkSpeed = source.walkSpeed;
     this->fields288 = source.fields288;
+    // cg2g 41F1C4、41F1CA 原样复制 +290。41ED67 的目标是新分配的战斗副本。
     this->extraState290 = source.extraState290;
     this->framePlayingRate = source.framePlayingRate;
     this->imageNo = source.imageNo;

@@ -122,7 +122,7 @@ void TakeBattleMSkillAttackTargets_424620(
     std::int32_t primaryValue;
     std::int32_t primaryGraphic;
     std::int32_t deferredInitialDeath;
-    std::int32_t secondaryGraphic = 0; // D01：原var_50仅入口初始化一次。
+    std::int32_t secondaryGraphic = 0; // D01：cg2g 42496A 已明确在入口清零 var_50，后续轮次复用。
     std::int32_t mainFlag8;
     std::int32_t mainSecondGraphic;
     std::int32_t secondarySecondGraphic;

@@ -420,6 +420,7 @@ void WindowRuntime_DecrementGatherOperationCount(session::ClientSession& session
 void WindowRuntime_IncrementGatherOperationCount(session::ClientSession& session); // 仅递增既有D67AFC低U8。
 // 原函数：0x004854A0。
 cg::yobi::YobiAction* WindowGather_Open(session::ClientSession& session, std::int32_t skill, std::int32_t level); // 低U8请求状态及窗口12创建。
+bool WindowFishingBait_Open(session::ClientSession& session, std::int32_t skill, std::int32_t level);
 // 原函数：0x0047D2E0。
 WindowAnimationData* WindowCraft_AnimatePreviewPositions(
     WindowInstance* unusedWindow, std::int32_t anchor,
@@ -628,7 +629,7 @@ std::array<WindowState, kWindowCount>& WindowRuntime_States(session::ClientSessi
 WindowLayoutSettings& WindowRuntime_Settings(session::ClientSession& session);
 extern const std::array<std::array<std::int32_t, 4>, 4> gPetBarImages57E434; // 原全局：0x0057E434。 left/middle/right/single。
 extern const std::array<std::array<std::int32_t, 3>, 14> gNumericKeyImages54F030; // 原全局：0x0054F030。
-extern const std::array<const wchar_t*, 20> gTribeNames57CB54; // 原全局：0x0057CB54。 后八项共用585C50原字节串。
+extern const std::array<const wchar_t*, 20> gTribeNames57CB54; // cg2d 57CB54，cg2g 57DF10 的 12 至 18 项已命名。
 
 // 原函数：0x004E54E0。
 void WindowTrade_CopyOwnItem(session::ClientSession& session, std::int32_t side, std::int32_t index); // 背包index+8到交易，不复制描述。
