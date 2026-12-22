@@ -1475,6 +1475,7 @@ Node Ui(session::ClientSession& session)
         tacticalUi["zoom"] = Number(view.zoom);
         tacticalUi["zoom_goal"] = Number(view.zoomGoal);
         tacticalUi["manual_camera"] = Boolean(view.manual);
+        tacticalUi["zoom_locked"] = Boolean(view.lockedZoom.has_value());
         tacticalUi["targeting"] = Boolean(view.targeting);
         tacticalUi["party_top"] = Integer(tactical::TacticalPartyTop());
         if (battle.controls) {
@@ -1482,6 +1483,8 @@ Node Ui(session::ClientSession& session)
             auto menus = Object();
             menus["ready"] = Boolean(tactical::CommandFrameReady(session));
             menus["commands"] = Boolean(controls.commands);
+            menus["commands_collapsed"] = Boolean(controls.commandsCollapsed);
+            menus["command_toggle_visible"] = Boolean(controls.ShowCommandToggle() && tactical::CommandFrameReady(session));
             menus["skills"] = Boolean(controls.skills);
     menus["skillCategory"] = String(controls.skillMenu == tactical::SkillMenu::Magic ? "magic" : "crafts");
     menus["magicSchool"] = Integer(controls.magicSchool);

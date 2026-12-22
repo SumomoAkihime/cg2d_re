@@ -4791,7 +4791,8 @@ bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
         return true;
     const auto intersects = [&](const WindowInstance& window) {
         std::int32_t x0, y0, x1, y1;
-        return WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1) && overlaps(x0, y0, x1, y1);
+        return WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1)
+            && overlaps(x0, y0, x1, y1);
     };
     for (const auto* window : detail::WindowRuntime_Windows(session))
         if (window && intersects(*window)) return true;

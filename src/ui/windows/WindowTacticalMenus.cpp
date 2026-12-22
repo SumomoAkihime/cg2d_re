@@ -1,4 +1,4 @@
-// UTF-8；场景锚定主环与大技能窗，绘制和热区共用当前布局。
+// UTF-8；行动者旁的浮动指令窗与大技能窗，绘制和热区共用当前布局。
 #include "../WindowRuntimeInternal.hpp"
 #include "../WindowComponents.hpp"
 #include "../NativeMenuSkin.hpp"
@@ -15,9 +15,7 @@
 #include "../../world/PlayerState.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdlib>
-#include <numbers>
 
 namespace cg::ui::detail {
 namespace {
@@ -37,18 +35,20 @@ struct CommandButton {
     const wchar_t* label;
     tactical::MenuAction menu;
     tactical::Kind kind;
-    int direction;
+    int icon;
 };
-// 顺时针方向：攻击、魔法、移动、道具、逃跑、战技。索引0只设焦点，不提交。
+
+// 显示、热区、键盘及手柄导航共用这里的行序。图标保留原图集编号。
 constexpr CommandButton kCommands[]{
     {L"攻击", tactical::MenuAction::Attack, tactical::Kind::Attack, 0},
-    {L"战技", tactical::MenuAction::Crafts, tactical::Kind::Skill, 5},
-    {L"魔法", tactical::MenuAction::Magic, tactical::Kind::Skill, 1},
-    {L"逃跑", tactical::MenuAction::Commands, tactical::Kind::Escape, 4},
-    {L"道具", tactical::MenuAction::Items, tactical::Kind::Item, 3},
-    {L"移动", tactical::MenuAction::Move, tactical::Kind::Move, 2},
+    {L"移动", tactical::MenuAction::Move, tactical::Kind::Move, 5},
+    {L"战技", tactical::MenuAction::Crafts, tactical::Kind::Skill, 1},
+    {L"魔法", tactical::MenuAction::Magic, tactical::Kind::Skill, 2},
+    {L"道具", tactical::MenuAction::Items, tactical::Kind::Item, 4},
+    {L"逃跑", tactical::MenuAction::Commands, tactical::Kind::Escape, 3},
 };
-constexpr std::array<int, 6> kClockwise{0, 2, 5, 4, 3, 1};
+constexpr int kCommandCount = static_cast<int>(std::size(kCommands));
+static_assert(kCommandCount == tactical::CommandMenuLayout::rows);
 
 WindowElement& AddArea(WindowInstance& window, ElementId id, WindowElementCallback callback)
 {
@@ -75,19 +75,6 @@ int FontHeight(int font)
     const auto& metrics = render::GetFontMetrics(font);
     return std::max(1, metrics.fontHeight > 0 ? static_cast<int>(metrics.fontHeight)
         : metrics.doubleHeight > 0 ? metrics.doubleHeight : metrics.sHeight);
-}
-
-int MenuFont(int desired)
-{
-    if (desired >= 24) return render::ResolvePresentationFont(desired);
-    int selected = 0;
-    int difference = std::abs(FontHeight(0) - desired);
-    for (const int candidate : {2, 5, 10, 11, 3}) {
-        if (render::ResolveFontId(candidate) != candidate) continue;
-        const int distance = std::abs(FontHeight(candidate) - desired);
-        if (distance < difference) { selected = candidate; difference = distance; }
-    }
-    return selected;
 }
 
 void Text(int x, int y, std::wstring_view text, int font, bool enabled = true, int right = 0,
@@ -159,16 +146,6 @@ bool MouseSelects(session::ClientSession& session)
     return !controls.menuKeyboardFocus;
 }
 
-std::array<int, 4> CommandRect(const tactical::CommandMenuLayout& layout, int index)
-{
-    const double angle = kCommands[index].direction * std::numbers::pi / 3.0;
-    const double rx = (layout.width - layout.buttonWidth) / 2.0 - 4.0;
-    const double ry = (layout.height - layout.buttonHeight) / 2.0 - 12.0;
-    return {static_cast<int>(std::lround(layout.width / 2.0 + std::cos(angle) * rx)) - layout.buttonWidth / 2,
-        static_cast<int>(std::lround(layout.height / 2.0 + std::sin(angle) * ry)) - layout.buttonHeight / 2,
-        layout.buttonWidth, layout.buttonHeight};
-}
-
 bool CommandEnabled(session::ClientSession& session, const CommandButton& button)
 {
     const auto* actor = tactical::CommandUnit(session);
@@ -182,7 +159,7 @@ bool CommandEnabled(session::ClientSession& session, const CommandButton& button
 
 void ActivateCommand(session::ClientSession& session, int index)
 {
-    if (index < 0 || index >= 6 || !tactical::CommandFrameReady(session)) return;
+    if (index < 0 || index >= kCommandCount || !tactical::CommandFrameReady(session)) return;
     const auto& button = kCommands[index];
     if (!CommandEnabled(session, button)) audio::PlaySe_52C450(session, 55, 320);
     else if (button.menu == tactical::MenuAction::Crafts || button.menu == tactical::MenuAction::Magic) {
@@ -196,7 +173,7 @@ void ActivateCommand(session::ClientSession& session, int index)
 std::int32_t CommandClick(WindowInstance& window, ElementId id, std::int32_t mouse)
 {
     auto& session = *window.ownerSession;
-    if (!tactical::CommandFrameReady(session) || id < kCommandFirst || id >= kCommandFirst + 6) return 0;
+    if (!tactical::CommandFrameReady(session) || id < kCommandFirst || id >= kCommandFirst + kCommandCount) return 0;
     auto& controls = *session.Tactical().controls;
     const int index = static_cast<int>(id - kCommandFirst);
     const auto& button = kCommands[index];
@@ -213,11 +190,15 @@ std::int32_t CommandClick(WindowInstance& window, ElementId id, std::int32_t mou
 
 std::int32_t CommandUpdate(WindowInstance& window, std::int32_t)
 {
-    const auto layout = tactical::ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    window.width = layout.width; window.height = layout.height;
-    for (int index = 0; index < 6; ++index) {
-        const auto rect = CommandRect(layout, index);
-        SetArea(window, kCommandFirst + index, rect[0], rect[1], rect[2], rect[3]);
+    auto& session = *window.ownerSession;
+    const auto* controls = session.Tactical().controls.get();
+    if (!controls) return 0;
+    const auto layout = tactical::CurrentCommandMenuLayout(session);
+    window.width = layout.width;
+    window.height = layout.height;
+    for (int index = 0; index < kCommandCount; ++index) {
+        const auto [x, y, w, h] = layout.ButtonRect(index, controls->commandsOnLeft);
+        SetArea(window, kCommandFirst + index, x, y, w, h);
     }
     return 1;
 }
@@ -227,32 +208,52 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
     auto& session = *window.ownerSession;
     if (!tactical::CommandUnit(session)) return 1;
     const auto& controls = *session.Tactical().controls;
-    const auto layout = tactical::ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    const int font = layout.buttonWidth == 100 ? 1 : MenuFont(layout.fontSize);
-    constexpr render::PngImageStyle linear{};
-    const int d = layout.width - layout.buttonWidth + 12;
-    render::ClearTextQueueTail_456D50(4);
-    render::DrawPngImage(L"effects/arcane-ui/battle-dial.png", nullptr,
-        window.x + (layout.width-d)/2, window.y + (layout.height-d)/2,
-        d,d,0xFFFFFFFFu,221,nullptr,d == 232 ? nullptr : &linear);
-    for (int i = 0; i < 6; ++i) {
-        const auto [rx,ry,w,h] = CommandRect(layout,i);
-        const int x = window.x+rx, y = window.y+ry;
-        const auto* el = window.FindElementById(kCommandFirst+i);
-        const bool enabled = CommandEnabled(session,kCommands[i]);
-        const bool pressed = enabled && el && el->mouseState==WindowMouseState_Press;
-        const bool hovered = el && el->mouseState==WindowMouseState_Hover;
-        const int frame = !enabled ? 3 : pressed ? 2 : hovered ? 1 : controls.commandFocus==i ? 2 : 0;
-        const render::PngRectangle src{0,frame*40,100,(frame+1)*40};
-        if (render::DrawPngImage(L"effects/arcane-ui/battle-plaques.png",&src,x,y,w,h,
-                0xFFFFFFFFu,223,nullptr,w==100?nullptr:&linear)<0)
-            nativeMenuSkin::Panel(x,y,w,h,kBronze,frame==1||frame==2?0xFF336975u:kIvoryLight);
-        const int size = std::min(40, w*32/100);
-        DrawBadge(i,x+(w*40/100-size)/2+int(pressed),y+(h-size)/2+int(pressed),size,enabled);
-        CenterText(x+w*40/100+int(pressed),y+int(pressed),w*48/100,h,kCommands[i].label,font,
-            true,4,!enabled?kMutedInk:frame==0?kTitleInk:0);
+    const auto layout = tactical::CurrentCommandMenuLayout(session);
+    constexpr auto atlas = L"effects/arcane-ui/command-float.png";
+    constexpr render::PngRectangle panel{12, 0, 145, 208};
+    constexpr render::PngRectangle pointer{150, 165, 169, 189};
+    constexpr render::PngRectangle highlight{150, 125, 267, 154};
+    const int panelX = window.x + (controls.commandsOnLeft ? 0 : layout.pointer);
+    const int panelWidth = layout.width - layout.pointer;
+    const bool textured = render::DrawPngImage(atlas, &panel, panelX, window.y,
+        panelWidth, layout.height, 0xFFFFFFFFu, 221) >= 0;
+    if (textured) {
+        const render::PngImageStyle style{.flipX = controls.commandsOnLeft};
+        const int pointerX = controls.commandsOnLeft ? window.x + layout.width - 19 : window.x;
+        render::DrawPngImage(atlas, &pointer, pointerX, window.y + controls.commandPointerY - 12,
+            19, 24, 0xFFFFFFFFu, 222, nullptr, &style);
+    } else {
+        nativeMenuSkin::Panel(panelX, window.y, panelWidth, layout.height, kBronze, kIvoryLight, 221);
     }
-    render::ClearTextQueueTail_456D50(4);
+
+    for (int i = 0; i < kCommandCount; ++i) {
+        const auto* row = window.FindElementById(kCommandFirst + i);
+        if (!row || !row->visible) continue;
+        const auto& command = kCommands[i];
+        const bool enabled = CommandEnabled(session, command);
+        const bool pressed = enabled && row->mouseState == WindowMouseState_Press;
+        const bool focused = controls.commandFocus == i;
+        const int x = window.x + row->x, y = window.y + row->y;
+        const int center = y + layout.rowHeight / 2 + int(pressed);
+        if (focused) {
+            if (textured) {
+                render::DrawPngImage(atlas, &highlight, x, y + 2, row->width, layout.rowHeight - 3,
+                    0xFFFFFFFFu, 222);
+            } else {
+                nativeMenuSkin::Panel(x, y + 2, row->width, layout.rowHeight - 3, 0xFF95A65Eu, 0xFFCDD9A1u, 222);
+            }
+        }
+        DrawBadge(command.icon, x + 7 + int(pressed), center - layout.iconSize / 2, layout.iconSize, enabled);
+        // 绿色选中，金色常态，按下与不可用使用原生灰色字图。
+        const int state = !enabled || pressed ? 2 : focused ? 1 : 0;
+        const int sx = 150 + state * 64;
+        const render::PngRectangle source{sx, i * 20, sx + 64, (i + 1) * 20};
+        const int labelX = x + row->width - 78 + int(pressed);
+        if (!textured || render::DrawPngImage(atlas, &source, labelX, center - 10, 64, 20,
+                0xFFFFFFFFu, 223) < 0) {
+            CenterText(labelX, center - 10, 64, 20, command.label, 12, true, 3, enabled ? kTitleInk : kMutedInk);
+        }
+    }
     return 1;
 }
 
@@ -761,11 +762,11 @@ void OpenTacticalCommands(session::ClientSession& session, const tactical::Unit&
 {
     auto* window = WindowRuntime_Open(session, WindowId_BattleCommand);
     if (!window) return;
-    window->state &= ~0x8000u;
+    window->state &= ~0x8001u;
     window->update = CommandUpdate; window->draw = CommandDraw; window->release = ReleaseTacticalWindow;
     window->secondaryCount = 0;
     WindowRuntime_ClearElements(*window);
-    for (int index = 0; index < 6; ++index) AddArea(*window, kCommandFirst + index, CommandClick);
+    for (int index = 0; index < kCommandCount; ++index) AddArea(*window, kCommandFirst + index, CommandClick);
     CommandUpdate(*window, -1);
     WindowRuntime_UpdateElementOrder(*window);
 }
@@ -817,9 +818,8 @@ bool HandleTacticalMenuKey(session::ClientSession& session, int key)
     if (!controls.commands) return false;
     if (key == 0x0D) ActivateCommand(session, controls.commandFocus);
     else if (key >= 0x25 && key <= 0x28) {
-        const auto current = std::ranges::find(kClockwise, controls.commandFocus);
-        const int index = current == kClockwise.end() ? 0 : static_cast<int>(current - kClockwise.begin());
-        controls.commandFocus = kClockwise[(index + ((key == 0x25 || key == 0x26) ? 5 : 1)) % 6];
+        const int step = (key == 0x25 || key == 0x26) ? -1 : 1;
+        controls.commandFocus = (controls.commandFocus + step + kCommandCount) % kCommandCount;
     } else return false;
     return true;
 }

@@ -10,6 +10,9 @@ namespace cg::tactical {
 namespace craft { struct Playback; }
 namespace sora { class NativePlayback; struct NativeInput; }
 
+// 与普通地图单位名称共用字体编号，未配置 14 号时由字体系统回退到 0 号。
+inline constexpr std::int8_t kBattleUnitNameFont = 14;
+
 struct ViewPoint {
     float x = 0.0f, y = 0.0f;
 };
@@ -288,6 +291,10 @@ struct ViewState {
     float zoom = 0.0f;
     float zoomGoal = 0.0f;
     float zoomVelocity = 0.0f;
+    // 只在本场战斗内保留玩家滚轮选定的绝对倍率；manual 仅表示手动平移。
+    std::optional<float> lockedZoom;
+    float commandReferenceZoom = 1.0f; // 当前行动者自动构图时的正常视距。
+    std::optional<ViewPoint> wheelAnchor; // 本次平滑缩放时固定的屏幕位置。
     float framingScale = 1.0f;
     int cameraStage = -2;
     int cameraStageStarted = 0;
@@ -314,7 +321,7 @@ void DrawTacticalPortrait(session::ClientSession& session, const Unit& unit, int
     bool faceCamera = false);
 void DrawTacticalReturnOverlay(session::ClientSession& session);
 void DrawWorldRecoveryVisual(session::ClientSession& session);
-// 当前可操作单位的实际屏幕脚底，供主环与相机共用投影。
+// 当前可操作单位的实际屏幕脚底，供浮动指令窗与相机共用投影。
 bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y);
 bool ResetTacticalCamera(session::ClientSession& session);
 bool ConsumeTacticalCameraCharacter(session::ClientSession& session, wchar_t character);

@@ -69,7 +69,9 @@ MCP 进程通过本机 Windows 命名管道连接 `cg2d_re`。登录、选角、
 
 `game_battle_ui` 的 `action` 可用 `commands`、`skills`、`crafts`、`magic`、`back`、`items`、`pets` 打开指令、战技、魔法、物品、宠物菜单或返回。`skills` 保留战技菜单的兼容入口。`attack`、`move`、`skill` 进入相应的选目标预览，仅 `skill` 必须提供 `tech`，取最新快照中的技能编号。立即型或自动选目标的技能不能进入此预览。实际的防御、逃跑、收宠等战斗动作由 `game_battle_action` 提交。
 
-用 `camera_reset` 将复位请求交给战棋镜头，`queued` 后通过 `game_get_ui` 回读镜头状态。用 `attributes_open`、`attributes_close`、`chat_open`、`chat_close`、`settings_open`、`settings_close` 打开或关闭紧凑 HUD 的对应入口。窗口已在所请求的状态时也返回 `applied`。通过 `game_get_ui` 的可见窗口确认，属性为 8，设置为 24，聊天依当前模式为 35 或 57。这些本地操作沿用相同的会话及战斗身份校验，仅在当前客户端标签页的战棋指令帧就绪时可用，也不需要将客户端窗口切到系统前台。
+战斗中滚轮调整视距后，`game_get_ui` 的 `tactical.zoom_locked` 为真，`zoom_goal` 保留本场战斗选定的倍率，`zoom` 是平滑过渡中的实际倍率。`manual_camera` 表示手动平移，单独缩放仍允许镜头自动追踪。点击右下角“恢复视距”、按 Home 或发送 `camera_reset` 可恢复自动构图。收到 `queued` 后回读 `zoom_locked` 和 `manual_camera`，二者应恢复为假。
+
+用 `attributes_open`、`attributes_close`、`chat_open`、`chat_close`、`settings_open`、`settings_close` 打开或关闭紧凑 HUD 的对应入口。窗口已在所请求的状态时也返回 `applied`。通过 `game_get_ui` 的可见窗口确认，属性为 8，设置为 24，聊天依当前模式为 35 或 57。这些本地操作沿用相同的会话及战斗身份校验，仅在当前客户端标签页的战棋指令帧就绪时可用，也不需要将客户端窗口切到系统前台。
 
 | `kind` | 其它参数 |
 | --- | --- |

@@ -63,6 +63,10 @@ static_assert(alignof(__time64_t) == alignof(std::int64_t));
 namespace cg::ui {
 namespace detail {
 
+inline constexpr int kPlayerInfoPages[] = {
+    WindowId_OwnProfile, WindowId_PlayerProfile, WindowId_PlayerAttributes, WindowId_PlayerTitles
+};
+
 // PSF01：切页完成坐标复制后登记，在旧页本帧绘制位置刷新并绘制新页。
 void WindowRuntime_QueuePagePresentation(const WindowInstance& source, const WindowInstance& target);
 

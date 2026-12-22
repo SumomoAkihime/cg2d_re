@@ -3574,6 +3574,23 @@ ViewPoint ClampCamera(ViewPoint center)
         std::clamp(center.y, kCameraMinimum.y, kCameraMaximum.y)};
 }
 
+// 名字使用屏幕像素，不随镜头缩小。构图、遮挡检测和绘制共用同一套尺寸。
+struct BattleNameLayout {
+    static constexpr int top = 8;
+    int halfWidth;
+    int nextLine;
+    int bottom;
+};
+
+BattleNameLayout MeasureBattleName(const Unit& unit)
+{
+    const auto& metrics = render::GetFontMetrics(kBattleUnitNameFont);
+    const int height = std::max({int(metrics.fontHeight), metrics.sHeight, metrics.doubleHeight});
+    const int nextLine = BattleNameLayout::top + height + 2;
+    return {(render::TextMeasure(unit.name, kBattleUnitNameFont) + 1) / 2, nextLine,
+        nextLine + (unit.pushImmune ? 14 : 0)};
+}
+
 struct FramingPoint {
     ViewPoint cell;
     float left;
@@ -3747,6 +3764,7 @@ bool FrameWithZoomRoom(session::ClientSession& session, ViewState& view, const V
 {
     const float start = view.zoomGoal;
     if (FrameCells(session, view, board, cells, hits, start, retainOwner, {}, anchor)) return true;
+    if (view.lockedZoom) return false;
 
     for (const float zoom : {start * 0.90f, start * 0.82f, start * 0.70f, 0.55f}) {
         if (zoom < 0.55f || zoom >= start) continue;
@@ -3852,6 +3870,8 @@ float ReadableZoom(const ViewState& view, const Viewport& board)
 void FramePoint(ViewState& view, const Viewport& board, ViewPoint focus, float zoom, float lift = 38.0f)
 {
     const auto center = board.Center();
+    // 手动视距只替换倍率。用实际目标倍率计算构图偏移，保留上游各段的追踪焦点。
+    zoom = view.lockedZoom.value_or(zoom);
     // AT 固定在左侧；动作中心略向右、脚底稍低，为人物头部与数字留空间。
     const ViewPoint desired {center.x + std::min(36.0f, board.Width() * 0.04f), center.y + lift};
     const auto goal = focus - (desired - center) * (1.0f / zoom);
@@ -3873,7 +3893,8 @@ void FrameOpening(session::ClientSession&, ViewState& view, const Viewport& boar
 {
     const int owner = OwnerCell(view.visual);
     const auto* actor = FindUnit(view.visual, view.visual.active);
-    const auto menu = ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
+    const auto menu = ReadCommandMenuLayout(board.Width(), platform::gWindowHeight,
+        view.zoomGoal / view.commandReferenceZoom);
     FramePoint(view, board, actor && !actor->enemy && BoardCell(actor->cell)
         ? UnitPoint(actor->cell, actor->size) : CellPoint(owner), view.zoomGoal,
         static_cast<float>(menu.anchorLift));
@@ -3963,7 +3984,7 @@ void FrameLegacyPlayback(session::ClientSession& session, ViewState& view, const
         const int cell = stage == -1 && BoardCell(play.startCell) ? play.startCell : play.selfDestruct->cell;
         const std::array center {cell};
         if (stage < 0 || !FrameCells(session, view, board, play.hitCells, play.hitCells, view.zoomGoal, true)) {
-            if (stage >= 0) {
+            if (stage >= 0 && !view.lockedZoom) {
                 const float wider = std::max(0.55f, normalZoom * 0.90f);
                 if (wider < view.zoomGoal && FrameCells(session, view, board, play.hitCells, play.hitCells, wider, true)) {
                     view.framingScale = wider / normalZoom;
@@ -4008,7 +4029,7 @@ void FrameLegacyPlayback(session::ClientSession& session, ViewState& view, const
     if (!play.assassin && BoardCell(play.endCell) && play.endCell != play.startCell) {
         origins.push_back(play.endCell);
     }
-    const float wider = std::max(0.55f, normalZoom * 0.90f);
+    const float wider = view.lockedZoom.value_or(std::max(0.55f, normalZoom * 0.90f));
     const auto tryWider = [&](std::span<const int> cells, std::span<const int> hits, std::span<const ViewPoint> offsets = {}) {
         if (wider < view.zoomGoal && FrameCells(session, view, board, cells, hits, wider, true, offsets)) {
             view.framingScale = wider / normalZoom;
@@ -4178,7 +4199,7 @@ void FrameCraft(ViewState& view, const Viewport& board, const craft::Playback& t
     if (shot.shake > 0.0f) {
         const float phase = static_cast<float>(track.time - track.recipe->impact);
         shot.focus = shot.focus + ViewPoint{std::cos(phase * 0.073f), std::sin(phase * 0.107f)}
-            * (shot.shake / shot.zoom);
+            * (shot.shake / view.lockedZoom.value_or(shot.zoom));
     }
     FramePoint(view, board, shot.focus, shot.zoom);
 }
@@ -4336,8 +4357,6 @@ ViewPoint CameraKeys(session::ClientSession& session)
         static_cast<float>((held('S') || held(0x28)) - (held('W') || held(0x26)))};
 }
 
-bool PointerOnEmptyGround(const ViewState& view, const Viewport& board, int x, int y);
-
 void EaseManualZoom(ViewState& view, float delta)
 {
     const float offset = view.zoom - view.zoomGoal;
@@ -4356,22 +4375,28 @@ void EaseManualZoom(ViewState& view, float delta)
     view.zoomVelocity = (velocity - response * tangent * delta) * decay;
 }
 
-void KeepCommandRingInView(ViewState& view, const Viewport& board, const Unit& actor, ViewPoint previousAnchor)
+void KeepCommandActorInView(ViewState& view, const Viewport& board, const Unit& actor, ViewPoint previousAnchor)
 {
-    const auto layout = ReadCommandMenuLayout(board.Width(), platform::gWindowHeight);
-    const float halfWidth = std::min(layout.width, board.Width()) * 0.5f;
-    const float halfHeight = std::min(layout.height, board.Height()) * 0.5f;
-    const float lift = static_cast<float>(layout.anchorLift);
+    // 浮窗可换到另一侧，滚轮缩放只需保留行动者本身的可见范围。
     const auto anchor = ScreenPoint(view, board, UnitPoint(actor.cell, actor.size));
-    // 如果玩家已经把指令盘移到边沿，缩放时只补偿新的出界位移。
+    const float margin = std::min(32.0f * actor.size * view.zoom, board.Width() * 0.5f);
+    const float above = std::min(64.0f * view.zoom, board.Height() * 0.5f);
     const ViewPoint limited {
-        std::clamp(anchor.x, std::min(board.left + halfWidth, previousAnchor.x),
-            std::max(board.right - halfWidth, previousAnchor.x)),
-        std::clamp(anchor.y, std::min(board.top + halfHeight + lift, previousAnchor.y),
-            std::max(board.bottom - halfHeight + lift, previousAnchor.y))};
+        std::clamp(anchor.x, std::min(board.left + margin, previousAnchor.x),
+            std::max(board.right - margin, previousAnchor.x)),
+        std::clamp(anchor.y, std::min(board.top + above, previousAnchor.y),
+            std::max(board.bottom - 24.0f, previousAnchor.y))};
     const auto shift = (anchor - limited) * (1.0f / view.zoom);
     view.camera = view.camera + shift;
     view.cameraGoal = view.cameraGoal + shift;
+}
+
+void ApplyCameraZoom(ViewState& view, float steps, std::optional<ViewPoint> anchor)
+{
+    const float start = view.lockedZoom.value_or(view.zoom);
+    view.lockedZoom = std::clamp(start * std::pow(1.05f, steps), 0.20f, 3.50f);
+    view.zoomGoal = *view.lockedZoom;
+    view.wheelAnchor = anchor;
 }
 
 void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewport& board,
@@ -4420,6 +4445,9 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     const bool reset = std::exchange(view.cameraResetPending, false);
     if (reset) {
         view.manual = false;
+        view.lockedZoom.reset();
+        view.wheelAnchor.reset();
+        view.zoomVelocity = 0.0f;
         view.selectionCamera.reset();
         view.cameraStage = -2;
     }
@@ -4428,30 +4456,19 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     }
 
     const float normal = ReadableZoom(view, board);
+    view.commandReferenceZoom = std::max(0.55f, normal);
     const float nominal = targeting ? BaseZoom(board) : normal;
     const auto takeManual = [&] {
         if (view.manual) return;
         view.manual = true;
         view.cameraGoal = view.camera;
-        view.zoomGoal = view.zoom > 0.0f ? view.zoom : normal;
+        view.zoomGoal = view.lockedZoom.value_or(view.zoom > 0.0f ? view.zoom : normal);
         view.zoomVelocity = 0.0f;
     };
     const bool menusOpen = battle.controls && (battle.controls->commands || battle.controls->skills || battle.controls->optionMenu);
     const bool cameraInput = interactive && !view.playback && !view.rehearsal && !menusOpen;
     const bool pointer = cameraInput && board.Contains(mx, my) && !ControlsCover(session, mx, my);
-    if (interactive && !view.playback && !view.rehearsal && !targeting && !leavingTargets && !reset
-        && view.zoom > 0.0f && board.Contains(mx, my)) {
-        const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
-        if (wheel != 0 && !ControlsCover(session, mx, my) && platform::ReadSessionMouseHeldButtons(session) == 0
-            && PointerOnEmptyGround(view, board, mx, my)) {
-            takeManual();
-            // 原鼠标字段按向下为正记录滚轮，每格改变约 5% 的绝对缩放倍率。
-            view.zoomGoal = std::clamp(view.zoomGoal * std::pow(1.05f, -static_cast<float>(wheel) / 120.0f),
-                0.20f, 3.50f);
-        }
-    }
-
-    if (!view.manual) view.zoomGoal = std::max(0.55f, nominal * view.framingScale);
+    if (!view.manual) view.zoomGoal = view.lockedZoom.value_or(std::max(0.55f, nominal * view.framingScale));
     const bool initializing = view.zoom == 0.0f;
     const bool initialFraming = view.openingFocus && !targeting;
     if (initializing || (initialFraming && !view.manual
@@ -4505,13 +4522,16 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     }
 
     if (!view.playback && !view.rehearsal && !view.manual) {
-        if (targeting) FrameOverview(view, board);
+        if (targeting) {
+            // 锁定视距时沿用上方选取范围的焦点，避免高倍率下强行居中整张棋盘。
+            if (!view.lockedZoom) FrameOverview(view, board);
+        }
         else if (localTurn && (turnChanged || resized || targetChanged || reset || !menusOpen))
             FrameOpening(session, view, board);
     }
     if (leavingTargets && !view.playback && view.selectionCamera && view.selectionSequence == view.visual.sequence) {
         view.cameraGoal = *view.selectionCamera;
-        view.zoomGoal = view.selectionZoom;
+        view.zoomGoal = view.lockedZoom.value_or(view.selectionZoom);
         view.manual = view.selectionManual;
         view.selectionCamera.reset();
     }
@@ -4521,6 +4541,18 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
         && PresentationOptions().automaticCamera && !view.manual) {
         if (const auto* pending = FindUnit(view.visual,source->pendingSubmission->actor); pending && BoardCell(pending->cell))
             FramePoint(view,board,UnitPoint(pending->cell,pending->size),normal);
+    }
+    // 先算完选目标的全景、退出选目标时的还原和动作构图，再消费本帧滚轮。
+    // 单位、障碍及其透明图块都属于地图；只有真实控件、拖动和滚动列表占用滚轮。
+    // 滚轮不再接管镜头平移；动作演出只跟踪原本的施法者、弹道和落点。
+    const bool tracking = view.playback || view.rehearsal || (source && source->submitted);
+    if (tracking || turnChanged || targetChanged || resized) view.wheelAnchor.reset();
+    if (interactive && !reset && view.zoom > 0.0f && platform::ReadSessionMouseHeldButtons(session) == 0) {
+        const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
+        if (wheel && board.Contains(mx, my) && !ControlsBlockWheel(session, mx, my)) {
+            ApplyCameraZoom(view, -static_cast<float>(wheel) / 120.0f,
+                tracking ? std::nullopt : std::optional{ViewPoint{static_cast<float>(mx), static_cast<float>(my)}});
+        }
     }
     auto keyboard = cameraInput ? CameraKeys(session) : ViewPoint{};
     ViewPoint edge;
@@ -4545,24 +4577,33 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     const float motion = std::hypot(keyboard.x, keyboard.y);
     if (motion > 0.0f) {
         takeManual();
+        view.wheelAnchor.reset();
         view.cameraGoal = view.camera = ClampCamera(view.camera
             + keyboard * (delta * 0.48f / (view.zoom * std::max(1.0f, motion))));
     }
     const bool following = view.rehearsal || (view.playback && view.playback->focusReady);
     const float smoothing = PresentationOptions().reducedMotion ? 90.0f : following ? 80.0f : 145.0f;
     const auto blend = 1.0f - std::exp(-delta / smoothing);
-    const auto* ringActor = ready && active && BoardCell(active->cell) && view.manual
+    const auto* commandActor = ready && active && BoardCell(active->cell) && (view.manual || view.wheelAnchor)
         && view.zoom != view.zoomGoal && motion == 0.0f && battle.controls && battle.controls->commands
         && battle.controls->active == active->id ? active : nullptr;
-    const auto previousAnchor = ringActor ? ScreenPoint(view, board, UnitPoint(ringActor->cell, ringActor->size)) : ViewPoint{};
-    if (view.manual) {
+    const auto previousAnchor = commandActor ? ScreenPoint(view, board, UnitPoint(commandActor->cell, commandActor->size)) : ViewPoint{};
+    if (view.manual || view.lockedZoom) {
+        const float oldZoom = view.zoom;
         EaseManualZoom(view, delta);
+        if (view.wheelAnchor && oldZoom > 0.0f && view.zoom != oldZoom) {
+            // 按每帧实际倍率补偿相机，选中的格子不会在缩放中从指针下滑走。
+            const auto shift = (*view.wheelAnchor - board.Center()) * (1.0f / oldZoom - 1.0f / view.zoom);
+            view.camera = ClampCamera(view.camera + shift);
+            view.cameraGoal = ClampCamera(view.cameraGoal + shift);
+        }
+        if (view.zoom == view.zoomGoal) view.wheelAnchor.reset();
     } else {
         view.zoom += (view.zoomGoal - view.zoom) * blend;
         view.zoomVelocity = 0.0f;
     }
     view.camera = Between(view.camera, view.cameraGoal, blend);
-    if (ringActor) KeepCommandRingInView(view, board, *ringActor, previousAnchor);
+    if (commandActor) KeepCommandActorInView(view, board, *commandActor, previousAnchor);
 }
 
 CanvasPoint Canvas(ViewPoint p) { return {p.x, p.y}; }
@@ -5857,28 +5898,6 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
     return pose;
 }
 
-bool PointerOnEmptyGround(const ViewState& view, const Viewport& board, int x, int y)
-{
-    const int cell = HoverCell(view, board, x, y);
-    if (BoardCell(cell) && view.visual.blocked.test(cell)) return false;
-
-    const Viewport pixel{x, y, x + 1, y + 1};
-    for (const auto& unit : view.visual.units) {
-        if (!BoardCell(unit.cell) || unit.escaped || (unit.enemy && unit.hp <= 0 && !unit.revivable)) continue;
-        if (BoardCell(cell) && Footprint(unit).test(cell)) return false;
-
-        const auto actor = PoseActor(view, unit, view.tick);
-        const auto sprite = ResolvePoseSprite(unit.graphic, actor.direction, actor.pose, actor.elapsed,
-            actor.loop, actor.windup, 0xffffffffu, false);
-        if (!sprite) continue;
-        const float zoom = view.zoom * actor.scale;
-        const auto corner = ScreenPoint(view, board, actor.point) + sprite->offset * zoom;
-        if (pixel.Intersects(corner.x, corner.y, sprite->width * zoom, sprite->height * zoom)) return false;
-    }
-
-    return true;
-}
-
 ViewPoint PlaybackActorPoint(const ViewState& view, int id)
 {
     const auto* unit = FindUnit(view.visual, id);
@@ -7061,6 +7080,40 @@ void AdvanceRehearsal(session::ClientSession& session, ViewState& view, const Vi
 
 } // namespace
 
+ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit)
+{
+    const auto& view = session.Tactical().view;
+    if (!view || !BoardCell(unit.cell) || unit.escaped) return {};
+    const auto board = BattleViewport();
+    const auto actor = PoseActor(*view, unit, view->tick);
+    const auto foot = ScreenPoint(*view, board, actor.point);
+    const float zoom = view->zoom * actor.scale;
+    const float halfWidth = std::max(23.0f, kHalfTileWidth * unit.size * view->zoom);
+    const float halfHeight = std::max(17.0f, kHalfTileHeight * unit.size * view->zoom);
+    float l = foot.x - halfWidth, r = foot.x + halfWidth, t = foot.y - halfHeight, b = foot.y + halfHeight;
+    if (const auto sprite = ResolvePoseSprite(unit.graphic, actor.direction, actor.pose, actor.elapsed,
+        actor.loop, actor.windup, 0xffffffffu, false)) {
+        const auto origin = foot + sprite->offset * zoom;
+        l = std::min(l, origin.x); r = std::max(r, origin.x + sprite->width * zoom);
+        t = std::min(t, origin.y); b = std::max(b, origin.y + sprite->height * zoom);
+    }
+    if (unit.hp > 0) {
+        const auto name = MeasureBattleName(unit);
+        l = std::min(l, foot.x - name.halfWidth);
+        r = std::max(r, foot.x + name.halfWidth);
+        b = std::max(b, foot.y + name.bottom);
+    }
+    return {static_cast<int>(l) - 6, static_cast<int>(t) - 6, static_cast<int>(r) + 6, static_cast<int>(b) + 12};
+}
+
+CommandMenuLayout CurrentCommandMenuLayout(session::ClientSession& session) noexcept
+{
+    const auto& view = session.Tactical().view;
+    // 使用平滑过渡中的实际倍率，避免滚轮刚转动时按钮先于画面跳到目标尺寸。
+    return ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight,
+        view && view->zoom > 0.0f ? view->zoom / view->commandReferenceZoom : 1.0f);
+}
+
 bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y)
 {
     const auto& battle = session.Tactical();
@@ -7068,12 +7121,25 @@ bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y)
     if (!battle.view || !actor || battle.view->playback || !BoardCell(actor->cell)) return false;
     const auto* shown = FindUnit(battle.view->visual, actor->id);
     if (!shown) return false;
-    const auto& view = *battle.view;
+    auto& view = *battle.view;
     const bool alreadyOpen = battle.controls && battle.controls->commands;
     const float movement = std::hypot(view.cameraGoal.x - view.camera.x, view.cameraGoal.y - view.camera.y) * view.zoom;
-    if (!view.manual && (movement > (alreadyOpen ? 24.0f : 8.0f)
+    if (!view.manual && !(alreadyOpen && view.wheelAnchor) && (movement > (alreadyOpen ? 24.0f : 8.0f)
         || std::abs(view.zoomGoal - view.zoom) > (alreadyOpen ? 0.12f : 0.035f))) return false;
-    const auto point = ScreenPoint(*battle.view, BattleViewport(), UnitPoint(shown->cell, shown->size));
+    const auto board = BattleViewport();
+    const auto actorPoint = UnitPoint(shown->cell, shown->size);
+    auto point = ScreenPoint(view, board, actorPoint);
+    if (!alreadyOpen && (view.manual || view.lockedZoom) && view.zoom > 0.0f) {
+        // 重新展开时只在行动者离开可见战场时拉回，保留玩家设置的倍率。
+        const int footX = static_cast<int>(std::lround(point.x));
+        const int footY = static_cast<int>(std::lround(point.y));
+        if (!board.Contains(footX, footY) || battle.controls->timeline.Contains(footX, footY)) {
+            FrameOpening(session, view, board);
+            view.camera = view.cameraGoal;
+            view.wheelAnchor.reset();
+            point = ScreenPoint(view, board, actorPoint);
+        }
+    }
     x = static_cast<int>(std::lround(point.x));
     y = static_cast<int>(std::lround(point.y));
     return true;

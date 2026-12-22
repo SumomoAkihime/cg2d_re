@@ -2,18 +2,36 @@
 
 #include "cg/tactical/TacticalBattleControls.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
+
 namespace cg::tactical {
 
-// UTF-8；绘制、命中与世界镜头共享最终窗口像素预算。
+// 普通视距使用原尺寸的 133×208 面板和 12 像素指针。远景只压缩行距和图标，字图保持 1:1。
 struct CommandMenuLayout {
-    int width, height, buttonWidth, buttonHeight, fontSize, anchorLift;
+    static constexpr int rows = 6;
+    static constexpr int pointer = 12;
+    static constexpr int inset = 8;
+    int width, height, rowHeight, iconSize, anchorLift;
+
+    std::array<int, 4> ButtonRect(int row, bool onLeft) const noexcept
+    {
+        return {inset + (onLeft ? 0 : pointer), inset + row * rowHeight,
+            width - pointer - 2 * inset, rowHeight - 1};
+    }
 };
-inline CommandMenuLayout ReadCommandMenuLayout(int width, int height) noexcept
+
+inline CommandMenuLayout ReadCommandMenuLayout(int width, int height, float relativeZoom) noexcept
 {
-    if (width >= 1500 && height >= 1000) return {540, 500, 152, 66, 26, 64};
-    if (width >= 1000 && height >= 700) return {440, 400, 120, 54, 20, 52};
-    return {320, 280, 100, 40, 16, 40};
+    const float scale = std::clamp(0.60f + 0.40f * relativeZoom, 0.76f, 1.0f);
+    const int lift = width >= 1500 && height >= 1000 ? 64 : width >= 1000 && height >= 700 ? 52 : 40;
+    const int pitch = std::max(28, static_cast<int>(std::lround(32 * scale)));
+    return {145 - 2 * (32 - pitch), CommandMenuLayout::rows * pitch + 2 * CommandMenuLayout::inset,
+        pitch, pitch - 8, static_cast<int>(std::lround(lift * scale))};
 }
+
+CommandMenuLayout CurrentCommandMenuLayout(session::ClientSession& session) noexcept;
 
 struct SkillMenuLayout {
     int width, height, rowFont, bodyFont, titleFont;
