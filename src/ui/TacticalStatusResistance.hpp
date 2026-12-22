@@ -1,6 +1,7 @@
 #pragma once
 
 #include "WindowRuntimeState.hpp"
+#include "cg/ui/WindowRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/render/PngImage.hpp"
@@ -76,8 +77,13 @@ inline void DrawCombatDistances(session::ClientSession& session, int subject,
     draw(x, L"移动", current->movement);
     draw(x + step, L"射程", current->range);
 }
+// 战斗明细已经列出这些数值，不再把整段说明交给战场的黑底提示层。
+inline bool ShowAttributeHint(const WindowInstance& window, std::int32_t state) {
+    return (state & MouseFlag_Hover) != 0 && !WindowRuntime_UsesTacticalHud(*window.ownerSession);
+}
+
 inline std::int32_t CombatDistanceHover(WindowInstance& window, ElementId, std::int32_t state) {
-    if ((state & MouseFlag_Hover) != 0 && window.ownerSession->TacticalProtocol().statusResistances.distances[0])
+    if (ShowAttributeHint(window, state) && window.ownerSession->TacticalProtocol().statusResistances.distances[0])
         window.ownerSession->UiFrame().hoverText = L"移动：一次行动最多可走的格数。\n射程：普通攻击能直接触及的格数，不含移动。";
     return 0;
 }

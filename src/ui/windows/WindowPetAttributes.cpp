@@ -103,12 +103,12 @@ static std::array<CombatAttributeValue,7> PetCombatAttributes(session::ClientSes
     return values;
 }
 static std::int32_t PetCombatHover(WindowInstance& window,ElementId,std::int32_t state) {
-    if((state&MouseFlag_Hover)!=0)
+    if (ShowAttributeHint(window, state))
         window.ownerSession->UiFrame().hoverText=L"魔防主要由强度提供基础成长。\n"+CombatAttributesText(PetCombatAttributes(*window.ownerSession));
     return 0;
 }
 static std::int32_t PetResistanceHover(WindowInstance& window,ElementId,std::int32_t state) {
-    if((state&MouseFlag_Hover)==0)return 0;
+    if (!ShowAttributeHint(window, state)) return 0;
     const int displayed=window.ownerSession->UiFrame().native.business.selectedPetCC3E5C;
     if(displayed>=0 && displayed<5) {
         const int slot=std::bit_cast<std::int16_t>(window.ownerSession->WorldScene().petPairs[displayed].index);
@@ -234,8 +234,11 @@ static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value
             const auto& pet=(*session.WorldScene().petRecords)[slot];
             if(pet.used!=0) {
                 subject=slot+1;
-                modifiers[0].value=pet.values70[17];modifiers[1].value=pet.values70[18];modifiers[2].value=pet.values70[20];
-                loyalty[0].value=pet.value6A4;
+                // 次属性包依次是必杀、反击、命中、闪躲。忠诚与宠物状态页取自主属性包同一字段。
+                modifiers[0].value = pet.values70[17];
+                modifiers[1].value = pet.values70[19];
+                modifiers[2].value = pet.values70[20];
+                loyalty[0].value = pet.values70[10];
             }
         }
     }

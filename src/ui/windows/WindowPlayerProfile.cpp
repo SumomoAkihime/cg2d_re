@@ -339,6 +339,10 @@ static std::int32_t WindowPlayerProfile_HandleButtons(WindowInstance& callbackWi
     std::int32_t hoverImage;
     std::int32_t targetWindow = 0;
     const wchar_t* hint;
+    // 战斗时状态页可查看、可切页，但不能从这里改变下一场的前后排设置。
+    if (WindowRuntime_UsesTacticalHud(*callbackWindow.ownerSession)
+        && (elementId == static_cast<ElementId>(WindowPlayerProfileElementId::HandleButtons_24)
+            || elementId == static_cast<ElementId>(WindowPlayerProfileElementId::HandleButtons_25))) return 0;
     switch (static_cast<WindowPlayerProfileElementId>(elementId)) {
     case WindowPlayerProfileElementId::HandleButtons:
         idleImage = 0x3B583;

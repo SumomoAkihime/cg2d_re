@@ -224,12 +224,12 @@ static std::array<CombatAttributeValue,6> PlayerCombatAttributes(session::Client
     return values;
 }
 static std::int32_t PlayerCombatHover(WindowInstance& window,ElementId,std::int32_t state) {
-    if((state&MouseFlag_Hover)!=0)
+    if (ShowAttributeHint(window, state))
         window.ownerSession->UiFrame().hoverText=L"魔防主要由强度提供基础成长。\n"+CombatAttributesText(PlayerCombatAttributes(*window.ownerSession));
     return 0;
 }
 static std::int32_t PlayerResistanceHover(WindowInstance& window,ElementId,std::int32_t state) {
-    if((state&MouseFlag_Hover)!=0)
+    if (ShowAttributeHint(window, state))
         window.ownerSession->UiFrame().hoverText=StatusResistancesText(*window.ownerSession,0);
     return 0;
 }
