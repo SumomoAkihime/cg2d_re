@@ -5861,11 +5861,6 @@ bool PointerOnEmptyGround(const ViewState& view, const Viewport& board, int x, i
         if (pixel.Intersects(corner.x, corner.y, sprite->width * zoom, sprite->height * zoom)) return false;
     }
 
-    std::bitset<kBoardCells> covered;
-    for (const auto& wall : FindWalls(view, covered)) {
-        const auto corner = ScreenPoint(view, board, CellPoint(wall.cell) + wall.offset);
-        if (pixel.Intersects(corner.x, corner.y, wall.picture->w * view.zoom, wall.picture->h * view.zoom)) return false;
-    }
     return true;
 }
 
