@@ -89,7 +89,9 @@ static std::int32_t TacticalPetsDraw(WindowInstance& window, std::int32_t value)
     auto* source = tactical::CommandSession(*window.ownerSession);
     if (!battle.controls || !source) return 1;
     const auto result = WindowRuntime_DrawDefault(window, value);
-    const wchar_t* label = battle.controls->petPage == 0 ? L"1 / 2  查看宠物 4～5" : L"2 / 2  查看宠物 1～3";
+    const wchar_t* label = battle.controls->gamepadOptionSlot >= 0
+        ? L"A 确认 · LB/RB 翻页 · B 返回"
+        : battle.controls->petPage == 0 ? L"1 / 2  查看宠物 4～5" : L"2 / 2  查看宠物 1～3";
     static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(window.x + 20),
         static_cast<std::int16_t>(window.y + 173), 3, 8, 0, label, 0, 0));
     const auto& roster = source->Tactical().latest->pets;
@@ -156,7 +158,10 @@ static std::int32_t WindowBattlePets_ButtonReturn(WindowInstance& callbackWindow
         auto* element = callbackWindow.FindElementById(elementId);
         if (!element || !element->data.graphic) return 0;
         const auto* option = tactical::PetForSlot(session, 255);
-        const bool hover = (state & MouseFlag_Hover) != 0;
+        const int focus = session.Tactical().controls->gamepadOptionSlot;
+        const bool hover = focus == 255 || (focus < 0 && (state & MouseFlag_Hover) != 0);
+        if (option && focus == 255)
+            WindowElement_DrawHoverFrame(element, MouseFlag_Hover, session.UiFrame().hoverFramePaletteIndex);
         element->data.graphic->imageNo = !option || (state & MouseFlag_LHoldPhysical) != 0 ? 0x3BA77
             : hover ? 0x3BA78 : 0x3BA76;
         if (hover) {
@@ -313,8 +318,10 @@ static std::int32_t TacticalPetRow(WindowInstance& window, ElementId id, std::in
         WindowBattlePets_Refresh(*source, static_cast<std::int16_t>(window.x + element->x),
             static_cast<std::int16_t>(window.y + element->y), slot, 3, 223, &descriptor, true);
     }
-    if ((events & MouseFlag_Hover) != 0 && pet.used == 1) {
-        WindowElement_DrawHoverFrame(element, events, session.UiFrame().hoverFramePaletteIndex);
+    const bool hover = controls->gamepadOptionSlot == slot
+        || (controls->gamepadOptionSlot < 0 && (events & MouseFlag_Hover) != 0);
+    if (hover && pet.used == 1) {
+        WindowElement_DrawHoverFrame(element, MouseFlag_Hover, session.UiFrame().hoverFramePaletteIndex);
         session.UiFrame().hoverText = option ? L"召唤这只宠物；已有出战宠物时会换宠。"
             : pet.flags6AA == 2 ? L"这只宠物当前出战。" : L"当前无法召唤这只宠物。";
         if (option) tactical::HoverOption(session, {tactical::Kind::Pet, slot, option->key});

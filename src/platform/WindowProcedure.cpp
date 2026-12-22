@@ -14,6 +14,7 @@
 #include "cg/render/Palette.hpp"
 #include "cg/platform/CommandOptions.hpp"
 #include "cg/platform/AutomationInput.hpp"
+#include "cg/platform/GamepadInput.hpp"
 #include "cg/platform/KeyState.hpp"
 #include "cg/platform/LegacyCursor.hpp"
 #include "cg/platform/LegacyMouse.hpp"
@@ -22,6 +23,11 @@
 #include "cg/platform/Startup.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/tactical/TacticalBattleView.hpp"
+#include "cg/ui/GamepadTextEntry.hpp"
+#include "cg/ui/WindowRuntime.hpp"
+#include "../ui/WindowComponents.hpp"
+#include "../ui/WindowExtension.hpp"
+#include "../ui/WindowRuntimeState.hpp"
 
 #include <imm.h>
 
@@ -110,6 +116,86 @@ std::uint32_t gWindowResizePhase = 0; // 原全局：0x009A7F68。
 // 唯一物理输入路由；稳定ID不拥有会话，关闭后的抬起不能写入新当前项。
 static std::array<std::uint64_t, LegacyKeyStateCount> gKeyPressOwners {};
 static std::array<std::uint64_t, 2> gMousePressOwners {}; // 左、右真实按下归属。
+
+static std::array<std::uint64_t, LegacyKeyStateCount> gGamepadKeyOwners {};
+static std::array<std::uint64_t, 2> gGamepadMouseOwners {};
+
+void SetGamepadKey(std::uint64_t id, std::uint8_t key, bool down) noexcept
+{
+    auto& owner = gGamepadKeyOwners[key];
+    auto* target = session::GetClientHost().FindSession(id);
+    if (down) {
+        if (!target || owner == id) return;
+        owner = id;
+        if (gKeyPressOwners[key] != id) UpdateKeyDownState(*target, key);
+    } else if (owner == id) {
+        owner = 0;
+        if (target && gKeyPressOwners[key] != id) UpdateKeyUpState(*target, key);
+    }
+}
+
+void SetGamepadPointerButton(std::uint64_t id, GamepadPointerButton button, bool down, bool doubleClick) noexcept
+{
+    const bool left = button == GamepadPointerButton::Left;
+    const auto index = left ? 0u : 1u;
+    auto& owner = gGamepadMouseOwners[index];
+    auto* target = session::GetClientHost().FindSession(id);
+    if (down) {
+        if (!target || !target->UiFrame().mouse.state || owner == id) return;
+        owner = id;
+    } else {
+        if (owner != id) return;
+        owner = 0;
+    }
+    if (!target || !target->UiFrame().mouse.state || gMousePressOwners[index] == id) return;
+    auto& mouse = *target->UiFrame().mouse.state;
+    const int x = mouse.mouseX.Peek(), y = mouse.mouseY.Peek();
+    if (!down) {
+        if (left) UpdateLegacyMouseLeftUp_5069E0(*target, x, y);
+        else UpdateLegacyMouseRightUp_506C40(*target, x, y);
+    } else if (doubleClick) {
+        if (left) UpdateLegacyMouseLeftDoubleClick_506A90(*target, x, y);
+        else UpdateLegacyMouseRightDoubleClick_506CF0(*target, x, y);
+    } else if (left) {
+        UpdateLegacyMouseLeftDown_506900(*target, x, y);
+    } else {
+        UpdateLegacyMouseRightDown_506B50(*target, x, y);
+    }
+}
+
+void CancelGamepadPointerButtons(const std::uint64_t id) noexcept
+{
+    if (!id) return;
+    auto* target = session::GetClientHost().FindSession(id);
+    auto* mouse = target ? target->UiFrame().mouse.state.get() : nullptr;
+    if (gGamepadMouseOwners[0] == id) {
+        const bool exclusivelyGamepad = mouse && gMousePressOwners[0] != id;
+        if (exclusivelyGamepad) {
+            // A disconnected controller does not confirm the pending item or Lua drop.
+            ui::WindowDrag_Cancel(*target);
+            if (auto* window = ui::WindowRuntime_FindInstance(*target, target->UiFrame().pointerDrag.windowId))
+                ui::WindowRuntime_CancelPointerDrag(*window);
+            auto& dragOwner = target->UiFrame().extension.dragOwner;
+            if (auto extension = ui::GetExtWindowById(*target, dragOwner)) extension->dragMoving = false;
+            dragOwner = -1;
+            target->TacticalProtocol().arcane.drag.reset();
+        }
+        SetGamepadPointerButton(id, GamepadPointerButton::Left, false);
+        if (exclusivelyGamepad)
+            mouse->edgeButtons &= ~(LegacyMouseEdge_LDown | LegacyMouseEdge_LUp | LegacyMouseEdge_LDblClick);
+    }
+    if (gGamepadMouseOwners[1] == id) {
+        const bool exclusivelyGamepad = mouse && gMousePressOwners[1] != id;
+        SetGamepadPointerButton(id, GamepadPointerButton::Right, false);
+        if (exclusivelyGamepad)
+            mouse->edgeButtons &= ~(LegacyMouseEdge_RDown | LegacyMouseEdge_RUp | LegacyMouseEdge_RDblClick);
+    }
+}
+
+static bool GamepadOwnsPress(std::uint64_t owner, const session::ClientSession& target) noexcept
+{
+    return owner != 0 && session::GetClientHost().FindSession(owner) == &target;
+}
 
 bool RouteSessionKeyDown(const std::uint32_t key, const std::uint32_t keyMessageBits) noexcept
 {
@@ -248,7 +334,7 @@ static void UpdateKeyUpState(session::ClientSession& session, const std::uint32_
 void RouteSessionKeyRelease(const std::uint32_t key, const bool useCurrentWhenUnbound) noexcept
 {
     if (auto* const target = ConsumePhysicalPressOwner(gKeyPressOwners[key], useCurrentWhenUnbound)) {
-        UpdateKeyUpState(*target, key);
+        if (!GamepadOwnsPress(gGamepadKeyOwners[key], *target)) UpdateKeyUpState(*target, key);
     }
 }
 
@@ -297,7 +383,7 @@ static MouseCoordinates MapNonClientMouseCoordinates(HWND window, const std::uin
 void RouteSessionMouseRelease(const bool leftButton, const LPARAM screenCoordinates)
 {
     auto* const target = ConsumePhysicalPressOwner(gMousePressOwners[leftButton ? 0 : 1], false);
-    if (target == nullptr) return;
+    if (target == nullptr || GamepadOwnsPress(gGamepadMouseOwners[leftButton ? 0 : 1], *target)) return;
     const MouseCoordinates coordinates = MapNonClientMouseCoordinates(
         reinterpret_cast<HWND>(gLegacyWindow), static_cast<std::uint32_t>(screenCoordinates));
     if (leftButton) {
@@ -454,7 +540,7 @@ LRESULT CALLBACK WindowProcedure(
         auto* const target = ConsumePhysicalPressOwner(gKeyPressOwners[wParam32], true);
         if (target == nullptr) return 0;
         RebuildRendererIfGraphicDirty();
-        UpdateKeyUpState(*target, wParam32);
+        if (!GamepadOwnsPress(gGamepadKeyOwners[wParam32], *target)) UpdateKeyUpState(*target, wParam32);
         return 0;
     }
 
@@ -487,7 +573,7 @@ LRESULT CALLBACK WindowProcedure(
         if (wParam32 == VK_F10) {
             if (auto* const target = ConsumePhysicalPressOwner(gKeyPressOwners[wParam32], true)) {
                 RebuildRendererIfGraphicDirty();
-                UpdateKeyUpState(*target, wParam32);
+                if (!GamepadOwnsPress(gGamepadKeyOwners[wParam32], *target)) UpdateKeyUpState(*target, wParam32);
             }
             return 0;
         }
@@ -559,19 +645,21 @@ LRESULT CALLBACK WindowProcedure(
     }
 
     case WM_LBUTTONDOWN: {
+        if (ui::GamepadTextEntryActive()) return 0;
         if (inputSession == nullptr) return 0;
         if (gWindowActiveState != 2) {
             return 0;
         }
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
         gMousePressOwners[0] = session::GetClientHost().CurrentId();
-        UpdateLegacyMouseLeftDown_506900(*inputSession, coordinates.x, coordinates.y);
+        if (!GamepadOwnsPress(gGamepadMouseOwners[0], *inputSession))
+            UpdateLegacyMouseLeftDown_506900(*inputSession, coordinates.x, coordinates.y);
         return 0;
     }
 
     case WM_LBUTTONUP: {
         auto* const target = ConsumePhysicalPressOwner(gMousePressOwners[0], true);
-        if (target == nullptr) return 0;
+        if (target == nullptr || GamepadOwnsPress(gGamepadMouseOwners[0], *target)) return 0;
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
         static_cast<void>(
             UpdateLegacyMouseLeftUp_5069E0(*target, coordinates.x, coordinates.y));
@@ -579,6 +667,7 @@ LRESULT CALLBACK WindowProcedure(
     }
 
     case WM_LBUTTONDBLCLK: {
+        if (ui::GamepadTextEntryActive()) return 0;
         if (inputSession == nullptr) return 0;
         if (gWindowActiveState != 2) {
             return 0;
@@ -591,19 +680,21 @@ LRESULT CALLBACK WindowProcedure(
     }
 
     case WM_RBUTTONDOWN: {
+        if (ui::GamepadTextEntryActive()) return 0;
         if (inputSession == nullptr) return 0;
         if (gWindowActiveState != 2) {
             return 0;
         }
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
         gMousePressOwners[1] = session::GetClientHost().CurrentId();
-        UpdateLegacyMouseRightDown_506B50(*inputSession, coordinates.x, coordinates.y);
+        if (!GamepadOwnsPress(gGamepadMouseOwners[1], *inputSession))
+            UpdateLegacyMouseRightDown_506B50(*inputSession, coordinates.x, coordinates.y);
         return 0;
     }
 
     case WM_RBUTTONUP: {
         auto* const target = ConsumePhysicalPressOwner(gMousePressOwners[1], true);
-        if (target == nullptr) return 0;
+        if (target == nullptr || GamepadOwnsPress(gGamepadMouseOwners[1], *target)) return 0;
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
         static_cast<void>(
             UpdateLegacyMouseRightUp_506C40(*target, coordinates.x, coordinates.y));
@@ -611,6 +702,7 @@ LRESULT CALLBACK WindowProcedure(
     }
 
     case WM_RBUTTONDBLCLK: {
+        if (ui::GamepadTextEntryActive()) return 0;
         if (inputSession == nullptr) return 0;
         if (gWindowActiveState != 2) {
             return 0;
@@ -634,6 +726,7 @@ LRESULT CALLBACK WindowProcedure(
         return 0;
 
     case WM_MOUSEWHEEL:
+        if (ui::GamepadTextEntryActive()) return 0;
         if (inputSession != nullptr && gWindowActiveState == 2) {
             const std::int16_t wheel = std::bit_cast<std::int16_t>(
                 static_cast<std::uint16_t>(wParam32 >> 16));

@@ -792,6 +792,12 @@ void OpenTacticalSkills(session::ClientSession& session)
     WindowRuntime_UpdateElementOrder(*window);
 }
 
+std::wstring TacticalSkillRowName(session::ClientSession& source, const tactical::Unit& actor,
+    const tactical::SkillMenuEntry& row)
+{
+    return RowName(source, actor, row);
+}
+
 bool HandleTacticalMenuKey(session::ClientSession& session, int key)
 {
     if (!tactical::CommandFrameReady(session) || !session.Tactical().controls) return false;

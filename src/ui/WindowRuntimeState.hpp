@@ -336,6 +336,7 @@ void WindowBattleCommand_FinishAutoAction(session::ClientSession& session);
 // G07：创建窗口时预留页按钮；载荷沿原type1分配／释放，原控件地址不变。
 std::int32_t WindowInventory_GetPageElementCount(session::ClientSession& session, std::int32_t windowId);
 bool WindowInventory_CreatePageElements(WindowInstance* window, std::int32_t originalCount);
+const WindowElement* WindowInventory_GamepadPageElement(const WindowInstance& window, int step, int cursorX) noexcept;
 
 // 原函数：0x0047A140。
 void WindowSkill_SyncStates(session::ClientSession& session); // 窗口10模式2的技能状态差异请求，原返回无人消费。

@@ -287,6 +287,8 @@ struct ViewState {
     std::uint64_t nextTerrainRead = 0;
     std::uint64_t turnSequence = 0;
     ViewPoint camera, cameraGoal, edgeDirection;
+    ViewPoint gamepadPan{};
+    int gamepadZoomDirection = 0;
     float edgeTime = 0.0f;
     float zoom = 0.0f;
     float zoomGoal = 0.0f;
@@ -324,6 +326,7 @@ void DrawWorldRecoveryVisual(session::ClientSession& session);
 // 当前可操作单位的实际屏幕脚底，供浮动指令窗与相机共用投影。
 bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y);
 bool ResetTacticalCamera(session::ClientSession& session);
+void SubmitGamepadCameraInput(session::ClientSession& session, ViewPoint pan, int zoomDirection) noexcept;
 bool ConsumeTacticalCameraCharacter(session::ClientSession& session, wchar_t character);
 
 } // namespace cg::tactical

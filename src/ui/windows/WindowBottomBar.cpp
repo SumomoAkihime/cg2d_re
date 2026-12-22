@@ -1,14 +1,17 @@
 #include "cg/network/CgConnection.hpp"
+#include "cg/platform/GamepadInput.hpp"
 #include "cg/platform/LegacyMouse.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalBattleView.hpp"
 #include "cg/render/Font.hpp"
+#include "cg/render/GraphicCacheState.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/TextPendingQueue.hpp"
 #include "../WindowComponentHost.hpp"
 #include "../WindowComponents.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../WindowExtension.hpp"
 #include "../ArcaneButtonSkin.hpp"
 #include "../../world/ChatHistory.hpp"
 
@@ -486,17 +489,87 @@ static std::int32_t WindowBottomBar_HandleButtons(WindowInstance& callbackWindow
     }
 }
 
+static bool FocusOpenBottomBarWindow(session::ClientSession& session, int index)
+{
+    constexpr std::array primary{WindowId_PlayerProfile, WindowId_Skill, WindowId_Inventory,
+        WindowId_PetList, WindowId_Contacts, WindowId_AlbumList, WindowId_Settings};
+    const auto focus = [&](WindowId id) {
+        auto* window = WindowRuntime_FindInstance(session, id);
+        if (!window || (window->state & component_detail::WIN_STATE_CLOSE)) return false;
+        if (window->scriptHidden) WindowRuntime_SetVisible(*window, true);
+        window->state |= component_detail::WIN_STATE_FOCUS;
+        return true;
+    };
+    if (focus(primary[index])) return true;
+    return index == 0 && (focus(WindowId_PlayerAttributes) || focus(WindowId_PlayerTitles)
+        || focus(WindowId_OwnProfile));
+}
+
+static void DrawBottomBarKeyHint(int center, int y, std::wstring_view label)
+{
+    const int width = render::TextMeasure(label, 12) + 10;
+    const int left = center - width / 2;
+    render::DrawRectangle(static_cast<std::int16_t>(left), static_cast<std::int16_t>(y),
+        static_cast<std::int16_t>(width), 16, 223, 0xFF896740u);
+    render::DrawRectangle(static_cast<std::int16_t>(left + 1), static_cast<std::int16_t>(y + 1),
+        static_cast<std::int16_t>(width - 2), 14, 224, 0xFFF3E5C5u);
+    render::DrawText2_456670(static_cast<std::int16_t>(left + 5), static_cast<std::int16_t>(y + 2),
+        5, 12, static_cast<std::int8_t>(0xFB), label, 0);
+}
+
+static void DrawGamepadBottomBarHelp(const WindowInstance& window, int selected)
+{
+    const auto& session = *window.ownerSession;
+    const int y = window.y - 17;
+    if (y < 0) return;
+    render::ClearTextQueueTail_456D50(5);
+    const auto first = render::gGraphicQueue.count;
+    if (selected >= 0) {
+        const auto* tab = window.FindElementById(static_cast<ElementId>(selected + 2));
+        if (tab && tab->visible) {
+            const int left = window.x + tab->x;
+            const int top = window.y + tab->y;
+            render::DrawGraphicHover(static_cast<std::uint16_t>(left), static_cast<std::uint16_t>(top),
+                static_cast<std::uint16_t>(left + tab->width), static_cast<std::uint16_t>(top + tab->height - 1),
+                224, session.UiFrame().hoverFramePaletteIndex, 0);
+            DrawBottomBarKeyHint(window.x + 260, y, L"← / → 选择    A 打开    B 返回");
+        }
+    } else {
+        for (int index = 0; index < 7; ++index) {
+            const auto label = platform::GamepadBottomBarShortcutHint(session, index);
+            const auto* tab = window.FindElementById(static_cast<ElementId>(index + 2));
+            if (!label.empty() && tab && tab->visible)
+                DrawBottomBarKeyHint(window.x + tab->x + tab->width / 2, y, label);
+        }
+    }
+    render::ClearTextQueueTail_456D50(5);
+    render::QueueWindowStackRange(first, render::gGraphicQueue.count, 0x0FFA);
+}
+
 // 原4731E0：窗口6主更新；忽略参数，复制描述后仅清共享缓冲首字节。
 // HWT01：窗口6按原显示/复制阶段消费共享悬停文本，颜色只读低BYTE，尾部清槽并返S32 1。
 // 原函数：0x004731E0。
-static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const std::int32_t)
+static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const std::int32_t phase)
 {
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     const bool itemNameHover = !uiFrame.itemHoverText.empty() && uiFrame.hoverText == uiFrame.itemHoverText;
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto& interaction = callbackWindow.ownerSession->UiFrame().native.interaction;
-    if (interaction.bottomHover == 1 || uiFrame.hoverText.empty()) {
+    auto& session = *callbackWindow.ownerSession;
+    const bool fieldBar = phase != -1 && session.WorldScene().sceneType == 9
+        && session.WorldScene().npcDialog.type == -1 && !session.Tactical().Active();
+    const int selected = fieldBar ? platform::GamepadBottomBarSelection(session) : -1;
+    const bool gamepadHelp = fieldBar && (selected >= 0 || !platform::GamepadBottomBarShortcutHint(session, 0).empty());
+    if (fieldBar) {
+        const auto action = platform::TakeGamepadBottomBarAction(session);
+        if (action.index >= 0 && action.index < 7
+            && (!action.openOnly || !FocusOpenBottomBarWindow(session, action.index))) {
+            static_cast<void>(WindowBottomBar_HandleButtons(callbackWindow, static_cast<ElementId>(action.index + 2),
+                MouseFlag_LDownEvent));
+        }
+    }
+    if (gamepadHelp || interaction.bottomHover == 1 || uiFrame.hoverText.empty()) {
         for (std::int32_t index = 1; index <= 7; ++index) {
             if (auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(index)); indexedElement) indexedElement->visible = 1;
         }
@@ -555,6 +628,7 @@ static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const
     interaction.hoverObjectValue = 0;
     interaction.hoverTitle.clear();
     interaction.hoverTitleValue = 0;
+    if (gamepadHelp) DrawGamepadBottomBarHelp(callbackWindow, selected);
     return 1;
 }
 

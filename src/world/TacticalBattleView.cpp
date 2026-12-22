@@ -4405,6 +4405,8 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     int mx, int my, bool interactive, bool ready, float delta)
 {
     const auto& battle = session.Tactical();
+    const auto gamepadPan = std::exchange(view.gamepadPan, ViewPoint{});
+    const int gamepadZoom = std::exchange(view.gamepadZoomDirection, 0);
     const bool targeting = interactive && IsTargeting(session);
     const bool resized = view.viewportWidth != board.Width() || view.viewportHeight != board.Height();
     const auto* active = FindUnit(view.visual, view.visual.active);
@@ -4469,7 +4471,9 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     };
     const bool menusOpen = battle.controls && (battle.controls->commands || battle.controls->skills || battle.controls->optionMenu);
     const bool cameraInput = interactive && !view.playback && !view.rehearsal && !menusOpen;
-    const bool pointer = cameraInput && board.Contains(mx, my) && !ControlsCover(session, mx, my);
+    const int gamepadCell = targeting && battle.controls ? battle.controls->gamepadAimCell : -1;
+    const bool pointer = cameraInput && !BoardCell(gamepadCell) && board.Contains(mx, my)
+        && !ControlsCover(session, mx, my);
     if (!view.manual) view.zoomGoal = view.lockedZoom.value_or(std::max(0.55f, nominal * view.framingScale));
     const bool initializing = view.zoom == 0.0f;
     const bool initialFraming = view.openingFocus && !targeting;
@@ -4551,12 +4555,28 @@ void UpdateCamera(session::ClientSession& session, ViewState& view, const Viewpo
     if (tracking || turnChanged || targetChanged || resized) view.wheelAnchor.reset();
     if (interactive && !reset && view.zoom > 0.0f && platform::ReadSessionMouseHeldButtons(session) == 0) {
         const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
-        if (wheel && board.Contains(mx, my) && !ControlsBlockWheel(session, mx, my)) {
+        if (gamepadZoom) {
+            ApplyCameraZoom(view, 2.0f * static_cast<float>(gamepadZoom),
+                tracking ? std::nullopt : std::optional{board.Center()});
+        } else if (wheel && board.Contains(mx, my) && !ControlsBlockWheel(session, mx, my)) {
             ApplyCameraZoom(view, -static_cast<float>(wheel) / 120.0f,
                 tracking ? std::nullopt : std::optional{ViewPoint{static_cast<float>(mx), static_cast<float>(my)}});
         }
     }
     auto keyboard = cameraInput ? CameraKeys(session) : ViewPoint{};
+    if (interactive && !tracking && !reset && (gamepadPan.x != 0.0f || gamepadPan.y != 0.0f))
+        keyboard = gamepadPan;
+    if (BoardCell(gamepadCell) && !tracking && keyboard.x == 0.0f && keyboard.y == 0.0f) {
+        // 保持手柄焦点可见，沿用原视距以及退出选目标后的原镜头位置。
+        const auto point = CellPoint(gamepadCell);
+        const auto projected = board.Center() + (point - view.cameraGoal) * view.zoomGoal;
+        constexpr float margin = 56.0f;
+        if (projected.x < board.left + margin || projected.x > board.right - margin
+            || projected.y < board.top + margin || projected.y > board.bottom - margin) {
+            view.cameraGoal = ClampCamera(point);
+            view.wheelAnchor.reset();
+        }
+    }
     ViewPoint edge;
     if (pointer && keyboard.x == 0.0f && keyboard.y == 0.0f) {
         constexpr float width = 24.0f;
@@ -5112,6 +5132,8 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
             if (footprint.test(cell)) footprintOwners[cell] = unit.id;
         }
     }
+    const auto* controls = session.Tactical().controls.get();
+    const int gamepadCell = interactive && controls && controls->selection ? controls->gamepadAimCell : -1;
     auto targetCells = highlight.targetCells;
     if (!highlight.earlyWarning && targetCells.none() && BoardCell(highlight.hoverCell))
         targetCells.set(highlight.hoverCell);
@@ -5235,6 +5257,14 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
                     && cell != highlight.firstStrikeCell && cell != highlight.linkedCell;
                 const auto color = directionOnly ? 0xffb5e5ffu : aimHue;
                 AddLine(lines, d[edge], d[(edge + 1) % d.size()], color, 2);
+            }
+        }
+        if (cell == gamepadCell) {
+            const auto marker = Diamond(p, halfW * 0.82f, halfH * 0.82f);
+            const auto hue = controls->gamepadAimValid ? 0xff65edddu : 0xfff0937bu;
+            for (std::size_t i = 0; i < marker.size(); ++i) {
+                AddLine(lines, marker[i], marker[(i + 1) % marker.size()], 0xff29252au, 4);
+                AddLine(lines, marker[i], marker[(i + 1) % marker.size()], hue, 2);
             }
         }
         if (footprintOwners[cell] >= 0) AddDiamond(fills[0], p, halfW - 1.0f, halfH - 1.0f);
@@ -6249,9 +6279,51 @@ void DrawCraftTrack(const ViewState& view, const Viewport& board, const ActorPos
     BoardText(board, {center.x - render::TextMeasure(hint, 12) * 0.5f, static_cast<float>(board.bottom - 24)}, hint, 4);
 }
 
-void DrawActors(const ViewState& view, const Viewport& board,
+void DrawGamepadTargetMarker(session::ClientSession& session, const Viewport& board, ViewPoint head, std::uint64_t now)
+{
+    // 箭头保持屏幕像素大小，尖端跟随当前动画帧的顶部。
+    const float bob = PresentationOptions().reducedMotion ? 0.0f
+        : 2.0f * std::sin(static_cast<float>(now % 1000) * (2.0f * std::numbers::pi_v<float> / 1000.0f));
+    const ViewPoint tip{
+        std::round(std::clamp(head.x, board.left + 17.0f, board.right - 17.0f)),
+        std::round(std::clamp(head.y - 6.0f + bob, board.top + 27.0f, board.bottom - 2.0f))};
+    const auto point = [tip](float x, float y) { return tip + ViewPoint{x, y}; };
+    const auto chevron = [&](std::uint32_t color, float halfWidth, float top, float bottom) {
+        auto shape = ShapeStyle(CanvasShapeType::Path, color);
+        const auto notch = point(0, top + 5);
+        const auto end = point(0, bottom);
+        AddTriangle(shape, point(-halfWidth, top), notch, end);
+        AddTriangle(shape, point(halfWidth, top), end, notch);
+        return shape;
+    };
+    auto outline = chevron(0xff302034u, 17, -20, 1);
+    auto rim = chevron(0xfffff2a6u, 13, -17, -2);
+    auto gold = chevron(0xffed942au, 9, -14, -4);
+    const auto center = point(0, -18);
+    AddDiamond(outline, center, 8, 9);
+    AddDiamond(rim, center, 6, 7);
+    auto bezel = ShapeStyle(CanvasShapeType::Path, 0xff163c4eu);
+    AddDiamond(bezel, center, 5, 5);
+    auto gem = ShapeStyle(CanvasShapeType::Path, 0xff46f5e1u);
+    AddDiamond(gem, center, 3, 4);
+    auto glint = ShapeStyle(CanvasShapeType::Path, 0xffffffffu);
+    AddTriangle(glint, point(-3, -18), point(0, -22), point(1, -18));
+    const std::array marker{std::move(outline), std::move(rim), std::move(gold),
+        std::move(bezel), std::move(gem), std::move(glint)};
+    // 单位重叠时让箭头盖住场景文字，遇到 AT 栏等控件则退回场景层。
+    const int x = static_cast<int>(tip.x), y = static_cast<int>(tip.y);
+    const bool behindHud = ControlsObscure(session, x - 17, y - 27, x + 17, y + 2);
+    QueueCanvas(board, behindHud ? 16 : 211, marker);
+}
+
+void DrawActors(session::ClientSession& session, const ViewState& view, const Viewport& board,
     const Viewport& fullClient, const Snapshot& shown, std::uint64_t now)
 {
+    const auto* controls = session.Tactical().controls.get();
+    const int gamepadTarget = controls && controls->gamepadEnemy >= 0 ? controls->gamepadEnemy
+        : controls && controls->gamepadAimUnit >= 0 && controls->gamepadAimValid
+        && !controls->gamepadPointerMode && controls->gamepadAimUnit == controls->highlight.targetUnit
+        && IsTargeting(session) ? controls->gamepadAimUnit : -1;
     const auto* atAward = PlayingAtAward(view, now);
     const auto* petFrame = view.playback && view.playback->focusReady && view.playback->pet && view.playback->elapsed >= view.playback->pet->changeAt
         ? &*view.playback->after.action->pet : nullptr;
@@ -6339,15 +6411,23 @@ void DrawActors(const ViewState& view, const Viewport& board,
                     && playback->elapsed <= contact.impact + PlaybackTicks(*playback, kFeedbackHoldMs);
             }));
         const auto at = ScreenPoint(view, board, actor.point);
+        const bool selected = id == gamepadTarget;
         const bool checkOcclusion = hasVisibleObjects
-            && (id == shown.active || actor.unit->owner == shown.owner || linkedToAction);
-        if (checkOcclusion && actor.opacity > 0 && actor.scale > 0.0f && !actor.flightPosition) {
+            && (id == shown.active || actor.unit->owner == shown.owner || linkedToAction || selected);
+        if ((checkOcclusion || selected) && actor.opacity > 0 && actor.scale > 0.0f && !actor.flightPosition) {
             const auto sprite = ResolvePoseSprite(actor.unit->graphic, actor.direction, actor.pose, actor.elapsed,
                 actor.loop, actor.windup);
             if (sprite) {
                 const auto minimum = actor.point + sprite->offset * actor.scale;
                 const auto maximum = minimum + ViewPoint{sprite->width, sprite->height} * actor.scale;
-                keyActors.push_back({minimum, maximum, actor.point, actor.point.y});
+                if (checkOcclusion) keyActors.push_back({minimum, maximum, actor.point, actor.point.y});
+                if (selected) {
+                    const auto topLeft = ScreenPoint(view, board, minimum);
+                    const float scale = actor.scale * view.zoom;
+                    if (board.Intersects(topLeft.x, topLeft.y, sprite->width * scale, sprite->height * scale)) {
+                        DrawGamepadTargetMarker(session, board, {at.x, topLeft.y}, now);
+                    }
+                }
             }
         }
         const auto* visible = FindUnit(shown, actor.unit->id);
@@ -7335,7 +7415,7 @@ bool DrawTacticalBattle(session::ClientSession& session)
     DrawBoardMarks(session, view, board, shown, CurrentHighlight(session), covered, CommandFrameReady(session));
     DrawElementField(view, board, shown, now);
     DrawBarriers(view, board, shown);
-    DrawActors(view, board, fullClient, shown, now);
+    DrawActors(session, view, board, fullClient, shown, now);
     const auto& schedule = view.playback ? view.playback->after : shown;
     DrawControls(session, shown, schedule);
     if (view.stage == ViewState::Stage::RevealBoard) {
@@ -7431,6 +7511,14 @@ bool ResetTacticalCamera(session::ClientSession& session)
     }
     battle.view->cameraResetPending = true;
     return true;
+}
+
+void SubmitGamepadCameraInput(session::ClientSession& session, ViewPoint pan, int zoomDirection) noexcept
+{
+    auto& battle = session.Tactical();
+    if (!battle.Active() || battle.ending || !battle.view || battle.view->stage != ViewState::Stage::Playing) return;
+    battle.view->gamepadPan = pan;
+    battle.view->gamepadZoomDirection = zoomDirection;
 }
 
 bool ConsumeTacticalCameraCharacter(session::ClientSession& session, wchar_t character)

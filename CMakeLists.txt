@@ -194,6 +194,10 @@ set(cg2d_re_startup_sources
         src/platform/CommandOptions.cpp
     src/platform/WindowLifecycle.cpp
     src/platform/WindowProcedure.cpp
+    src/platform/GamepadDevice.cpp
+    src/platform/GamepadInput.cpp
+    src/ui/GamepadWindowFocus.cpp
+    src/ui/GamepadTextEntry.cpp
     src/platform/imeImpl.cpp
     src/platform/ClientShutdown.cpp
     src/platform/MainLoop.cpp
@@ -338,6 +342,7 @@ set(cg2d_re_startup_sources
     src/network/CgConnection.cpp
     src/tactical/TacticalBattle.cpp
     src/tactical/TacticalControl.cpp
+    src/tactical/GamepadSkillBindings.cpp
     src/tactical/TacticalSkillMenu.cpp
     src/tactical/Arcane.cpp
     src/tactical/SoraPresentation.cpp

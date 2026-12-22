@@ -213,6 +213,24 @@ static std::int32_t WindowInventory_SwitchBankPage(WindowInstance& callbackWindo
     return 0;
 }
 
+const WindowElement* WindowInventory_GamepadPageElement(const WindowInstance& window, int step, int cursorX) noexcept
+{
+    const auto& business = window.ownerSession->UiFrame().native.business;
+    const bool bankSide = window.id == WindowId_Bank && cursorX < window.x + window.width / 2;
+    const auto callback = bankSide ? &WindowInventory_SwitchBankPage : &WindowInventory_SwitchBagPage;
+    const int current = bankSide ? business.bankCurrentPage : business.bagCurrentPage;
+    const int count = bankSide ? business.bankPageCount : business.bagPageCount;
+    const int page = current + step;
+    if (page < 0 || page >= count) return nullptr;
+    for (const auto& [order, element] : window.sortedMap) {
+        static_cast<void>(order);
+        if (!element || element->mouseCallback != callback || !element->data.graphic) continue;
+        const int number = (element->data.graphic->imageNo - kInventoryPageImages.front().front()) / 3;
+        if (number == page) return element.get();
+    }
+    return nullptr;
+}
+
 std::int32_t WindowInventory_GetPageElementCount(session::ClientSession& session, const std::int32_t windowId)
 {
     auto& business = session.UiFrame().native.business;
