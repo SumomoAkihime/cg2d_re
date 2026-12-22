@@ -145,6 +145,13 @@ std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, st
         [](const auto& item, int id) { return item[0] < id; });
     if (found == schools.end() || (*found)[0] != itemTemplate) return -1;
     const int school = (*found)[1], tier = (*found)[2];
+    // 星盘列表、外孔、中枢按 24/44/56 原尺寸取图，避免运行时缩小 128 格造成闪点。
+    if (smooth && (size == 24 || size == 44 || size == 56)) {
+        const int top = (size == 24 ? 0 : size == 44 ? 96 : 228) + tier * size;
+        const PngRectangle cell{school * size, top, (school + 1) * size, top + size};
+        const auto hd = DrawPngImage(L"effects/arcane-ui/quartz-items-hd.png", &cell, x, y, size, size, color, layer);
+        if (hd >= 0) return hd;
+    }
     const PngRectangle source{school * 128, tier * 128, school * 128 + 128, tier * 128 + 128};
     constexpr PngImageStyle linearSampling{};
     const auto result = DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,
@@ -158,6 +165,11 @@ std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, st
 std::int32_t DrawArcaneFragmentIcon(std::int32_t school, std::int32_t x, std::int32_t y,
     std::int32_t size, std::uint8_t layer, std::uint32_t color, bool smooth) {
     if (school < 0 || school >= 7) return -1;
+    if (smooth && size == 24) {
+        const PngRectangle cell{school * size, 72, (school + 1) * size, 96};
+        const auto hd = DrawPngImage(L"effects/arcane-ui/quartz-items-hd.png", &cell, x, y, size, size, color, layer);
+        if (hd >= 0) return hd;
+    }
     const PngRectangle source{school * 128, 384, school * 128 + 128, 512};
     constexpr PngImageStyle linearSampling{};
     const auto result = DrawPngImage(L"effects/arcane-ui/quartz-items-v3.png", &source,

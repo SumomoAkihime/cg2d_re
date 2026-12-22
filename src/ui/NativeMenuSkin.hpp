@@ -102,13 +102,15 @@ inline void DrawTab(int x, int y, int width, int image, int height = 15)
 
 // WindowDialog 的“确定”三帧为 68×17，锚点 (-33,-9)，末两列透明。
 // 只取三帧均无原字的两端和中段。上下各取一段，重复中间的纯色行来保留原像素边框。
-inline void DrawDialogButton(int x,int y,int width,int image) {
+inline void DrawDialogButton(int x,int y,int width,int image,int height=20) {
     constexpr int left=14,right=12,repeat=11;
-    constexpr int nativeHeight=17,top=10,bottom=10;
-    static_assert(top<=nativeHeight-3&&bottom<=nativeHeight-3);
+    constexpr int nativeHeight=17;
+    const int span=std::clamp(height,16,28);
+    const auto top=static_cast<std::int16_t>(span/2);
+    const auto bottom=static_cast<std::int16_t>(span-top);
     const auto strip=[&](int offset,std::int16_t from,std::int16_t extent) {
         professionGuide::Strip(x+33+offset,y+9,image,from,extent,top);
-        professionGuide::Strip(x+33+offset,y+9+top,image,from,extent,bottom,nativeHeight-bottom);
+        professionGuide::Strip(x+33+offset,y+9+top,image,from,extent,bottom,static_cast<std::int16_t>(nativeHeight-bottom));
     };
     strip(0,0,left);
     for(int offset=left;offset<width-right;offset+=repeat)

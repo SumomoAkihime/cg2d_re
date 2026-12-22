@@ -7,6 +7,7 @@
 #include "cg/render/PngImage.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowComponentHost.hpp"
+#include "../ArcaneButtonSkin.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
@@ -724,34 +725,9 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
         const bool open = WindowInventory_ArcaneOpen(session);
         const bool pressed = arcaneButton->mouseState == WindowMouseState_Press && WindowDrag_ReadKind(session) == 0;
         const bool hover = arcaneButton->mouseState == WindowMouseState_Hover;
-        // 五格按普通、悬停、按下、已打开、已打开悬停排列。
-        const int frame = pressed ? 2 : (open ? 3 : 0) + (hover ? 1 : 0);
         const int x = currentWindow->x + arcaneButton->x, y = currentWindow->y + arcaneButton->y;
         const int width = arcaneButton->width, height = arcaneButton->height;
-        struct EntryAtlas { const wchar_t* path; int width; int height; };
-        static constexpr EntryAtlas atlases[] {
-            {L"effects/arcane-ui/astrolabe-entry-v7.png", ArcaneEntryWidth, ArcaneEntryHeight},
-            {L"effects/arcane-ui/astrolabe-entry-v6.png", 52, 31},
-            {L"effects/arcane-ui/astrolabe-entry-v5.png", 52, 27},
-            {L"effects/arcane-ui/astrolabe-entry-v4.png", 48, 25},
-            {L"effects/arcane-ui/astrolabe-entry-v3.png", 48, 25},
-        };
-        // 旧图集也保持原尺寸居中，与装备侧栏同层绘制。
-        bool drawn = false;
-        for (const auto& atlas : atlases) {
-            const render::PngRectangle source{frame * atlas.width, 0, (frame + 1) * atlas.width, atlas.height};
-            const int left = x + (width - atlas.width) / 2;
-            const int top = y + (height - atlas.height) / 2;
-            if (render::DrawPngImage(atlas.path, &source, left, top, atlas.width, atlas.height,
-                    0xFFFFFFFFu, component_detail::LAYER_UI) >= 0) {
-                drawn = true;
-                break;
-            }
-        }
-        if (!drawn) {
-            render::DrawText2_456670(static_cast<std::int16_t>(x + (width - 24) / 2), static_cast<std::int16_t>(y + (height - 12) / 2),
-                component_detail::FONT_LAYER_WINDOW, 12, 12, L"星盘", 0);
-        }
+        detail::arcaneButtonSkin::Draw(x, y, width, height, detail::arcaneButtonSkin::Label::Astrolabe, hover, open, pressed);
     }
     static constexpr std::wstring_view selectionText586B14[] { // 原常量参考：0x00586B14。
         L"选好想盖印的物品，", L"单点滑鼠左键，", L"可盖下印记。", L"单点滑鼠右键即结束。",

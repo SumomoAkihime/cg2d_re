@@ -12,6 +12,13 @@
 
 namespace cg::ui::arcaneDialSkin {
 
+// 高清图集按逻辑像素绘制，金边、中枢、选中框与等级牌共用这一档尺寸。
+inline constexpr int HdCoreDiameter = 88, HdOuterDiameter = 73;
+inline constexpr auto HdCoreAtlas = L"effects/arcane-ui/astrolabe-core-hd.png";
+inline constexpr bool HdSocket(int diameter) {
+    return diameter == HdOuterDiameter || diameter == HdCoreDiameter;
+}
+
 namespace detail {
 inline constexpr std::uint32_t Ink = 0xFF111A25u;
 inline constexpr std::uint32_t Plate = 0xFF1B2734u;
@@ -64,6 +71,7 @@ inline std::int32_t DrawPlate(int cx, int cy, int diameter)
         {230, L"effects/arcane-ui/astrolabe-royal-enamel-230.png"},
         {280, L"effects/arcane-ui/astrolabe-royal-enamel-280.png"},
         {350, L"effects/arcane-ui/astrolabe-royal-enamel-350.png"},
+        {464, L"effects/arcane-ui/astrolabe-royal-enamel-464.png"},
     };
     // Use the prefiltered texture at the native plate size, including the 640×480 layout.
     for (const auto& texture : textures) {
@@ -134,10 +142,19 @@ inline std::int32_t DrawFallbackSocket(int cx, int cy, int diameter, int ring, s
 }
 
 // 中枢图集第四格的铭牌可见范围为 (16,53)..(56,70)，以孔位下沿为基准。
-inline constexpr int LevelPlateTop(int diameter) { return diameter / 2 - 15; }
+inline constexpr int LevelPlateTop(int diameter) { return diameter / 2 - (HdSocket(diameter) ? 21 : 15); }
 
-inline void DrawLevelPlate(int cx, int top, bool core)
+inline void DrawLevelPlate(int cx, int top, bool core, int diameter)
 {
+    if (HdSocket(diameter)) {
+        // 第四格的铭牌从 (22,73) 开始，外孔仅缩去牌面中间的 8 像素。
+        const int half = core ? 28 : 24;
+        const render::PngRectangle a{322,73,322+half,97}, b{378-half,73,378,97};
+        if (render::DrawPngImage(HdCoreAtlas, &a, cx-half, top, half, 24, 0xFFFFFFFFu, 223) >= 0) {
+            render::DrawPngImage(HdCoreAtlas, &b, cx, top, half, 24, 0xFFFFFFFFu, 223);
+            return;
+        }
+    }
     // 外孔仅裁掉中间的 6 px，保留两端金边和原尺寸圆角。
     constexpr int left = 3 * 72 + 16, right = left + 40;
     const int half = core ? 20 : 17;
@@ -154,12 +171,13 @@ inline void DrawLevelPlate(int cx, int top, bool core)
 }
 
 // 中枢图集每格 72 px，包含 64 px 的镶边和抗锯齿留白。
-inline bool DrawCore(int cx, int cy, bool equipped, int ring, std::uint32_t routeAccent)
+inline bool DrawCore(int cx, int cy, bool equipped, int ring, std::uint32_t routeAccent, int diameter)
 {
-    constexpr int tileSize = 72;
-    const auto drawTile = [cx, cy](int tile, std::uint32_t color) {
+    const bool hd = diameter == HdCoreDiameter;
+    const int tileSize = hd ? 100 : 72;
+    const auto drawTile = [=](int tile, std::uint32_t color) {
         const render::PngRectangle source{tile * tileSize, 0, (tile + 1) * tileSize, tileSize};
-        return render::DrawPngImage(L"effects/arcane-ui/astrolabe-core.png", &source,
+        return render::DrawPngImage(hd ? HdCoreAtlas : L"effects/arcane-ui/astrolabe-core.png", &source,
             cx - tileSize / 2, cy - tileSize / 2, tileSize, tileSize, color, 223);
     };
     std::uint32_t accent = routeAccent;
@@ -172,13 +190,14 @@ inline bool DrawCore(int cx, int cy, bool equipped, int ring, std::uint32_t rout
 }
 
 // 两列对应外孔和中枢。上排是选中框，下排是由列表悬停色着色的白色蒙版。
-inline void DrawSocketFocus(int cx, int cy, bool isCenter, bool selected, std::uint32_t hoverColor)
+inline void DrawSocketFocus(int cx, int cy, bool isCenter, bool selected, std::uint32_t hoverColor, int diameter)
 {
-    constexpr int width = 88, height = 80;
+    const bool hd = HdSocket(diameter);
+    const int width = hd ? 120 : 88, height = hd ? 110 : 80;
     const int left = isCenter ? width : 0;
     const auto draw = [&](int top, std::uint32_t color) {
         const render::PngRectangle source{left, top, left + width, top + height};
-        render::DrawPngImage(L"effects/arcane-ui/socket-selection.png", &source,
+        render::DrawPngImage(hd ? L"effects/arcane-ui/socket-selection-hd.png" : L"effects/arcane-ui/socket-selection.png", &source,
             cx - width / 2, cy - height / 2, width, height, color, 223);
     };
     if (hoverColor) draw(height, hoverColor);
@@ -213,6 +232,7 @@ inline void DrawSocketBezel(int cx, int cy, int diameter, int ring, std::uint32_
             render::DrawPngImage(atlas, &rim, x, y, diameter, diameter, accent, 223, nullptr, style);
         return render::DrawPngImage(atlas, &well, x, y, diameter, diameter, 0xFFFFFFFFu, 223, nullptr, style);
     };
+    if (diameter == HdOuterDiameter && draw(L"effects/arcane-ui/locked-bezel-73.png", HdOuterDiameter, nullptr) >= 0) return;
     if (diameter == nativeSize && draw(L"effects/arcane-ui/locked-bezel-53.png", nativeSize, nullptr) >= 0) return;
     if (draw(L"effects/arcane-ui/locked-bezel-212.png", sourceSize, &smooth) >= 0) return;
     DrawFallbackSocket(cx, cy, diameter, ring, routeAccent);
@@ -221,6 +241,15 @@ inline void DrawSocketBezel(int cx, int cy, int diameter, int ring, std::uint32_
 inline std::int32_t DrawLockedSocket(int cx, int cy, int diameter, int ring, std::uint32_t routeAccent = 0)
 {
     const int d = std::max(1, diameter);
+    if (d == HdOuterDiameter) {
+        // 第五格是独立的锁和空白等级牌，仅在未开孔时覆盖金边底座。
+        const render::PngRectangle lock{400,0,500,100};
+        const auto result = render::DrawPngImage(HdCoreAtlas, &lock, cx-50, cy-50, 100,100,0xFFFFFFFFu,223);
+        if (result >= 0) {
+            DrawSocketBezel(cx, cy, d, ring, routeAccent);
+            return result;
+        }
+    }
     const float scale = d / 53.0f;
     const float c = static_cast<float>(d / 2);
     const auto at = [=](float offset) { return c + offset * scale; };
