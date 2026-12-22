@@ -1,10 +1,12 @@
 #pragma once
 
+#include "ArcaneButtonSkin.hpp"
 #include "WindowRuntimeState.hpp"
 #include "cg/platform/LegacyMouse.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicCacheState.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/RendererResources.hpp"
 #include "cg/render/TextPendingQueue.hpp"
 #include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/text/Encoding.hpp"
@@ -68,17 +70,22 @@ inline const Description* Lookup(const tactical::ProfessionGuideEntry& entry)
     return found == descriptions.end() ? nullptr : &found->second;
 }
 
-inline void Text(const WindowInstance& window, int x, int y, std::wstring_view value, int color = 0, int right = 217)
+inline void Text(const WindowInstance& window, int x, int y, std::wstring_view value, int color = 0,
+    int right = 217, int font = 12)
 {
     if (value.empty()) return;
-    const std::array<std::int32_t, 4> clip{window.x + x, window.y + y, window.x + right, window.y + y + 14};
+    const std::array<std::int32_t, 4> clip{
+        std::max(0, window.x + x), std::max(0, window.y + y),
+        std::min(render::GetRendererLogicalWidth(), window.x + right),
+        std::min(render::GetRendererLogicalHeight(), window.y + y + (font == 12 ? 14 : 20))};
+    if (clip[0] >= clip[2] || clip[1] >= clip[3]) return;
     render::DrawText2_456670(static_cast<std::int16_t>(window.x + x), static_cast<std::int16_t>(window.y + y),
-        3, 12, static_cast<std::int8_t>(color), value, 0, &clip);
+        3, static_cast<std::int8_t>(font), static_cast<std::int8_t>(color), value, 0, &clip);
 }
 
-inline void Right(const WindowInstance& window, int right, int y, std::wstring_view value, int color = 0)
+inline void Right(const WindowInstance& window, int right, int y, std::wstring_view value, int color = 0, int font = 12)
 {
-    Text(window, right - render::TextMeasure(value, 12), y, value, color, right + 1);
+    Text(window, right - render::TextMeasure(value, font), y, value, color, right + 1, font);
 }
 
 // 从原版银行页签和技能列表行取无字部分，保持两侧边角、原色盘和 1:1 的像素间距。
@@ -105,46 +112,25 @@ inline void Fill(const WindowInstance& window, int left, int top, int width, int
         static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 223, color);
 }
 
-// 取原版 64×20 的金色和绿色按钮。只重复无字中段，保留原始四角与边沿。
-inline void TabFace(const WindowInstance& window, int x, int image, bool hovered, bool down)
+inline void SkillTabs(const WindowInstance& window, bool profession, int hovered,
+    int left, int top, int width, int height, int pitch)
 {
-    constexpr int cap = 9, repeat = 18;
-    const int origin = window.x + x + 32, center = window.y + TabTop + 10;
-    // 同一层逆序绘制。浅色高光、按住时的内阴影都限制在原生按钮内沿。
-    if (hovered || down) {
-        Fill(window, x + 2, TabTop + 2, TabWidth - 4, TabHeight - 4, down ? 0x1F4D3317u : 0x51FFF8DCu);
-        if (down) Fill(window, x + 2, TabTop + 2, TabWidth - 4, 1, 0x806B461Bu);
+    const bool held = (platform::ReadSessionMouseHeldButtons(*window.ownerSession) & platform::LegacyMouseButton_Left) != 0;
+    for (int i = 0; i < 2; ++i) {
+        const bool selected = (i == 1) == profession;
+        const bool hover = hovered == i;
+        const auto label = i ? arcaneButtonSkin::Label::Profession : arcaneButtonSkin::Label::Skills;
+        arcaneButtonSkin::Draw(window.x + left + pitch * i, window.y + top, width, height,
+            label, hover, selected, hover && held);
     }
-    Strip(origin, center, image, 0, cap, TabHeight);
-    for (int offset = cap; offset < TabWidth - cap; offset += repeat) {
-        const auto size = static_cast<std::int16_t>(std::min(repeat, TabWidth - cap - offset));
-        Strip(origin + offset, center, image, 23, size, TabHeight);
-    }
-    Strip(origin + TabWidth - cap, center, image, 64 - cap, cap, TabHeight);
 }
 
 inline void DrawTabs(const WindowInstance& window, bool profession, int hovered, std::wstring_view counter)
 {
     static_cast<void>(render::ClearTextQueueTail_456D50(3));
     Right(window, 213, 12, counter, 127);
-    const bool held = (platform::ReadSessionMouseHeldButtons(*window.ownerSession) & platform::LegacyMouseButton_Left) != 0;
-    for (int i = 0; i < 2; ++i) {
-        const int x = TabLeft + TabPitch * i;
-        const bool selected = (i == 1) == profession;
-        const bool pressed = hovered == i && held;
-        const std::wstring_view label = i ? L"职业战技" : L"技能一览";
-        Text(window, x + (TabWidth - render::TextMeasure(label, 12)) / 2 + int(pressed),
-            TabTop + (TabHeight - 12) / 2 + int(pressed), label, 0xFB);
-        if (selected) {
-            for (const int dx : {9, TabWidth - 10}) {
-                const auto ink = i ? 0xFF365624u : 0xFF754412u;
-                Fill(window, x + dx - 2, TabTop + 10, 5, 1, ink);
-                Fill(window, x + dx - 1, TabTop + 9, 3, 3, ink);
-                Fill(window, x + dx, TabTop + 8, 1, 5, ink);
-            }
-        }
-        TabFace(window, x, i ? 244165 : 244164, hovered == i, pressed || (selected && hovered != i));
-    }
+    SkillTabs(window, profession, hovered, TabLeft, TabTop, TabWidth, TabHeight, TabPitch);
+    Fill(window, 14, RowTop - 1, 207, 1, 0xFF947647u);
 }
 
 inline std::wstring_view Weapon(int weapon)
@@ -181,55 +167,69 @@ inline std::wstring Scope(const tactical::ProfessionGuideEntry& entry)
     return entry.tech == tactical::kDualFormTech ? L"仅自身" : L"单体";
 }
 
-// 三项战技占 63px。下方两行展示条件和时序，效果与补充说明共用一个连续的正文区。
-inline void DrawDetails(const WindowInstance& window, const tactical::ProfessionGuideEntry& entry, bool unlocked, int top)
+inline const Description& Describe(const tactical::ProfessionGuideEntry& entry)
 {
-    constexpr int left = 14, right = 221, bottom = 246;
-    constexpr int textLeft = left + 7, textRight = right - 6;
-    constexpr int ink = 0xFB, brown = 0x8C, teal = 0x93;
-    const int body = top + 35;
     static const Description interrupt{{L"攻击正在吟唱魔法的敌人。", L"命中时打断受击者的吟唱。"},
         {L"未命中也消耗 CP，不击退。"}};
     static const Description missing{{L"暂无详细效果说明。"}, {}};
     const auto* description = entry.tech == tactical::kInterruptGuideTech ? &interrupt : Lookup(entry);
-    if (!description) description = &missing;
+    return description ? *description : missing;
+}
+
+inline std::wstring_view EntryName(const tactical::ProfessionGuideEntry& row)
+{
+    return row.tech == tactical::kInterruptGuideTech ? std::wstring_view(L"破咏击") : row.tech ? tactical::JobCraftName(row.tech)
+        : std::wstring_view(row.span ? L"群体施药" : L"远程施药");
+}
+
+// 两种窗口共用相同的条件、时序、效果和补充说明，只调整字级与间距。
+inline void DrawDetails(const WindowInstance& window, const tactical::ProfessionGuideEntry& entry, bool unlocked,
+    int top, int right = 221, int bottom = 246, int font = 12)
+{
+    constexpr int left = 14, ink = 0xFB, brown = 0x8C, teal = 0x93;
+    const bool large = font != 12;
+    const int textLeft = left + (large ? 13 : 7), textRight = right - (large ? 12 : 6);
+    const int headerPitch = large ? 32 : 17, fontHeight = large ? 16 : 12;
+    const int first = top + 1 + (headerPitch - 1 - fontHeight) / 2, second = first + headerPitch;
+    const int body = top + 1 + 2 * headerPitch;
+    const auto& description = Describe(entry);
 
     static_cast<void>(render::ClearTextQueueTail_456D50(3));
     const auto requirement = std::format(L"第{}阶 {}", entry.minimumRank, entry.tech ? Weapon(entry.weapon) : L"职业特性");
     auto target = entry.tech == tactical::kDualFormTech ? Scope(entry) : Target(entry) + L" · " + Scope(entry);
-    if (render::TextMeasure(requirement, 12) + render::TextMeasure(target, 12) + 6 > textRight - textLeft)
+    if (render::TextMeasure(requirement, font) + render::TextMeasure(target, font) + 6 > textRight - textLeft)
         std::erase(target, L' ');
-    Text(window, textLeft, top + 3, requirement);
-    Right(window, textRight, top + 3, target);
+    Text(window, textLeft, first, requirement, 0, textRight, font);
+    Right(window, textRight, first, target, 0, font);
     const auto mode = !entry.tech ? (unlocked ? L"自动生效" : L"解锁后生效") : entry.move ? L"可先接近" : L"原地施放";
-    Text(window, textLeft, top + 20, mode, brown);
+    Text(window, textLeft, second, mode, brown, textRight, font);
     if (entry.tech) {
         const auto cast = entry.cast ? std::format(L"蓄力 {}", entry.cast) : std::wstring(L"瞬发");
-        Right(window, textRight, top + 20, std::format(L"{} / 再动 {} AT", cast, entry.recovery), teal);
+        Right(window, textRight, second, std::format(L"{} / 再动 {} AT", cast, entry.recovery), teal, font);
     } else {
-        Right(window, textRight, top + 20, L"使用药品或料理时触发", teal);
+        Right(window, textRight, second, L"使用药品或料理时触发", teal, font);
     }
 
     const auto nonempty = [](const auto& line) { return !line.empty(); };
-    const int count = static_cast<int>(std::ranges::count_if(description->effects, nonempty)
-        + std::ranges::count_if(description->notes, nonempty));
+    const int count = static_cast<int>(std::ranges::count_if(description.effects, nonempty)
+        + std::ranges::count_if(description.notes, nonempty));
     const int height = bottom - 1 - body;
-    const int pitch = std::min(16, height / std::max(1, count));
-    int y = body + (height - 12 - pitch * (count - 1)) / 2;
+    const int pitch = std::min(large ? 27 : 16, height / std::max(1, count));
+    int y = body + (height - fontHeight - pitch * (count - 1)) / 2;
     const auto paragraph = [&](const auto& lines, int color) {
         for (const auto& line : lines) {
             if (line.empty()) continue;
-            Text(window, textLeft, y, line, color, textRight + 1);
+            Text(window, textLeft, y, line, color, textRight + 1, font);
             y += pitch;
         }
     };
-    paragraph(description->effects, ink);
-    paragraph(description->notes, brown);
+    paragraph(description.effects, ink);
+    paragraph(description.notes, brown);
 
-    constexpr int inner = right - left - 2;
+    const int inner = right - left - 2;
     constexpr std::uint32_t edge = 0xFF947647u;
-    Fill(window, left + 1, top + 1, inner, 16, 0xFF407476u);
-    Fill(window, left + 1, top + 18, inner, 16, 0xFFEBD8B6u);
+    Fill(window, left + 1, top + 1, inner, headerPitch - 1, 0xFF407476u);
+    Fill(window, left + 1, top + 1 + headerPitch, inner, headerPitch - 1, 0xFFEBD8B6u);
     Fill(window, left + 1, body, inner, height, 0xFFF8E8C9u);
     Fill(window, left, top, right - left, bottom - top, edge);
     static_cast<void>(render::ClearTextQueueTail_456D50(3));
@@ -261,8 +261,7 @@ inline void DrawPage(const WindowInstance& window, const tactical::ProfessionGui
     const int current = std::clamp(hover >= 0 ? hover : selected, 0, count - 1);
     for (int i = 0; i < count; ++i) {
         const auto& row = guide.rows[i];
-        const auto name = row.tech == tactical::kInterruptGuideTech ? std::wstring_view(L"破咏击") : row.tech ? tactical::JobCraftName(row.tech)
-            : std::wstring_view(row.span ? L"群体施药" : L"远程施药");
+        const auto name = EntryName(row);
         const int y = RowTop + i * RowHeight;
         const int textY = y + (RowHeight - 12) / 2;
         const bool unlocked = guide.rank >= row.minimumRank;

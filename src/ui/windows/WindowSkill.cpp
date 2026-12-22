@@ -4,6 +4,8 @@
 #include "../WindowRuntimeInternal.hpp"
 #include "../TacticalBattleWindows.hpp"
 #include "../TacticalProfessionGuide.hpp"
+#include "../FieldSkillPanel.hpp"
+#include "../WindowComponents.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
@@ -331,6 +333,46 @@ static WindowElementPrototype gWindowElements561B78[] { // 原全局：0x00561B7
 // 原型：窗口10；原全局：0x0054E420。
 WindowPrototype gWindowPrototypeSkill {0, 4, 25, 122, 241, 258, 0x80010101u, static_cast<int>(std::size(gWindowElements561B78)), gWindowElements561B78, &WindowSkill_Update, &WindowSkill_Draw, &WindowSkill_Release}; // 10: 54E420
 
+bool IsExpandedFieldSkillWindow(const WindowInstance& window)
+{
+    return window.update == WindowSkill_Update && window.width == fieldSkill::Width;
+}
+
+// 仅改变本次打开的日常技能实例，战斗、宠物、骑乘仍使用 241×258 原型。
+static void WindowSkill_ResizeField(WindowInstance& window)
+{
+    using namespace fieldSkill;
+    const int width = render::GetRendererLogicalWidth(), height = render::GetRendererLogicalHeight();
+    if (width < 1280 || height < 960 || !window.ownerSession->Connection().TacticalEndpoint()
+        || window.ownerSession->WorldScene().sceneType != 9 || window.ownerSession->Tactical().latest) return;
+
+    window.width = Width;
+    window.height = Height;
+    // 仅在打开时修正小窗遗留的越界坐标，保留玩家之后的拖动自由。
+    window.x = std::clamp(window.x, 0, width - Width - 23);
+    window.y = std::clamp(window.y, 0, height - Height - 29);
+    window.dragRects40[0] = {10, 0, Width - 31, 28};
+    window.dragRects40[1] = {Width + 2, 5, 18, 79};
+    const auto place = [&](WindowSkillElementId id, int x, int y, int w, int h) {
+        if (auto* e = window.FindElementById(id)) {
+            e->x = x; e->y = y; e->width = w; e->height = h;
+        }
+    };
+    using enum WindowSkillElementId;
+    place(ButtonClose, Width - 19, 9, 11, 11);
+    place(HandleSideArea, Width + 2, 5, 18, 79);
+    place(Scroll, 0, 0, Width, Height);
+    place(ButtonPreviousPage, Width - 46, TabY + 5, 18, 18);
+    place(ButtonNextPage, Width - 26, TabY + 5, 18, 18);
+    place(ButtonBack, 16, TabY + 6, 50, 15);
+    place(ButtonUse, Width - 57, TabY + 6, 50, 15);
+    constexpr int trackTop = RowsY + 10, trackHeight = 10 * RowHeight - 20;
+    place(Element11, ScrollX, trackTop, 0, 14);
+    place(HandleVerticalScroll, ScrollX, trackTop, 11, trackHeight);
+    place(ButtonPreviousRow, ScrollX, RowsY, 11, 11);
+    place(ButtonNextRow, ScrollX, RowsY + 10 * RowHeight - 11, 11, 11);
+}
+
 static bool WindowSkill_HasTabs(session::ClientSession& session)
 {
     return session.UiFrame().native.skill.mode == 0 && session.Connection().TacticalEndpoint()
@@ -343,17 +385,32 @@ static void WindowSkill_SyncTabs(WindowInstance& window)
     auto& session = *window.ownerSession;
     auto& skill = session.UiFrame().native.skill;
     const bool tabs = WindowSkill_HasTabs(session);
+    const bool expanded = IsExpandedFieldSkillWindow(window);
     for (const auto id : {WindowSkillElementId::SkillTab, WindowSkillElementId::ProfessionTab}) {
-        if (auto* tab = window.FindElementById(id)) tab->visible = tabs;
+        if (auto* tab = window.FindElementById(id)) {
+            tab->visible = tabs;
+            if (expanded) {
+                constexpr int width = fieldSkill::TabWidth;
+                tab->x = fieldSkill::TabX + (id == WindowSkillElementId::SkillTab ? 0 : width + fieldSkill::TabGap);
+                tab->y = fieldSkill::TabY;
+                tab->width = width;
+                tab->height = fieldSkill::TabHeight;
+            }
+        }
     }
     const bool profession = tabs && skill.professionRow >= 0;
     // 两个页签共用原生十行事件区。切页时同步行高和可见性，避免透明的旧行截走点击。
-    if (skill.mode == 0 || skill.professionRow >= 0) {
+    if (skill.mode == 0 || skill.professionRow >= 0 || expanded) {
         const int rows = profession ? static_cast<int>(session.TacticalProtocol().statusResistances.profession->rows.size()) : 10;
-        const int pitch = profession ? professionGuide::RowHeight : professionGuide::NativeRowHeight;
+        const int pitch = expanded ? (profession ? fieldSkill::CraftHeight : fieldSkill::RowHeight)
+                                   : (profession ? professionGuide::RowHeight : professionGuide::NativeRowHeight);
         for (int i = 0; i < 10; ++i) {
             if (auto* row = window.FindElementById(NativeElementKey(17 + i))) {
-                row->y = professionGuide::RowTop + pitch * i;
+                if (expanded) {
+                    row->x = fieldSkill::Left;
+                    row->width = fieldSkill::Right - fieldSkill::Left;
+                }
+                row->y = (expanded ? fieldSkill::RowsY : professionGuide::RowTop) + pitch * i;
                 row->height = pitch;
                 row->visible = i < rows;
             }
@@ -866,6 +923,10 @@ static std::int32_t WindowSkill_HandleSkillRow(WindowInstance& callbackWindow, c
             WindowSkill_ShowTechniques(session, currentWindow, pairIndex);
             WindowRuntime_IncrementOperationCount(*callbackWindow.ownerSession);
             static_cast<void>(WindowDrag_ResetMouse(*callbackWindow.ownerSession));
+            if (IsExpandedFieldSkillWindow(callbackWindow)) {
+                skillState.hover = -1;
+                return 1;
+            }
             consumed = 1;
         }
     } else if ((events & MouseFlag_Hover) != 0 && (events & MouseFlag_RDownEvent) != 0 && operations.skillCount == 0) {
@@ -882,6 +943,14 @@ static std::int32_t WindowSkill_HandleSkillRow(WindowInstance& callbackWindow, c
     }
     if (clicked) {
         visualState = 1;
+    }
+    if (IsExpandedFieldSkillWindow(callbackWindow)) {
+        const auto& slots = session.WorldScene().playerSkills;
+        const auto& skill = slots.skills[std::bit_cast<std::int16_t>(slots.pairs[pairIndex].index)];
+        const auto image = kSkillListImages54F37C[std::clamp(skill.canRebirth, 0, 5) * 3 + visualState];
+        fieldSkill::SkillRow(callbackWindow, index - 17, image, skill.name, 0, skill.level,
+            std::format(L"{:2}", std::bit_cast<std::int8_t>(skill.requiredSlots19[0])), true);
+        return consumed;
     }
     const WindowInstance* const window = currentWindow;
     auto* const elementPtr = window->FindElementById(elementId);
@@ -937,6 +1006,11 @@ static void WindowSkill_ShowSkillList(session::ClientSession& session, WindowIns
     skillState.maximum = count - 10;
     if (skillState.maximum < 0) {
         skillState.maximum = 0;
+    }
+    // 从技能详情返回时，用技能列表自己的上限还原滑块，而非详情页的上限。
+    if (window && IsExpandedFieldSkillWindow(*window)) {
+        skillState.scroll = std::min(position, skillState.maximum);
+        WindowScroll_SetPosition(handleVerticalScrollElement, skillState.maximum, skillState.scroll);
     }
     for (std::int32_t index = 10; index <= 16; ++index) {
         if (auto* const indexedElement = window ? window->FindElementById(NativeElementKey(index)) : nullptr; indexedElement) indexedElement->visible = 1;
@@ -1971,6 +2045,7 @@ static std::int32_t WindowSkill_Update(WindowInstance& callbackWindow, const std
         skillState.scroll = 0;
         switch (mode) {
         case 0:
+            WindowSkill_ResizeField(callbackWindow);
             WindowSkill_ShowSkillList(session, currentWindow, -1);
             break;
         case 3:
@@ -2026,6 +2101,47 @@ static std::int32_t WindowSkill_Update(WindowInstance& callbackWindow, const std
     return 1;
 }
 
+static void WindowSkill_DrawFieldChrome(WindowInstance& window, bool profession)
+{
+    if (const auto* frame = window.FindElementById(WindowSkillElementId::Element28); frame && frame->data.graphic)
+        fieldSkill::Frame(window, frame->data.graphic->imageNo, WindowSkill_HasTabs(*window.ownerSession));
+    if (!profession) {
+        for (const auto id : {WindowSkillElementId::ButtonBack, WindowSkillElementId::ButtonUse,
+            WindowSkillElementId::Element11, WindowSkillElementId::ButtonPreviousRow, WindowSkillElementId::ButtonNextRow,
+            WindowSkillElementId::ButtonPreviousPage, WindowSkillElementId::ButtonNextPage})
+            WindowRuntime_DrawElement(window, static_cast<ElementId>(id), window.x, window.y, nullptr);
+    }
+    WindowRuntime_DrawElement(window, static_cast<ElementId>(WindowSkillElementId::ButtonClose), window.x, window.y, nullptr);
+    render::ClearTextQueueTail_456D50(3);
+    world::DrawChatRangeOverlay_476680(*window.ownerSession);
+}
+
+static void WindowSkill_DrawFieldList(WindowInstance& window, int usedSlots = 0, int totalSlots = 0)
+{
+    auto& session = *window.ownerSession;
+    const auto& state = session.UiFrame().native.skill;
+    const auto& slots = session.WorldScene().playerSkills;
+    if (state.mode == 0) {
+        fieldSkill::Title(window, world::GetPlayerJobName(session), std::format(L"{}/{}格", usedSlots, totalSlots));
+        if (WindowSkill_HasTabs(session)) fieldSkill::Tabs(window, false, state.hoveredSkillTab);
+    } else {
+        const auto& skill = slots.skills[state.index];
+        if (state.mode == 1) {
+            fieldSkill::Title(window, skill.name, std::format(L"{}/{}", skill.level, skill.maxLevel));
+            const auto next = skill.level < skill.maxLevel ? std::to_wstring(skill.nextExperience) : L"--";
+            professionGuide::Text(window, 150, fieldSkill::TabY + 5,
+                std::format(L"{} / {}", skill.experience, next), 0, fieldSkill::Right - 40, fieldSkill::Font);
+            if (state.hover >= 0 && state.hover < world::kTechniqueSlotCount)
+                fieldSkill::Description(window, skill.techniques3C[state.hover].description);
+        } else {
+            fieldSkill::Title(window, skill.techniques3C[state.recipeLevel].name, std::to_wstring(skill.level));
+            if (state.hover >= 0 && state.hover < static_cast<int>(skill.recipes8E8.size()))
+                fieldSkill::Description(window, skill.recipes8E8[state.hover].description);
+        }
+    }
+    WindowSkill_DrawFieldChrome(window, false);
+}
+
 // 原函数：0x0047A7A0。
 static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::int32_t)
 {
@@ -2040,6 +2156,14 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
         if (auto* job = currentWindow->FindElementById(WindowSkillElementId::Element2))
             job->data.text->text = world::GetPlayerJobName(session);
         const auto& guide = *session.TacticalProtocol().statusResistances.profession;
+        if (IsExpandedFieldSkillWindow(callbackWindow)) {
+            fieldSkill::Title(callbackWindow, world::GetPlayerJobName(session),
+                guide.rows.empty() ? std::wstring{} : std::format(L"第{}阶", guide.rank));
+            fieldSkill::Tabs(callbackWindow, true, skillState.hoveredSkillTab);
+            fieldSkill::Guide(callbackWindow, guide, skillState.professionRow, skillState.hover);
+            WindowSkill_DrawFieldChrome(callbackWindow, true);
+            return 1;
+        }
         professionGuide::DrawTabs(callbackWindow, true, skillState.hoveredSkillTab,
             !guide.rows.empty() ? std::format(L"第{}阶", guide.rank) : std::wstring{});
         professionGuide::DrawPage(callbackWindow, guide, skillState.professionRow, skillState.hover);
@@ -2072,8 +2196,8 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
     switch (mode) {
     case 0:
     case 3: {
+        std::int32_t count = 0;
         if (mode == 0) {
-            std::int32_t count = 0;
             for (std::int32_t index = 0; index < world::kSkillSlotCount; ++index) {
                 if (callbackWindow.ownerSession->WorldScene().playerSkills.pairs[index].used != 0) {
                     ++count;
@@ -2103,6 +2227,10 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
             }
         }
         const std::int32_t totalSlots = callbackWindow.ownerSession->WorldScene().player->value16C;
+        if (mode == 0 && IsExpandedFieldSkillWindow(callbackWindow)) {
+            WindowSkill_DrawFieldList(callbackWindow, usedSlots, totalSlots);
+            return 1;
+        }
         cg::text::FormatTo(buffer, L"{:2}/{:2}", usedSlots, totalSlots);
         if (auto* const element4 = currentWindow->FindElementById(WindowSkillElementId::Element4); element4) element4->data.text->text = buffer;
         if (mode == 0 && WindowSkill_HasTabs(session))
@@ -2124,6 +2252,10 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
             }
             if (position > skillState.maximum) {
                 skillState.scroll = skillState.maximum;
+            }
+            if (IsExpandedFieldSkillWindow(callbackWindow)) {
+                WindowSkill_DrawFieldList(callbackWindow);
+                return 1;
             }
         }
         if (auto* const element3 = currentWindow->FindElementById(WindowSkillElementId::Element3); element3) element3->data.text->text = record->name;
@@ -2163,6 +2295,10 @@ static std::int32_t WindowSkill_Draw(WindowInstance& callbackWindow, const std::
         }
         if (position > skillState.maximum) {
             skillState.scroll = skillState.maximum;
+        }
+        if (IsExpandedFieldSkillWindow(callbackWindow)) {
+            WindowSkill_DrawFieldList(callbackWindow);
+            return 1;
         }
         const std::int32_t levelIndex = skillState.recipeLevel;
         if (auto* const element3 = currentWindow->FindElementById(WindowSkillElementId::Element3); element3) element3->data.text->text = record->techniques3C[levelIndex].name;
@@ -2380,7 +2516,7 @@ static std::int32_t WindowSkill_Scroll(WindowInstance& callbackWindow, const Ele
         const std::int32_t maximum = skillState.maximum;
         const std::int32_t position = skillState.scroll;
         auto* const handleVerticalScrollElement = currentWindow->FindElementById(WindowSkillElementId::HandleVerticalScroll);
-        if (handleVerticalScrollElement) {
+        if (handleVerticalScrollElement && maximum > 0) {
             skillState.scroll =
                 WindowScroll_ApplyWheel(handleVerticalScrollElement, position, maximum, wheel);
         }
@@ -2479,6 +2615,13 @@ static std::int32_t WindowSkill_SelectRecipe(WindowInstance& callbackWindow, con
         && craft.requestValue == skillState.recipeLevel
         && craft.recipeIndex == recipe) {
         visualState = 1;
+    }
+    if (IsExpandedFieldSkillWindow(callbackWindow)) {
+        const auto& row = record->recipes8E8[recipe];
+        const auto image = kSkillRecipeImages54F40C[std::clamp(record->canRebirth, 0, 5) * 3 + visualState];
+        fieldSkill::SkillRow(callbackWindow, index - 17, image, row.name, row.value0C ? 0 : 7, -1,
+            std::format(L"{:3}", row.value04 * record->fpReduce / 100), false);
+        return 0;
     }
     const WindowInstance* const window = currentWindow;
     auto* const elementPtr = window->FindElementById(elementId);
@@ -2652,6 +2795,16 @@ static std::int32_t WindowSkill_SelectSkillType(WindowInstance& callbackWindow, 
         }
         consumed = 1;
         visualState = 1;
+    }
+    if (IsExpandedFieldSkillWindow(callbackWindow)) {
+        if (skillState.mode != 1) return consumed;
+        const auto& row = record->techniques3C[technique];
+        const int kind = std::clamp(record->canRebirth, 0, 5);
+        const auto image = kSkillTechniqueImages54F3C4[kind * 3 + visualState];
+        const auto cost = kind == 1 || kind == 2 ? kWindow12Unknown554590
+            : std::format(L"{:3}", row.value7C * record->fpReduce / 100);
+        fieldSkill::SkillRow(callbackWindow, index - 17, image, row.name, row.value8C ? 0 : 7, row.value90, cost, false);
+        return consumed;
     }
     const WindowInstance* const window = currentWindow;
     auto* const elementPtr = window->FindElementById(elementId);

@@ -4818,7 +4818,7 @@ static bool NeedsCustomWindowStack(const WindowInstance& window, bool extended)
     case WindowId_Arcane:
         return true;
     case WindowId_Skill:
-        return IsTacticalSkillWindow(window);
+        return IsTacticalSkillWindow(window) || IsExpandedFieldSkillWindow(window);
     case WindowId_BattleCommand:
         return WindowRuntime_UsesTacticalHud(*window.ownerSession);
     default:
