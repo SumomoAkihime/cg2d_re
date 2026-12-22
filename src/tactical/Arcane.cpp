@@ -472,10 +472,15 @@ bool Request(session::ClientSession& session,bool open) {
     auto& state=session.TacticalProtocol().arcane;
     // 手动打开面板不能不断推迟已安排的只读恢复。
     if(state.busy || (open && state.revisionRead!=State::RevisionRead::none))return false;
-    const bool cached=!open&&!state.forceFullSync&&state.revisionRead==State::RevisionRead::none&&
-        state.snapshot&&state.snapshot->equipmentRules>=1&&state.snapshot->definitionsCached;
-    const auto payload=cached?"2|"+std::to_string(state.snapshot->catalog):"1";
-    const bool queued=send(session,open?"ArOpen":"ArSync",payload);
+    // ArSync 的目录版本由服务器比对，命中时只发当前角色的动态数据。
+    // 强制回读、首开或目录失效仍使用完整报文，工坊的报价与确认路径独立。
+    const bool cached = !state.forceFullSync && state.revisionRead == State::RevisionRead::none
+        && state.snapshot && state.snapshot->equipmentRules >= 1 && state.snapshot->definitionsCached
+        && !state.snapshot->pending && state.snapshot->error.empty();
+    if (open && cached && !state.inventoryDirty && !state.snapshot->battle && platform::ReadTickCount64() < state.nextSyncAt)
+        return true;
+    const auto payload = cached ? "2|" + std::to_string(state.snapshot->catalog) : "1";
+    const bool queued = send(session, open && !cached ? "ArOpen" : "ArSync", payload);
     state.nextSyncAt=platform::ReadTickCount64()+1000;
     return queued;
 }

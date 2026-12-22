@@ -2853,11 +2853,8 @@ void InvalidateStatusResistances(session::ClientSession& session)
     auto& state=session.TacticalProtocol();
     if(state.capability<kUnifiedAilmentCapability)return;
     auto& resistances=state.statusResistances;
-    resistances.subjects={};
-    resistances.instantDeathKnown={};
-    resistances.attributeDownKnown={};
-    resistances.attributes={};
-    resistances.distances={};
+    // 同一角色的属性变更只作废在途请求。保留最近确认的显示值，整组回执校验通过后再替换。
+    // 换角由 ResetProtocol 清除所有快照；宠物槽换身份由场景层单独清除。
     resistances.pending=false;
     resistances.dirty=true;
 }
@@ -2868,8 +2865,9 @@ bool RequestStatusResistances(session::ClientSession& session)
     if(state.capability<kUnifiedAilmentCapability || !ReadyWorld(session))return false;
     auto& resistance=state.statusResistances;
     const auto now=platform::ReadTickCount64();
-    const auto interval=resistance.pending ? 5000U : 2000U;
-    if(!resistance.dirty && resistance.request!=0 && now-resistance.requestedAt<interval)return false;
+    // 合并装备及宠物的连续通知。空闲时不轮询，已显示的属性页仍保留低频校准。
+    const auto interval = resistance.pending ? 5000U : resistance.dirty ? 100U : 2000U;
+    if (resistance.request != 0 && now - resistance.requestedAt < interval) return false;
     const auto next=resistance.request==std::numeric_limits<std::uint64_t>::max() ? 1 : resistance.request+1;
     auto& connection=session.Connection();
     const auto id=connection.Id();
@@ -2907,149 +2905,21 @@ void UpdateProtocol(session::ClientSession& session)
     if (!ReadyWorld(session)) return;
     const auto id = connection.Id();
     const auto binding = state.bindingEpoch;
-    if (state.capability == 0 && SendCommand(connection, "TcCap 1 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 1;
-    if (state.capability == 1 && ReadyWorld(session) && SendCommand(connection, "TcCap 2 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 2;
-    if (state.capability == 2 && ReadyWorld(session) && SendCommand(connection, "TcCap 3 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 3;
-    if (state.capability == 3 && ReadyWorld(session) && SendCommand(connection, "TcCap 4 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 4;
-    if (state.capability == 4 && ReadyWorld(session) && SendCommand(connection, "TcCap 5 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 5;
-    if (state.capability == 5 && ReadyWorld(session) && SendCommand(connection, "TcCap 6 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 6;
-    if (state.capability == 6 && ReadyWorld(session) && SendCommand(connection, "TcCap 7 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 7;
-    if (state.capability == 7 && ReadyWorld(session) && SendCommand(connection, "TcCap 8 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 8;
-    if (state.capability == 8 && ReadyWorld(session) && SendCommand(connection, "TcCap 9 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 9;
-    if (state.capability == 9 && ReadyWorld(session) && SendCommand(connection, "TcCap 10 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 10;
-    if (state.capability == 10 && ReadyWorld(session) && SendCommand(connection, "TcCap 11 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 11;
-    if (state.capability == 11 && ReadyWorld(session) && SendCommand(connection, "TcCap 12 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 12;
-    if (state.capability == 12 && ReadyWorld(session) && SendCommand(connection, "TcCap 13 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 13;
-    if (state.capability == 13 && ReadyWorld(session) && SendCommand(connection, "TcCap 14 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 14;
-    if (state.capability == 14 && ReadyWorld(session) && SendCommand(connection, "TcCap 15 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 15;
-    if (state.capability == 15 && ReadyWorld(session) && SendCommand(connection, "TcCap 16 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 16;
-    if (state.capability == 16 && ReadyWorld(session) && SendCommand(connection, "TcCap 17 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 17;
-    if (state.capability == 17 && ReadyWorld(session) && SendCommand(connection, "TcCap 18 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 18;
-    if (state.capability == 18 && ReadyWorld(session) && SendCommand(connection, "TcCap 19 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 19;
-    if (state.capability == 19 && ReadyWorld(session) && SendCommand(connection, "TcCap 20 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 20;
-    if (state.capability == 20 && ReadyWorld(session) && SendCommand(connection, "TcCap 21 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 21;
-    if (state.capability == 21 && ReadyWorld(session) && SendCommand(connection, "TcCap 22 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 22;
-    if (state.capability == 22 && ReadyWorld(session) && SendCommand(connection, "TcCap 23 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 23;
-    if (state.capability == 23 && ReadyWorld(session) && SendCommand(connection, "TcCap 24 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 24;
-    if (state.capability == 24 && ReadyWorld(session) && SendCommand(connection, "TcCap 25 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 25;
-    if (state.capability == 25 && ReadyWorld(session) && SendCommand(connection, "TcCap 26 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 26;
-    if (state.capability == 26 && ReadyWorld(session) && SendCommand(connection, "TcCap 27 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 27;
-    if (state.capability == 27 && ReadyWorld(session) && SendCommand(connection, "TcCap 28 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 28;
-    if (state.capability == 28 && ReadyWorld(session) && SendCommand(connection, "TcCap 29 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 29;
-    if (state.capability == 29 && ReadyWorld(session) && SendCommand(connection, "TcCap 30 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = 30;
-    if (state.capability == 30 && ReadyWorld(session) && SendCommand(connection, "TcCap 31 \n") == network::SendResult::Queued
-        && connection.Id() == id) state.capability = kNativeMenuCapability;
-    if (state.capability == kNativeMenuCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 32 \n") == network::SendResult::Queued && connection.Id() == id)
-        state.capability = kEnemyAiCapability;
-    if (state.capability == kEnemyAiCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 33 \n") == network::SendResult::Queued && connection.Id() == id)
-        state.capability = kCpResourcesCapability;
-    if (state.capability == kCpResourcesCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 34 \n") == network::SendResult::Queued && connection.Id() == id)
-        state.capability = kAtBonusCapability;
-    if (state.capability == kAtBonusCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 35 \n") == network::SendResult::Queued && connection.Id() == id)
-        state.capability = kWaveCapability;
-    if (state.capability == kWaveCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 36 \n") == network::SendResult::Queued && connection.Id() == id)
-        state.capability = kUnitFootprintCapability;
-    if (state.capability == kUnitFootprintCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 37 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kCentralControlCapability;
-    if(state.capability==kCentralControlCapability&&ReadyWorld(session)&&
-        SendCommand(connection,"TcCap 38 \n")==network::SendResult::Queued&&connection.Id()==id&&state.bindingEpoch==binding)
-        state.capability=kArcaneCapability;
-    if (state.capability == kArcaneCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 39 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kFullArcaneCapability;
-    if (state.capability == kFullArcaneCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 40 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kMultiStatusCapability;
-    if (state.capability == kMultiStatusCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 41 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kUnifiedAilmentCapability;
-    if (state.capability == kUnifiedAilmentCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 42 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kPresentationClockCapability;
-    if(state.capability==kPresentationClockCapability && ReadyWorld(session)
-        && SendCommand(connection,"TcCap 43 \n")==network::SendResult::Queued
-        && connection.Id()==id && state.bindingEpoch==binding)
-        state.capability=kExtendedAttributesCapability;
-    if(state.capability==kExtendedAttributesCapability && ReadyWorld(session)
-        && SendCommand(connection,"TcCap 44 \n")==network::SendResult::Queued
-        && connection.Id()==id && state.bindingEpoch==binding)
-        state.capability=kArcaneEquipmentCapability;
-    if (state.capability == kArcaneEquipmentCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 45 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kBossWarningCapability;
-    if (state.capability == kBossWarningCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 46 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kArcaneWearCapability;
-    if (state.capability == kArcaneWearCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 47 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kDistancePanelCapability;
-    if (state.capability == kDistancePanelCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 48 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kProfessionCraftCapability;
-    if (state.capability == kProfessionCraftCapability && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 49 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kProfessionCraftCapability2;
-    if (state.capability == kProfessionCraftCapability2 && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 50 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding)
-        state.capability = kProfessionCraftCapability3;
-    if (state.capability == kProfessionCraftCapability3 && ReadyWorld(session)
-        && SendCommand(connection, "TcCap 51 \n") == network::SendResult::Queued
-        && connection.Id() == id && state.bindingEpoch == binding) {
-        state.capability = kProfessionCraftCapability4;
-        // 前一帧若只来得及发送低版本请求，不能沿用那份没有职业资料的回执。
-        if (state.statusResistances.request != 0) InvalidateStatusResistances(session);
+    // 本项目服务端只要求先绑定版本 1，随后取已支持版本的最大值。保持 FIFO，
+    // 两个声明均成功入队且角色未切换后，才发送依赖高版本的只读请求。
+    for (const int version : {1, kProfessionCraftCapability4}) {
+        if (state.capability >= version) continue;
+        if (!ReadyWorld(session) ||
+            SendCommand(connection, std::format("TcCap {} \n", version)) != network::SendResult::Queued ||
+            connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = version;
     }
-    if(state.capability>=kUnifiedAilmentCapability && state.statusResistances.request==0)
+    const auto& stats = state.statusResistances;
+    if (!session.Tactical().Active() && (!stats.request || stats.dirty || stats.pending))
         (void)RequestStatusResistances(session);
-    if(state.capability>=kArcaneCapability&&ReadyWorld(session)&&!state.arcane.initialSyncSent&&arcane::Request(session,false))
-        state.arcane.initialSyncSent=true;
+    if (connection.Id() != id || state.bindingEpoch != binding) return;
+    if (ReadyWorld(session) && !state.arcane.initialSyncSent && arcane::Request(session, false))
+        state.arcane.initialSyncSent = true;
     arcane::ObserveTimeout(session);
 }
 

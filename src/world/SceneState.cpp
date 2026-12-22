@@ -8862,11 +8862,14 @@ std::int32_t HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& con
     parseCrypt(&connection.Owner().WorldScene().player->fp, 0x9u);
     parseCrypt(&connection.Owner().WorldScene().player->maxFp, 0x11u);
 
+    bool attributesChanged = false;
     std::uint32_t bit = 0x20u;
     for (std::int32_t index = 0; index < 8; ++index) {
         if ((flags & (bit | 1u)) != 0) {
-            connection.Owner().WorldScene().player->values78[index] =
-                network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+            auto& target = connection.Owner().WorldScene().player->values78[index];
+            const auto value = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+            attributesChanged |= target != value;
+            target = value;
             ++field;
         }
         bit <<= 1;
@@ -8886,11 +8889,14 @@ std::int32_t HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& con
     bit = 0x8000u;
     for (std::int32_t* const target : targets) {
         if ((flags & (bit | 1u)) != 0) {
-            *target = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+            const auto value = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+            attributesChanged |= *target != value;
+            *target = value;
             ++field;
         }
         bit <<= 1;
     }
+    if (attributesChanged) tactical::InvalidateStatusResistances(connection.Owner());
     const std::uint32_t tailGate = flags & 0x8000001u;
     if (tailGate != 0) {
         connection.Owner().WorldScene().player->valueFC =
@@ -8946,15 +8952,19 @@ void HandlePlayerSecondaryStatsReply_509BA0(cg::network::CgConnection& connectio
         &connection.Owner().WorldScene().player->valuesBC[4], &connection.Owner().WorldScene().player->valuesBC[5],
         &connection.Owner().WorldScene().player->value104, &connection.Owner().WorldScene().player->valueF4,
     }};
-    if((flags&0x7e1u)!=0)tactical::InvalidateStatusResistances(connection.Owner());
+    // 星盘只读同步也会重发整组人物数值。相同的抗性字段不应清掉刚收到的扩展属性。
+    bool resistanceChanged = false;
     std::uint32_t bit = 2;
     for (std::int32_t* const target : firstTargets) {
         if ((flags & (bit | 1u)) != 0) {
-            *target = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+            const auto value = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+            if ((bit & 0x7e0u) != 0 && *target != value) resistanceChanged = true;
+            *target = value;
             ++field;
         }
         bit <<= 1;
     }
+    if (resistanceChanged) tactical::InvalidateStatusResistances(connection.Owner());
     if ((flags & 0x2001u) != 0) {
         connection.Owner().WorldScene().player->value00 = static_cast<std::uint16_t>(
             network::ParseDelimitedInteger_52CFA0(payload, '|', field));
@@ -9487,6 +9497,22 @@ void HandlePetInventoryUpdatesReply_510150(cg::network::CgConnection& connection
     }
 }
 
+static void InvalidateCarriedPetStats(cg::network::CgConnection& connection, int index, bool replacing)
+{
+    auto& session = connection.Owner();
+    if (replacing) {
+        // 完整下发或清空可能代表同一槽换了宠物，绝不沿用上一只的缓存。
+        auto& stats = session.TacticalProtocol().statusResistances;
+        const auto slot = static_cast<std::size_t>(index + 1);
+        stats.subjects[slot].reset();
+        stats.attributes[slot].reset();
+        stats.distances[slot].reset();
+        stats.instantDeathKnown[slot] = false;
+        stats.attributeDownKnown[slot] = false;
+    }
+    tactical::InvalidateStatusResistances(session);
+}
+
 // 原函数：0x0050A6B0。
 void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, const std::int32_t index, const char* const payload)
 {
@@ -9496,7 +9522,7 @@ void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, co
     const auto flags = static_cast<std::uint32_t>(
         network::ParseDelimitedBase62_52D0D0(payload, '|', 1));
     PetRuntimeRecord& record = (*connection.Owner().WorldScene().petRecords)[index];
-    if(flags==0 || (flags&1u)!=0 || record.used==0)tactical::InvalidateStatusResistances(connection.Owner());
+    if (flags == 0 || (flags & 1u) || !record.used) InvalidateCarriedPetStats(connection, index, true);
     std::int32_t field = 2;
     if (flags == 0) {
         record.ClearRaw();
@@ -9599,7 +9625,8 @@ void HandlePetSecondaryStatsReply_50AC20(cg::network::CgConnection& connection, 
     const auto flags = static_cast<std::uint32_t>(
         network::ParseDelimitedBase62_52D0D0(payload, '|', 1));
     PetRuntimeRecord& record = (*connection.Owner().WorldScene().petRecords)[index];
-    if(flags==0 || (flags&0xfc01u)!=0 || record.used==0)tactical::InvalidateStatusResistances(connection.Owner());
+    if (flags == 0 || (flags & 0xfc01u) || !record.used)
+        InvalidateCarriedPetStats(connection, index, flags == 0 || (flags & 1u) || !record.used);
     if (flags == 0) {
         record.used = 0;
         record.name6AC.clear();
