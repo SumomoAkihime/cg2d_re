@@ -2,6 +2,7 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/ui/HitTest.hpp"
+#include "cg/ui/GamepadWindowFocus.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
@@ -3645,6 +3646,30 @@ static std::int32_t WindowShop_HandleInventory(WindowInstance& callbackWindow, c
     return consumed;
 }
 
+static WindowDragRect ShopConfirmationPanel()
+{
+    WindowDragRect panel{0, 35, 640, 383};
+    AdaptWindowPosition(panel.x, panel.y, panel.width, panel.height);
+    return panel;
+}
+
+static std::array<WindowDragRect, 2> ShopConfirmationButtons(const WindowDragRect& panel)
+{
+    const int y = panel.y - 35 + 381;
+    return {{{panel.x + 100, y, 66, 17}, {panel.x + 510, y, 66, 17}}};
+}
+
+std::optional<std::array<GamepadWindowPoint, 2>> ShopConfirmationFocus(const WindowInstance& window)
+{
+    const auto* confirm = window.FindElementById(WindowShopElementId::HandleConfirmation);
+    if (!confirm || confirm->visible != 1) return std::nullopt;
+    const auto [yes, no] = ShopConfirmationButtons(ShopConfirmationPanel());
+    return std::array<GamepadWindowPoint, 2>{{
+        {yes.x + yes.width / 2, yes.y + yes.height / 2},
+        {no.x + no.width / 2, no.y + no.height / 2}
+    }};
+}
+
 // 原函数：0x004BD100。
 static std::int32_t WindowShop_HandleConfirmation(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t unusedState)
 {
@@ -3654,16 +3679,20 @@ static std::int32_t WindowShop_HandleConfirmation(WindowInstance& callbackWindow
     if (!currentWindow) return 0;
     static_cast<void>(unusedState);
     // 原覆盖层矩形(0,35,640,383)接近原画布中心；独立适配，不使用商店窗口位置。
-    std::int32_t panelX = 0;
-    std::int32_t panelY = 35;
-    AdaptWindowPosition(panelX, panelY, 640, 383);
-    const std::int32_t offsetY = panelY - 35;
+    const auto panel = ShopConfirmationPanel();
+    const auto [accept, cancel] = ShopConfirmationButtons(panel);
+    const int panelX = panel.x;
+    const int offsetY = panel.y - 35;
     render::GraphicDescriptor16 descriptor {};
     const std::uint32_t color = 0xFFFFFFFFu;
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    const bool acceptHover = cg::ui::HitTestMouseRect_5049A0(*callbackWindow.ownerSession, panelX + 100, offsetY + 381, panelX + 166, offsetY + 398, -1) != 0;
-    const bool cancelHover = cg::ui::HitTestMouseRect_5049A0(*callbackWindow.ownerSession, panelX + 510, offsetY + 381, panelX + 576, offsetY + 398, -1) != 0;
+    const auto hit = [&](const WindowDragRect& button) {
+        return cg::ui::HitTestMouseRect_5049A0(*callbackWindow.ownerSession,
+            button.x, button.y, button.x + button.width, button.y + button.height, -1) != 0;
+    };
+    const bool acceptHover = hit(accept);
+    const bool cancelHover = hit(cancel);
     std::int32_t acceptImage = 245323;
     if (acceptHover) {
         acceptImage = 245325;
@@ -3697,8 +3726,8 @@ static std::int32_t WindowShop_HandleConfirmation(WindowInstance& callbackWindow
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 79, 320));
         }
     }
-    static_cast<void>(render::DrawGraphic3_520970(panelX + 100, offsetY + 381, 226, acceptImage, 0, 1, 0, &descriptor));
-    static_cast<void>(render::DrawGraphic3_520970(panelX + 510, offsetY + 381, 226, cancelImage, 0, 1, 0, &descriptor));
+    static_cast<void>(render::DrawGraphic3_520970(accept.x, accept.y, 226, acceptImage, 0, 1, 0, &descriptor));
+    static_cast<void>(render::DrawGraphic3_520970(cancel.x, cancel.y, 226, cancelImage, 0, 1, 0, &descriptor));
     std::wstring buffer;
     for (std::int32_t column = 0; column < 4; ++column) {
         const std::int32_t x = panelX + 18 + column * 152;
@@ -3739,7 +3768,7 @@ static std::int32_t WindowShop_HandleConfirmation(WindowInstance& callbackWindow
         }
     }
     cg::yobi::DrawNineGrid_49BE00(
-        245300, static_cast<std::int16_t>(panelX), static_cast<std::int16_t>(panelY), 640, 383, 226, -1,
+        245300, static_cast<std::int16_t>(panelX), static_cast<std::int16_t>(panel.y), 640, 383, 226, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
     static_cast<void>(render::ClearTextQueueTail_456D50(3));
     return 1;

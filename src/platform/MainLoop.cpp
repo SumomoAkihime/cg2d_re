@@ -1,6 +1,8 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/automation/ClientAutomation.hpp"
 #include "cg/platform/AutomationInput.hpp"
+#include "cg/platform/GamepadInput.hpp"
+#include "cg/ui/GamepadTextEntry.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "../scene/login/LoginStateDependencies.hpp"
@@ -218,6 +220,7 @@ static void AdvanceSessionFrame(session::ClientSession& session, const bool capt
     UpdateAudioAndSkipMciClose_52CD30(session, -1);
     world::Update(session);
     script::UpdateLuaScene(session);
+    if (isCurrent) ui::DrawGamepadTextEntry(session);
     if (isCurrent && wasMapScene && session.WorldScene().sceneType != 9) {
         world::detail::InvalidateMapPrefetch();
     }
@@ -356,6 +359,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
             std::format(L"MCP 本机管道无法开启，已关闭本实例自动化，Windows 错误码 {}。", error)));
     }
     const auto shutdown = [&automation] {
+        ShutdownGamepadInput();
         automation.Stop();
         static_cast<void>(ShutdownClient_457A40());
     };
@@ -401,6 +405,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
         }
         const bool paletteReady = render::PrepareSessionPalette(*current);
         const bool presentationReady = paletteReady && world::PrepareSessionBackground(*current);
+        UpdateGamepadInput(automation.HasInputFrame());
         for (auto& entry : host.Sessions()) {
             if (!entry.initialized) continue;
             const bool isCurrent = &entry.session == current;

@@ -95,6 +95,14 @@ struct ControlsState {
     int menuPointerX = -1, menuPointerY = -1;
     bool menuKeyboardFocus = false;
     int petPage = 0;
+    int gamepadAimCell = -1;
+    int gamepadAimUnit = -1;
+    int gamepadOptionSlot = -1;
+    int gamepadPointerX = -1, gamepadPointerY = -1;
+    bool gamepadPointerMode = false;
+    bool gamepadAimValid = false;
+    bool gamepadAimStarted = false;
+    bool gamepadQuickAim = false;
     std::vector<SkillMenuEntry> skillRows;
     int timelineScroll = 0;
     ControlBounds timeline;
@@ -107,6 +115,10 @@ struct ControlsState {
     int inspectCell = -1;
     ControlBounds returnToController;
     bool timelineExpanded = false;
+    int gamepadTimelineRow = -1; // 0 是当前行动，后续按 AT 顺序排列。
+    int gamepadEnemy = -1;
+    std::wstring gamepadNotice;
+    std::uint64_t gamepadNoticeUntil = 0;
     int timerSecond = 10;
     bool pointerCaptured = false;
     bool ready = false;
@@ -125,6 +137,16 @@ struct ControlsState {
 void UpdateControls(session::ClientSession& session, bool ready, int hoverCell);
 void DrawControls(session::ClientSession& session, const Snapshot& visual, const Snapshot& schedule);
 void ResetControls(session::ClientSession& session);
+bool HandleGamepadTacticalMenuKey(session::ClientSession& session, int key);
+bool HandleGamepadBattleNavigation(session::ClientSession& session, int dx, int dy,
+    int cycle, bool confirm, bool pointerMoved);
+bool GamepadBattleShouldersNavigate(session::ClientSession& session);
+
+enum class GamepadBattleShortcut { Timeline, Enemy, Character, Pet, ToggleCommands, ReturnToController };
+void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShortcut shortcut);
+void UseGamepadSkillSlot(session::ClientSession& session, int slot);
+bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, int cycle, bool dismiss);
+void EndGamepadInspection(session::ClientSession& session) noexcept;
 int TacticalPartyTop() noexcept;
 ControlBounds CommandToggleBounds() noexcept;
 ControlBounds ResetCameraBounds() noexcept;

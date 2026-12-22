@@ -1,5 +1,7 @@
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalBattleView.hpp"
+#include "cg/tactical/GamepadSkillBindings.hpp"
+#include "cg/platform/GamepadInput.hpp"
 #include "cg/tactical/StatusPresentation.hpp"
 
 #include "WindowRuntimeInternal.hpp"
@@ -25,6 +27,7 @@
 #include <bit>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <numbers>
 #include <string_view>
 #include <tuple>
@@ -745,6 +748,7 @@ int OptionWindow(Kind kind)
 
 void CloseOptionMenu(session::ClientSession& session, ControlsState& controls)
 {
+    controls.gamepadOptionSlot = -1;
     if (controls.optionMenu) {
         CloseWindow(session, OptionWindow(*controls.optionMenu));
         controls.optionMenu.reset();
@@ -882,6 +886,7 @@ bool Send(session::ClientSession& session, ControlsState& controls, ActionChoice
     if (session.Tactical().controls.get() == &controls) {
         if (UsesOption(choice.kind)) controls.retryMenu = choice.kind;
         controls.selection.reset();
+        controls.gamepadAimCell = controls.gamepadAimUnit = -1;
         controls.highlight = {};
         controls.ready = false;
         HideMenus(session, controls);
@@ -1128,7 +1133,7 @@ bool NativeWindowsObscure(session::ClientSession& session, int left, int top, in
 
 // 键盘跟随最前方的浮窗；鼠标返回只由指针命中的最前窗口处理。
 // 与 MergeWindowOrder 使用相同的层和置顶次序，不能把战斗菜单自身当作遮挡物。
-bool OtherPanelInFront(session::ClientSession& session, bool atPointer)
+bool OtherPanelInFront(session::ClientSession& session, bool atPointer, bool allowPartyInfo = false)
 {
     const auto& frame = session.UiFrame();
     const auto* mouse = frame.mouse.state.get();
@@ -1150,6 +1155,9 @@ bool OtherPanelInFront(session::ClientSession& session, bool atPointer)
             (panel->layer==first->layer && rank(panel->id)>rank(first->id))) first=panel;
     }
     if (!first) return false;
+    if (allowPartyInfo && (first->id == ui::WindowId_PetAttributes
+        || std::ranges::find(ui::detail::kPlayerInfoPages, first->id) != std::end(ui::detail::kPlayerInfoPages)))
+        return false;
     return first->id!=ui::WindowId_BattleCommand && first->id!=ui::WindowId_BattleItems &&
         first->id!=ui::WindowId_BattlePets && !ui::detail::IsTacticalSkillWindow(*first);
 }
@@ -1277,7 +1285,7 @@ std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, c
     const auto clear = [&](const ControlBounds& rect) {
         return !rect.Overlaps(cursor) && !subject.Overlaps(rect) && available(rect);
     };
-    if (!targeting) {
+    if (!targeting && controls.gamepadEnemy < 0) {
         if (fromParty) {
             const auto above = box(mouseX - width / 2, maxY);
             if (clear(above)) return above;
@@ -1338,7 +1346,8 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     if (!mouse || platform::gWindowWidth < 160) return;
     const int mouseX = mouse->mouseX.Peek();
     const int mouseY = mouse->mouseY.Peek();
-    if (NativeWindowsObscure(session,mouseX,mouseY,mouseX+1,mouseY+1)) return;
+    const bool inspecting = controls->gamepadEnemy >= 0;
+    if (!inspecting && NativeWindowsObscure(session,mouseX,mouseY,mouseX+1,mouseY+1)) return;
     const bool pinned = !controls->selection && previous.Contains(mouseX, mouseY);
     // 队伍栏悬停只高亮卡片。点击查看队友时仍可用战斗快照，场上单位按格子悬停。
     const auto* partyUnit = controls->inspectedAlly >= 0 && !controls->selection
@@ -1350,7 +1359,8 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         if (partyUnit->id == visual.owner ? std::ranges::any_of(ui::detail::kPlayerInfoPages, open)
                                         : open(ui::WindowId_PetAttributes)) return;
     }
-    const Unit* unit = partyUnit;
+    const Unit* unit = inspecting ? FindUnit(visual, controls->gamepadEnemy) : partyUnit;
+    if (inspecting && !unit) return;
     if (!unit && pinned) unit=FindUnit(visual,controls->statusUnit);
     if (!unit && ValidCell(controls->inspectCell)) {
         const auto found=std::ranges::find_if(visual.units,[&](const auto& member) {
@@ -1359,7 +1369,7 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         if (found!=visual.units.end()) unit=&*found;
     }
     if (!unit) return;
-    if (!partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
+    if (!inspecting && !partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
         !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->statusResistances &&
         (!unit->unifiedStatus || unit->effects.empty())) return;
     const auto statuses = OrderedStatuses(*unit);
@@ -1408,9 +1418,9 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     const int count = static_cast<int>(statuses.size());
     const int visible = std::min(count, controls->selection ? 3 : 5);
     const int maximumScroll = count - visible;
-    const bool scrollable = maximumScroll > 0 && !controls->selection;
+    const bool scrollable = maximumScroll > 0 && (inspecting || !controls->selection);
     if (controls->statusUnit != unit->id || !scrollable) controls->statusScroll = 0;
-    if (pinned && scrollable) {
+    if (!inspecting && pinned && scrollable) {
         const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
         controls->statusScroll += (wheel < 0) - (wheel > 0);
     }
@@ -1479,7 +1489,7 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     }
     if (maximumScroll) {
         const auto summary = scrollable
-            ? std::format(L"滚轮查看  {}–{} / {}", controls->statusScroll + 1, controls->statusScroll + visible, count)
+            ? std::format(L"{}  {}–{} / {}", inspecting ? L"上下查看" : L"滚轮查看", controls->statusScroll + 1, controls->statusScroll + visible, count)
             : std::format(L"另有 {} 个状态", maximumScroll);
         paperLabel(x + 9, y + height - 20, width - 18, summary, 4);
     }
@@ -1774,6 +1784,12 @@ void HoverOption(session::ClientSession& session, ActionChoice choice)
     auto* controls = session.Tactical().controls.get();
     if (!controls || controls->optionMenu != choice.kind || !ActionAvailable(session, choice)) return;
     controls->hoveredAction = choice;
+    if (controls->gamepadOptionSlot < 0) {
+        if (const auto* mouse = session.UiFrame().mouse.state.get()) {
+            controls->gamepadPointerX = mouse->mouseX.Peek();
+            controls->gamepadPointerY = mouse->mouseY.Peek();
+        }
+    }
     if (choice.kind == Kind::Pet) {
         const auto* pet = PetForSlot(session, choice.tech);
         if (pet && ValidCell(pet->cell)) {
@@ -1977,6 +1993,9 @@ bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, i
 static void SelectActionTarget(session::ClientSession& session, ControlsState& controls, ActionChoice choice)
 {
     controls.selection = choice;
+    controls.gamepadQuickAim = false;
+    controls.gamepadAimStarted = false;
+    controls.gamepadAimCell = controls.gamepadAimUnit = -1;
     HideMenus(session, controls);
 }
 
@@ -2071,8 +2090,10 @@ void ToggleOptionMenu(session::ClientSession& session, Kind kind)
 static void CancelTargetSelection(session::ClientSession& session, ControlsState& controls)
 {
     const auto kind = controls.selection->kind;
+    controls.gamepadAimCell = controls.gamepadAimUnit = -1;
     controls.selection.reset();
-    if (kind == Kind::Skill || kind == Kind::Interrupt) controls.skills = true;
+    if (!controls.gamepadQuickAim && (kind == Kind::Skill || kind == Kind::Interrupt)) controls.skills = true;
+    controls.gamepadQuickAim = false;
     if (kind == Kind::Item && OptionMenuAvailable(session, kind)) OpenOptionMenu(session, controls, kind);
 }
 
@@ -2142,6 +2163,406 @@ MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction act
     }
     }
     return Result::Unavailable;
+}
+
+namespace {
+
+template<class Position>
+int DirectionalFocus(const std::vector<int>& choices, int current, int dx, int dy, Position position)
+{
+    if ((!dx && !dy) || current < 0) return current;
+    const auto origin = position(current);
+    int best = current;
+    auto bestScore = std::tuple{std::numeric_limits<int>::max(), std::numeric_limits<int>::max(), best};
+    for (const int choice : choices) {
+        if (choice == current) continue;
+        const auto point = position(choice);
+        const int x = point.x - origin.x;
+        const int y = point.y - origin.y;
+        const int forward = x * dx + y * dy;
+        if (forward <= 0) continue;
+        const auto score = std::tuple{forward + 3 * std::abs(x * dy - y * dx), x * x + y * y, choice};
+        if (score < bestScore) {
+            bestScore = score;
+            best = choice;
+        }
+    }
+    return best;
+}
+
+bool GamepadUsesUnitAim(const Snapshot& state, const Unit& actor, ActionChoice choice)
+{
+    const auto aim = ReadSelection(state, actor, choice).aim;
+    return aim == Aim::Ally || aim == Aim::Enemy;
+}
+
+std::vector<int> GamepadOptions(session::ClientSession& session, session::ClientSession& source, Kind kind)
+{
+    std::vector<int> slots;
+    if (kind == Kind::Item) {
+        for (int slot = 8; slot < 28; ++slot) {
+            if (source.WorldScene().playerItems[slot].used != 0 && ItemForSlot(session, slot))
+                slots.push_back(slot);
+        }
+    } else if (const auto& pets = source.WorldScene().petRecords; pets) {
+        for (int slot = 0; slot < 5; ++slot) {
+            if ((*pets)[slot].used == 1 && PetForSlot(session, slot)) slots.push_back(slot);
+        }
+        if (PetForSlot(session, 255)) slots.push_back(255);
+    }
+    return slots;
+}
+
+void NavigateGamepadOptions(session::ClientSession& session, session::ClientSession& source,
+    ControlsState& controls, Kind kind, int dx, int dy, int cycle, bool confirm)
+{
+    const auto& state = *source.Tactical().latest;
+    const auto& bag = source.UiFrame().native.business;
+    const int page = state.bagPage.value_or(bag.bagCurrentPage);
+    if (cycle) {
+        if (kind == Kind::Item) {
+            const int pages = state.bagPages.value_or(bag.bagPageCount);
+            if (pages > 1 && SelectTacticalBagPage(session, (page + cycle + pages) % pages))
+                controls.gamepadOptionSlot = -1;
+        } else {
+            controls.petPage = 1 - controls.petPage;
+            controls.gamepadOptionSlot = -1;
+        }
+    }
+    const auto slots = GamepadOptions(session, source, kind);
+    const auto current = std::ranges::find(slots, controls.gamepadOptionSlot);
+    int focused = current == slots.end() ? -1 : *current;
+    if (focused < 0 && !slots.empty()) {
+        if (kind == Kind::Item) focused = slots.front();
+        else {
+            const auto firstOnPage = std::ranges::find_if(slots, [&](int slot) {
+                return slot == 255 || slot / 3 == controls.petPage;
+            });
+            if (firstOnPage != slots.end()) focused = *firstOnPage;
+            else if (dx || dy) focused = slots.front();
+        }
+    } else if (focused >= 0) {
+        if (kind == Kind::Item) {
+            focused = DirectionalFocus(slots, focused, dx, dy, [](int slot) {
+                return Point{(slot - 8) % 5, (slot - 8) / 5};
+            });
+        } else if (dx || dy) {
+            const auto n = static_cast<int>(slots.size());
+            const auto offset = static_cast<int>(current - slots.begin());
+            focused = slots[(offset + (dy ? dy : dx) + n) % n];
+        }
+    }
+    controls.gamepadOptionSlot = focused;
+    if (kind == Kind::Pet && focused >= 0 && focused < 5) controls.petPage = focused / 3;
+    if (!confirm || cycle) return;
+    if (kind == Kind::Item) {
+        if (const auto* item = ItemForSlot(session, focused)) {
+            ChooseAction(session, {kind, focused, item->key, page});
+            return;
+        }
+    } else if (const auto* pet = PetForSlot(session, focused)) {
+        ChooseAction(session, {kind, focused, pet->key});
+        return;
+    }
+    static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
+}
+
+void NavigateGamepadAim(session::ClientSession& session, const Snapshot& state, const Unit& actor,
+    ControlsState& controls, int dx, int dy, int cycle, bool confirm)
+{
+    const auto choice = *controls.selection;
+    int cell = controls.gamepadAimCell;
+    int preferred = -1;
+    const auto selection = ReadSelection(state, actor, choice);
+    if (selection.aim == Aim::Ally || selection.aim == Aim::Enemy) {
+        std::vector<int> candidates;
+        for (const auto& unit : state.units) {
+            if (!ValidCell(unit.cell) || (unit.enemy != actor.enemy) != (selection.aim == Aim::Enemy)
+                || !EligibleRecipient(unit, selection.revive)
+                || !SelectableSkillRecipient(selection.command, actor, unit)) continue;
+            Highlight preview;
+            if (UpdateHighlight(preview, state, actor, choice, unit.cell, unit.id) == unit.id)
+                candidates.push_back(unit.id);
+        }
+        std::ranges::sort(candidates, {}, [&](int id) {
+            const auto& unit = *FindUnit(state, id);
+            return std::pair{FootprintDistance(actor.cell, actor.size, unit.cell, unit.size), id};
+        });
+        const auto current = std::ranges::find(candidates, controls.gamepadAimUnit);
+        cell = -1;
+        if (!candidates.empty()) {
+            preferred = current == candidates.end() ? candidates.front() : *current;
+            if (cycle && current != candidates.end()) {
+                const auto size = static_cast<int>(candidates.size());
+                preferred = candidates[(static_cast<int>(current - candidates.begin()) + cycle + size) % size];
+            } else {
+                preferred = DirectionalFocus(candidates, preferred, dx, dy, [&](int id) {
+                    const auto point = Grid(FindUnit(state, id)->cell);
+                    return Point{point.x + point.y, point.y - point.x};
+                });
+            }
+            cell = FindUnit(state, preferred)->cell;
+        }
+    } else {
+        const auto prior = Grid(ValidCell(cell) ? cell : actor.cell);
+        // 屏幕右上和右下分别是棋盘的 +X 和 +Y。每个方向都走一条菱形边。
+        const int x = std::clamp(prior.x + dx, 0, kBoardWidth - 1);
+        const int y = std::clamp(prior.y + dy, 0, kBoardWidth - 1);
+        cell = y * kBoardWidth + x;
+    }
+    controls.gamepadAimStarted = true;
+    controls.gamepadAimCell = cell;
+    controls.gamepadAimUnit = preferred;
+    if (!confirm) return;
+    Highlight preview;
+    const int target = UpdateHighlight(preview, state, actor, choice, cell, preferred);
+    if (target >= 0 && Send(session, controls, choice, target)) return;
+    static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
+}
+
+} // namespace
+
+namespace {
+
+constexpr std::array<std::wstring_view, 4> kSkillSlotNames{L"A", L"B", L"X", L"Y"};
+
+void GamepadNotice(ControlsState& controls, std::wstring text)
+{
+    controls.gamepadNotice = std::move(text);
+    controls.gamepadNoticeUntil = platform::ReadTickCount64() + 1700;
+}
+
+int InspectEnemy(const Snapshot& state, int current, int step)
+{
+    std::vector<int> enemies;
+    for (const auto& unit : state.units) {
+        if (unit.enemy && !unit.escaped && unit.hp > 0 && ValidCell(unit.cell)) enemies.push_back(unit.id);
+    }
+    if (enemies.empty()) return -1;
+    std::ranges::sort(enemies);
+    const auto it = std::ranges::find(enemies, current);
+    if (it == enemies.end()) return enemies.front();
+    const int count = static_cast<int>(enemies.size());
+    return enemies[(static_cast<int>(it - enemies.begin()) + step + count) % count];
+}
+
+std::wstring GamepadSkillName(session::ClientSession& source, const Unit& actor, ActionChoice choice)
+{
+    const auto name = ui::detail::TacticalSkillRowName(source, actor, {choice});
+    if (name.empty()) return L"未习得";
+    return name.starts_with(L"专属 · ") ? name.substr(5) : name;
+}
+
+} // namespace
+
+void EndGamepadInspection(session::ClientSession& session) noexcept
+{
+    auto* controls = session.Tactical().controls.get();
+    if (!controls || (controls->gamepadTimelineRow < 0 && controls->gamepadEnemy < 0)) return;
+    if (controls->gamepadEnemy >= 0) {
+        controls->statusDetail = {};
+        controls->statusScroll = 0;
+        controls->statusUnit = -1;
+    }
+    controls->gamepadTimelineRow = controls->gamepadEnemy = -1;
+}
+
+bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, int cycle, bool dismiss)
+{
+    auto& battle = session.Tactical();
+    auto* controls = battle.controls.get();
+    if (!controls || (controls->gamepadTimelineRow < 0 && controls->gamepadEnemy < 0)) return false;
+    if (dismiss || !battle.latest || battle.ending || OtherPanelInFront(session, false)) {
+        EndGamepadInspection(session);
+    } else if (controls->gamepadTimelineRow >= 0) {
+        auto& row = controls->gamepadTimelineRow;
+        row = std::max(0, row + (dy ? dy : cycle));
+    } else if (dx || cycle) {
+        controls->gamepadEnemy = InspectEnemy(*battle.latest, controls->gamepadEnemy, dx ? dx : cycle);
+        controls->statusScroll = 0;
+    } else if (dy) {
+        controls->statusScroll = std::max(0, controls->statusScroll + dy);
+    }
+    return true;
+}
+
+void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShortcut shortcut)
+{
+    auto& battle = session.Tactical();
+    if (!battle.latest || !battle.controls || battle.ending || !battle.view
+        || battle.view->stage != ViewState::Stage::Playing) return;
+    auto& controls = *battle.controls;
+    const auto& state = *battle.latest;
+    using Shortcut = GamepadBattleShortcut;
+    const bool close = (shortcut == Shortcut::Timeline && controls.gamepadTimelineRow >= 0)
+        || (shortcut == Shortcut::Enemy && controls.gamepadEnemy >= 0);
+    EndGamepadInspection(session);
+    controls.gamepadNoticeUntil = 0;
+    if (close) return;
+    // 旁观会话没有 CommandSession，也必须能够回到主控。
+    if (shortcut == Shortcut::ReturnToController) {
+        if (!RequestReturnToController(session)) GamepadNotice(controls, L"当前无需返回主控");
+        return;
+    }
+    const bool party = shortcut == Shortcut::Character || shortcut == Shortcut::Pet;
+    if (state.opening || OtherPanelInFront(session, false, party)) {
+        GamepadNotice(controls, L"请先关闭前方窗口或等待战斗开始");
+        return;
+    }
+    if (shortcut == Shortcut::ToggleCommands) {
+        if (controls.ShowCommandToggle() && CommandFrameReady(session))
+            controls.commandsCollapsed = !controls.commandsCollapsed;
+        else GamepadNotice(controls, L"请在指令菜单操作");
+        return;
+    }
+    if (shortcut == Shortcut::Timeline) {
+        controls.gamepadTimelineRow = 0;
+        controls.timelineScroll = 0;
+        return;
+    }
+    if (shortcut == Shortcut::Enemy) {
+        controls.inspectedAlly = -1;
+        controls.gamepadEnemy = InspectEnemy(state, controls.gamepadAimUnit, 0);
+        if (controls.gamepadEnemy < 0) GamepadNotice(controls, L"当前没有可查看的敌人");
+        return;
+    }
+    if (controls.selection) {
+        GamepadNotice(controls, L"请先取消目标选择");
+        return;
+    }
+    const bool pet = shortcut == Shortcut::Pet;
+    const auto member = std::ranges::find_if(state.units, [&](const Unit& unit) {
+        return IsPartyUnit(unit) && unit.owner == state.owner && (unit.id != unit.owner) == pet;
+    });
+    if (member != state.units.end()) InspectPartyMember(session, controls, state, *member);
+    else GamepadNotice(controls, pet ? L"当前没有出战宠物" : L"当前没有出战角色");
+}
+
+void UseGamepadSkillSlot(session::ClientSession& session, int slot)
+{
+    auto* controls = session.Tactical().controls.get();
+    if (!controls || slot < 0 || slot >= static_cast<int>(kSkillSlotNames.size())) return;
+    if (controls->gamepadTimelineRow >= 0 || controls->gamepadEnemy >= 0) {
+        GamepadNotice(*controls, L"请先按 B 退出查看");
+        return;
+    }
+    auto* source = CommandSession(session);
+    const auto* actor = CommandUnit(session);
+    if (!source || !actor || OtherPanelInFront(session, false) || controls->selection || controls->optionMenu
+        || (!controls->skills && !controls->ShowCommandToggle())) {
+        GamepadNotice(*controls, L"请在本回合的指令或技能菜单操作");
+        return;
+    }
+    const bool pet = actor->id != actor->owner;
+    const auto bound = ReadGamepadSkills(*source, pet)[slot];
+    const auto key = std::wstring(kSkillSlotNames[slot]);
+    if (controls->skills) {
+        const int index = controls->skillFocus;
+        if (index < 0 || index >= static_cast<int>(controls->skillRows.size())) {
+            GamepadNotice(*controls, L"请先选中技能");
+            return;
+        }
+        const auto& row = controls->skillRows[index];
+        const auto choice = row.choice;
+        if (row.group >= 0 || !GamepadSkillKind(choice.kind)) {
+            GamepadNotice(*controls, L"请选择具体战技或魔法等级");
+            return;
+        }
+        const bool clear = bound && bound->kind == choice.kind && bound->tech == choice.tech && bound->key == choice.key;
+        if (!SetGamepadSkill(*source, pet, slot, clear ? std::nullopt : std::optional{choice}))
+            GamepadNotice(*controls, L"无法保存快捷技能，请检查角色配置目录");
+        else GamepadNotice(*controls, key + (clear ? L"  已解除绑定" : L"  已绑定 " + GamepadSkillName(*source, *actor, choice)));
+        return;
+    }
+    if (!bound) {
+        GamepadNotice(*controls, key + L"  未绑定，请在战技或魔法中设置");
+        return;
+    }
+    if (bound->kind == Kind::Skill && (IsPausedDanceTech(bound->tech) || !FindSkill(*actor, bound->tech))) {
+        GamepadNotice(*controls, L"当前行动者无法使用该技能，请重新绑定");
+        return;
+    }
+    if (!ActionAvailable(session, *bound)) {
+        GamepadNotice(*controls, ActionUnavailableReason(session, *bound));
+        return;
+    }
+    controls->gamepadNoticeUntil = 0;
+    controls->menuKeyboardFocus = true;
+    controls->gamepadPointerMode = false;
+    ChooseAction(session, *bound);
+    if (auto* current = session.Tactical().controls.get(); current && current->selection)
+        current->gamepadQuickAim = true;
+}
+
+bool HandleGamepadTacticalMenuKey(session::ClientSession& session, int key)
+{
+    if (OtherPanelInFront(session, false) || !ui::detail::HandleTacticalMenuKey(session, key)) return false;
+    if (auto* controls = session.Tactical().controls.get()) controls->gamepadPointerMode = false;
+    return true;
+}
+
+bool GamepadBattleShouldersNavigate(session::ClientSession& session)
+{
+    auto* controls = session.Tactical().controls.get();
+    auto* source = CommandSession(session);
+    if (!controls || !source || OtherPanelInFront(session, false)) return false;
+    if (controls->optionMenu || controls->skills) return true;
+    const auto& state = *source->Tactical().latest;
+    if (controls->selection) return GamepadUsesUnitAim(state, *FindUnit(state, state.active), *controls->selection);
+    // 指令窗的肩键打开普通攻击选目标，确认仍由 A 提交。
+    return controls->commands;
+}
+
+bool HandleGamepadBattleNavigation(session::ClientSession& session, int dx, int dy,
+    int cycle, bool confirm, bool pointerMoved)
+{
+    auto* controls = session.Tactical().controls.get();
+    auto* source = CommandSession(session);
+    if (!controls || !source) return false;
+    if (pointerMoved) {
+        controls->gamepadPointerMode = true;
+        controls->gamepadAimCell = controls->gamepadAimUnit = controls->gamepadOptionSlot = -1;
+    }
+    if (OtherPanelInFront(session, false)) return false;
+    if (!controls->selection && !controls->optionMenu) {
+        if (controls->commands && cycle && CommandFrameReady(session)) {
+            const ActionChoice attack{Kind::Attack};
+            if (!ActionAvailable(session, attack)) return true;
+            SelectActionTarget(session, *controls, attack);
+            dx = dy = 0;
+            confirm = false;
+        } else {
+            if (!controls->skills || !cycle) return false;
+            const bool magic = controls->skillMenu == SkillMenu::Magic && controls->skillGroup < 0;
+            return HandleGamepadTacticalMenuKey(session, magic ? (cycle < 0 ? 0x25 : 0x27) : (cycle < 0 ? 0x21 : 0x22));
+        }
+    }
+    const auto& state = *source->Tactical().latest;
+    const auto& actor = *FindUnit(state, state.active);
+    if (!ValidCell(actor.cell)) return false;
+    if (dx || dy || cycle) controls->gamepadPointerMode = false;
+    if (controls->gamepadPointerMode) {
+        // A 也可使用摇杆指向的有效道具，沿用同一项 HoverOption 和回合校验。
+        const auto* mouse = session.UiFrame().mouse.state.get();
+        if (confirm && !pointerMoved && mouse && controls->optionMenu == Kind::Item && controls->hoveredAction
+            && mouse->mouseX.Peek() == controls->gamepadPointerX && mouse->mouseY.Peek() == controls->gamepadPointerY
+            && ActionAvailable(session, *controls->hoveredAction)) {
+            ChooseAction(session, *controls->hoveredAction);
+            return true;
+        }
+        return false;
+    }
+    const bool needsFocus = controls->menuKeyboardFocus && (controls->selection
+        ? !controls->gamepadAimStarted : controls->gamepadOptionSlot < 0);
+    if (dx || dy || cycle || confirm || needsFocus) {
+        if (const auto* mouse = session.UiFrame().mouse.state.get()) {
+            controls->gamepadPointerX = mouse->mouseX.Peek();
+            controls->gamepadPointerY = mouse->mouseY.Peek();
+        }
+        if (controls->selection) NavigateGamepadAim(session, state, actor, *controls, dx, dy, cycle, confirm);
+        else NavigateGamepadOptions(session, *source, *controls, *controls->optionMenu, dx, dy, cycle, confirm);
+    }
+    return true;
 }
 
 void ResetControls(session::ClientSession& session)
@@ -2223,6 +2644,12 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     if (mouse) {
         const int x = mouse->mouseX.Peek();
         const int y = mouse->mouseY.Peek();
+        if ((controls.gamepadAimCell >= 0 || controls.gamepadOptionSlot >= 0)
+            && (x != controls.gamepadPointerX || y != controls.gamepadPointerY
+                || (edges & platform::LegacyMouseEdge_LDown) != 0)) {
+            controls.gamepadAimCell = controls.gamepadAimUnit = controls.gamepadOptionSlot = -1;
+            controls.gamepadPointerMode = true;
+        }
         if (controls.returnToController.Contains(x, y) && platform::IsSessionInputTarget(session)
             && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
             && (edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured
@@ -2359,8 +2786,11 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             cardTarget = FindUnit(state, member->id);
         }
     }
+    const bool gamepadAim = ValidCell(controls.gamepadAimCell) && !OtherPanelInFront(session, false);
     const int target = UpdateHighlight(controls.highlight, state, *unit, choice,
-        cardTarget ? cardTarget->cell : hoverCell, cardTarget ? cardTarget->id : -1);
+        gamepadAim ? controls.gamepadAimCell : cardTarget ? cardTarget->cell : hoverCell,
+        gamepadAim ? controls.gamepadAimUnit : cardTarget ? cardTarget->id : -1);
+    controls.gamepadAimValid = gamepadAim && target >= 0;
     if (target >= 0 && (edges & platform::LegacyMouseEdge_LDown) != 0) {
         Send(session, controls, choice, target);
     }
@@ -2482,6 +2912,60 @@ bool IsTargeting(session::ClientSession& session)
     return controls && controls->selection.has_value() && CommandFrameReady(session);
 }
 
+static void DrawGamepadHints(session::ClientSession& session, const ControlsState& controls)
+{
+    const bool show = platform::GamepadBattleShortcutsVisible(session);
+    const bool notice = controls.gamepadNoticeUntil > platform::ReadTickCount64();
+    const bool enemy = controls.gamepadEnemy >= 0;
+    const bool timeline = controls.gamepadTimelineRow >= 0;
+    if (!show && !notice && !enemy && !timeline) return;
+
+    const std::wstring_view help = notice ? std::wstring_view(controls.gamepadNotice)
+        : enemy ? L"敌情    左右或 LB / RB 切换    上下查看状态    B 返回"
+        : timeline ? L"AT 顺序    上下选择    B 返回"
+        : controls.skills ? L"按住 View + A / B / X / Y 绑定当前技能，再按同一组合解除"
+        : L"在战技或魔法列表中绑定快捷技能，选目标后按 A 确认";
+    const int width = std::min(platform::gWindowWidth - 16, show ? 524 : render::TextMeasure(help, 12) + 36);
+    const int height = show ? 79 : 26;
+    const int x = (platform::gWindowWidth - width) / 2;
+    const int y = TacticalPartyTop() - height - (controls.selection ? 34 : 10);
+    if (width < 100 || y < 0) return;
+
+    render::ClearTextQueueTail_456D50(5);
+    const auto first = render::gGraphicQueue.count;
+    const auto text = [&](int left, int top, int span, std::wstring_view line, int color = 0x80) {
+        const auto label = PartyName(std::wstring(line), span - 4);
+        const std::array<std::int32_t,4> clip{left, top, left + span, top + 16};
+        const int start = left + (span - render::TextMeasure(label, 12)) / 2;
+        render::DrawText2_456670(static_cast<std::int16_t>(start), static_cast<std::int16_t>(top), 5,
+            12, static_cast<std::int8_t>(color), label, 0, &clip);
+    };
+    Box(x, y, width, height, 0xFF61462Cu, 199);
+    Box(x + 1, y + 1, width - 2, height - 2, 0xFFF3D59Du);
+    Box(x + 2, y + 2, width - 4, height - 4, 0xFF244A52u, 201);
+    if (show) {
+        text(x, y + 6, width, L"View    ↑ AT    ↓ 敌情    ← 人物    → 宠物    LB 收放指令    RB 返回主控");
+        auto* source = CommandSession(session);
+        const auto* actor = CommandUnit(session);
+        const bool pet = actor && actor->id != actor->owner;
+        const auto slots = source && actor ? ReadGamepadSkills(*source, pet) : GamepadSkillSlots{};
+        const int span = (width - 54) / 4;
+        text(x + 3, y + 32, 42, actor ? (pet ? L"宠物" : L"人物") : L"等待");
+        for (int i = 0; i < 4; ++i) {
+            const int left = x + 46 + i * span;
+            Box(left, y + 25, span - 3, 26, 0xFFBD975Cu, 202);
+            Box(left + 1, y + 26, span - 5, 24, 0xFFF8E5C3u, 203);
+            Box(left + 3, y + 28, 20, 20, 0xFF336975u, 204);
+            text(left + 3, y + 32, 20, kSkillSlotNames[i]);
+            const auto name = slots[i] ? GamepadSkillName(*source, *actor, *slots[i]) : actor ? L"未绑定" : L"—";
+            text(left + 24, y + 32, span - 28, name, slots[i] ? 0x8C : 0xFB);
+        }
+    }
+    text(x, y + height - 19, width, help);
+    render::ClearTextQueueTail_456D50(5);
+    render::QueueWindowStackRange(first, render::gGraphicQueue.count, 0x0FFE);
+}
+
 void DrawControls(session::ClientSession& session, const Snapshot& visual, const Snapshot& schedule)
 {
     auto& battle = session.Tactical();
@@ -2515,7 +2999,8 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         const auto* menu=VisibleNativeWindow(session,id);
         if (menu && menu->x>detailLeft) detailWidth=std::min(detailWidth,menu->x-detailLeft-4);
     }
-    const bool expanded = controls && controls->timelineExpanded && detailWidth >= 56;
+    const bool browsing = controls && controls->gamepadTimelineRow >= 0;
+    const bool expanded = controls && (controls->timelineExpanded || browsing) && detailWidth >= 56;
     if (controls) {
         controls->timeline = {};
         controls->timelineDetail = {};
@@ -2525,11 +3010,13 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     const int mouseY = mouse ? mouse->mouseY.Peek() : -1;
     int y = kTimelineTop + kTimelineHeadingHeight;
     const auto drawNode = [&](const Unit& unit, std::uint64_t at, std::wstring_view phase, std::wstring_view badge,
-                              AtBonusKind bonus, bool acting) {
+                              AtBonusKind bonus, int ordinal) {
+        const bool acting = ordinal == 0;
+        const bool selected = browsing && controls->gamepadTimelineRow == ordinal;
         const int height = layout.timelineRowHeight;
         const int width = layout.timelineWidth;
-        const int edge = acting ? 3 : 1;
-        const auto frame = unit.enemy ? (acting ? 0xFFB66B58u : 0xFF9A6659u)
+        const int edge = acting || selected ? 3 : 1;
+        const auto frame = selected ? 0xFF25C57Du : unit.enemy ? (acting ? 0xFFB66B58u : 0xFF9A6659u)
                                       : (acting ? 0xFFB28C50u : 0xFF9A7848u);
         Box(kTimelineLeft, y, width, height - 1, frame, 199);
         Box(kTimelineLeft + edge, y + edge, width - edge * 2, height - 1 - edge * 2, 0xFFF8E5C3u);
@@ -2553,8 +3040,8 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
             && !NativeWindowsObscure(session, mouseX, mouseY, mouseX + 1, mouseY + 1);
         if (detailWidth >= 56 && (expanded || hovered)) {
             const int detailY = expanded ? y : std::clamp(y, kTimelineTop, std::max(kTimelineTop, bottom - height));
-            Box(detailLeft, detailY, detailWidth, height - 1, 0xFF9A7848u, 205);
-            Box(detailLeft + 1, detailY + 1, detailWidth - 2, height - 3, 0xFFF8E5C3u, 206);
+            Box(detailLeft, detailY, detailWidth, height - 1, selected ? 0xFF25C57Du : 0xFF9A7848u, 205);
+            Box(detailLeft + 1, detailY + 1, detailWidth - 2, height - 3, selected ? 0xFFE2F4D8u : 0xFFF8E5C3u, 206);
             auto shortName=DisplayName(unit);
             if (render::TextMeasure(shortName,12)>detailWidth-12) {
                 while(!shortName.empty() && render::TextMeasure(shortName,12)>detailWidth-24) shortName.pop_back();
@@ -2631,17 +3118,22 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
             badge = L"释";
         }
         const bool showAward = award && award->unit == current && (visual.action || current == atNode);
-        drawNode(*actor, visual.now, phase, badge, showAward ? award->kind : AtBonusKind::None, true);
+        drawNode(*actor, visual.now, phase, badge, showAward ? award->kind : AtBonusKind::None, 0);
     }
     if (!visual.opening && kTimelineTop + kTimelineHeadingHeight <= bottom) {
         const auto rows = Timeline(schedule, timing);
         const int visible = std::clamp((bottom - y) / layout.timelineRowHeight, 0, layout.forecastRows);
         const int size = static_cast<int>(rows.size());
+        if (browsing && visible > 0) {
+            auto& row = controls->gamepadTimelineRow;
+            row = std::min(row, size);
+            controls->timelineScroll = std::clamp(controls->timelineScroll, std::max(0, row - visible), std::max(0, row - 1));
+        }
         const int scroll = std::clamp(controls ? controls->timelineScroll : 0, 0, std::max(0, size - visible));
         const int end = std::min(size, scroll + visible);
         for (int index = scroll; index < end; ++index) {
             const auto& entry = rows[index];
-            drawNode(*entry.unit, entry.at, entry.mark, entry.badge, entry.bonus, false);
+            drawNode(*entry.unit, entry.at, entry.mark, entry.badge, entry.bonus, index + 1);
         }
         if (controls) {
             controls->timelineScroll = scroll;
@@ -2760,6 +3252,11 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     hint = (item->diameter == 3 ? L"群体施药 · 射程 5 格 · 目标与上下左右" : L"远程施药 · 射程 5 格")
                         + (target ? L" · " + DisplayName(*target) : std::wstring(L" · 选择存活友军或自己"));
             }
+            if (ValidCell(controls->gamepadAimCell) && !OtherPanelInFront(session, false)) {
+                hint += highlight.ground || controls->selection->kind == Kind::Move
+                    ? L" · 方向选格 / A 确认 / B 返回"
+                    : L" · LB/RB 切换目标 / A 确认 / B 返回";
+            }
             const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16,render::TextMeasure(hint,12)+20);
             if (hintWidth>20) {
                 const int left=timelineRight+8;
@@ -2803,6 +3300,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         warningTop += 17;
     }
     DrawBossWarning(session, visual, x, warningTop, bottom);
+    if (controls) DrawGamepadHints(session, *controls);
 }
 
 } // namespace cg::tactical

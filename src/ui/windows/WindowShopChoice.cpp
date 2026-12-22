@@ -3,9 +3,12 @@
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/ui/HitTest.hpp"
+#include "cg/ui/GamepadWindowFocus.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
+
+#include <algorithm>
 
 namespace cg::ui {
 
@@ -265,6 +268,30 @@ static void WindowShopChoice_Release(WindowInstance& releasedWindow)
     }
 }
 
+static WindowDragRect ShopChoiceRow(const WindowInstance& window, const WindowElement& element, int index)
+{
+    return {window.x + element.x, window.y + element.y + index * 14, element.width, 12};
+}
+
+std::optional<GamepadWindowPoint> MoveShopChoiceFocus(const WindowInstance& window, int cursorY, int step)
+{
+    if (!step) return std::nullopt;
+    const auto* element = window.FindElementById(WindowShopChoiceElementId::SelectRow);
+    const int count = window.ownerSession->UiFrame().native.shopChoice.dialog.choiceCount;
+    if (!element || element->visible != 1 || count <= 0) return std::nullopt;
+
+    int selected = step > 0 ? 0 : count - 1;
+    for (int index = 0; index < count; ++index) {
+        const auto row = ShopChoiceRow(window, *element, index);
+        if (cursorY >= row.y && cursorY < row.y + 14) {
+            selected = std::clamp(index + step, 0, count - 1);
+            break;
+        }
+    }
+    const auto row = ShopChoiceRow(window, *element, selected);
+    return GamepadWindowPoint{row.x + row.width / 2, row.y + row.height / 2};
+}
+
 // 原函数：0x0049FFA0。
 static std::int32_t WindowShopChoice_SelectRow(WindowInstance& callbackWindow, const ElementId, const std::int32_t state)
 {
@@ -281,9 +308,10 @@ static std::int32_t WindowShopChoice_SelectRow(WindowInstance& callbackWindow, c
         auto* const selectRowElement = window->FindElementById(WindowShopChoiceElementId::SelectRow);
         if (selectRowElement) {
             const auto& element = (*selectRowElement);
-            const auto x = static_cast<std::int16_t>(window->x + element.x);
-            const auto y = static_cast<std::int16_t>(window->y + element.y + index * 14);
-            if (cg::ui::HitTestMouseRect_5049A0(*callbackWindow.ownerSession, x, y, x + element.width, y + 12, -1) == 0) {
+            const auto row = ShopChoiceRow(*window, element, index);
+            const auto x = static_cast<std::int16_t>(row.x);
+            const auto y = static_cast<std::int16_t>(row.y);
+            if (cg::ui::HitTestMouseRect_5049A0(*callbackWindow.ownerSession, x, y, x + row.width, y + row.height, -1) == 0) {
                 continue;
             }
             auto* const selectRowElement2 = currentWindow->FindElementById(WindowShopChoiceElementId::SelectRow);

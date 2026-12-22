@@ -332,6 +332,7 @@ static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std:
     const int page = source->UiFrame().native.business.bagCurrentPage;
     const bool hover = (events & MouseFlag_Hover) != 0;
     const bool doubleClick = (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDblClick) != 0;
+    const auto& controls = *session.Tactical().controls;
     render::GraphicDescriptor16 graphic {};
     graphic.mixFlags = render::GraphicMixFlag_OriginalPalette;
     std::wstring count;
@@ -343,15 +344,18 @@ static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std:
         const int left = window.x + element->x + 15 + 50 * (position % 5);
         const int top = window.y + element->y + 48 + 50 * (position / 5);
         const auto* option = tactical::ItemForSlot(session, slot);
-        if (hover && HitTestMouseRect_5049A0(session, left, top, left + 48, top + 48, -1) != 0) {
-            frame.native.inventory.battleHover = slot;
+        const bool pointerHover = controls.gamepadOptionSlot < 0 && hover
+            && HitTestMouseRect_5049A0(session, left, top, left + 48, top + 48, -1) != 0;
+        const bool padFocus = controls.gamepadOptionSlot == slot && option;
+        if (pointerHover || padFocus) {
+            if (pointerHover) frame.native.inventory.battleHover = slot;
             render::DrawGraphicHover(static_cast<std::uint16_t>(left), static_cast<std::uint16_t>(top),
                 static_cast<std::uint16_t>(left + 48), static_cast<std::uint16_t>(top + 48),
                 223, frame.hoverFramePaletteIndex, 0);
             if (option) {
                 const tactical::ActionChoice choice{tactical::Kind::Item, slot, option->key, page};
                 tactical::HoverOption(session, choice);
-                if (doubleClick) selection = choice;
+                if (pointerHover && doubleClick) selection = choice;
             } else if (doubleClick) {
                 static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
             }
@@ -399,6 +403,7 @@ static std::int32_t WindowBattleItems_Draw(WindowInstance& callbackWindow, const
         const bool remote = option && option->type == tactical::ItemKind::Recovery && option->range == 5;
         const wchar_t* hint = battle.pendingBagPage ? L"正在同步背包页……"
             : remote && option->diameter == 3 ? L"群体施药 · 5 格 · 目标与上下左右"
+            : session.Tactical().controls->gamepadOptionSlot >= 0 ? L"A 使用 · LB/RB 翻页 · B 返回"
             : remote ? L"远程施药 · 射程 5 格 · 双击使用"
             : available ? L"双击可用道具，再选择目标" : L"本页没有可用道具";
         static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(callbackWindow.x + 26),
