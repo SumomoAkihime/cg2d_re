@@ -4721,15 +4721,30 @@ void DrawFloor(const ViewState& view, const Viewport& board, const Viewport& ful
     QueueCanvas(fullClient, 3, floor);
 }
 
-struct Wall {
-    int cell;
-    const resource::GraphicInfo* picture;
-    ViewPoint offset;
-};
-
-std::vector<Wall> FindWalls(const ViewState& view, std::bitset<kBoardCells>& covered)
+void PrepareTerrainObjects(TerrainSample& sample)
 {
-    std::vector<Wall> walls;
+    constexpr int first = TerrainSample::first;
+    constexpr int last = first + TerrainSample::size;
+    for (int y = first; y < last; ++y) {
+        for (int x = first; x < last; ++x) {
+            const int index = TerrainIndex(x, y);
+            const auto* graphic = TerrainGraphic(sample.objects[index]);
+            if (!graphic || graphic->w <= 0 || graphic->h <= 0) continue;
+            const auto anchor = TilePoint(static_cast<float>(x), static_cast<float>(y));
+            sample.objectSprites.push_back({
+                anchor + ViewPoint{static_cast<float>(graphic->x), static_cast<float>(graphic->y)},
+                {static_cast<float>(graphic->w), static_cast<float>(graphic->h)},
+                static_cast<int>(graphic->seqNo), anchor.y, BoardXY(x, y)
+            });
+        }
+    }
+}
+
+// These checks govern which obstacle outlines a sprite can replace. The object
+// layer renders separately, including decorative objects and scenery beyond the board.
+std::bitset<kBoardCells> FindObstacleCoverage(const ViewState& view)
+{
+    std::bitset<kBoardCells> covered;
     for (int cell = 0; cell < kBoardCells; ++cell) {
         const int x = cell % kBoardWidth;
         const int y = cell / kBoardWidth;
@@ -4774,10 +4789,9 @@ std::vector<Wall> FindWalls(const ViewState& view, std::bitset<kBoardCells>& cov
             })) {
             continue;
         }
-        walls.push_back({cell, info, offset});
         covered |= footprint;
     }
-    return walls;
+    return covered;
 }
 
 void AddRing(std::vector<CanvasShape>& shapes, ViewPoint center, float rx, float ry, std::uint32_t color,
@@ -5862,11 +5876,6 @@ bool PointerOnEmptyGround(const ViewState& view, const Viewport& board, int x, i
         if (pixel.Intersects(corner.x, corner.y, sprite->width * zoom, sprite->height * zoom)) return false;
     }
 
-    std::bitset<kBoardCells> covered;
-    for (const auto& wall : FindWalls(view, covered)) {
-        const auto corner = ScreenPoint(view, board, CellPoint(wall.cell) + wall.offset);
-        if (pixel.Intersects(corner.x, corner.y, wall.picture->w * view.zoom, wall.picture->h * view.zoom)) return false;
-    }
     return true;
 }
 
@@ -6148,8 +6157,8 @@ void DrawCraftTrack(const ViewState& view, const Viewport& board, const ActorPos
     BoardText(board, {center.x - render::TextMeasure(hint, 12) * 0.5f, static_cast<float>(board.bottom - 24)}, hint, 4);
 }
 
-void DrawActors(const ViewState& view, const Viewport& board, const std::vector<Wall>& walls, const Snapshot& shown,
-    std::uint64_t now)
+void DrawActors(const ViewState& view, const Viewport& board,
+    const Viewport& fullClient, const Snapshot& shown, std::uint64_t now)
 {
     const auto* atAward = PlayingAtAward(view, now);
     const auto* petFrame = view.playback && view.playback->focusReady && view.playback->pet && view.playback->elapsed >= view.playback->pet->changeAt
@@ -6201,7 +6210,7 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
     }
     struct DepthEntry {
         float depth;
-        const Wall* wall;
+        const TerrainObjectSprite* object;
         const ActorPose* actor;
         const ViewEffect* effect = nullptr;
     };
@@ -6216,9 +6225,13 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
     std::vector<CanvasShape> rings;
     std::vector<OcclusionTarget> keyActors;
     const auto* playback = view.playback ? &*view.playback : nullptr;
-    for (const auto& wall : walls) {
-        depth.push_back({CellPoint(wall.cell).y, &wall, nullptr});
+    depth.reserve(view.terrain.objectSprites.size() + actors.size());
+    for (const auto& object : view.terrain.objectSprites) {
+        const auto at = ScreenPoint(view, board, object.topLeft);
+        if (fullClient.Intersects(at.x, at.y, object.size.x * view.zoom, object.size.y * view.zoom))
+            depth.push_back({object.depth, &object, nullptr});
     }
+    const bool hasVisibleObjects = !depth.empty();
     for (const auto& actor : actors) {
         depth.push_back({actor.point.y, nullptr, &actor});
         const int id = actor.unit->id;
@@ -6231,8 +6244,10 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
                 return contact.unit == id && playback->elapsed >= contact.launch - kCameraLeadTime
                     && playback->elapsed <= contact.impact + PlaybackTicks(*playback, kFeedbackHoldMs);
             }));
-        if (!walls.empty() && actor.opacity > 0 && actor.scale > 0.0f && !actor.flightPosition
-            && (id == shown.active || actor.unit->owner == shown.owner || linkedToAction)) {
+        const auto at = ScreenPoint(view, board, actor.point);
+        const bool checkOcclusion = hasVisibleObjects
+            && (id == shown.active || actor.unit->owner == shown.owner || linkedToAction);
+        if (checkOcclusion && actor.opacity > 0 && actor.scale > 0.0f && !actor.flightPosition) {
             const auto sprite = ResolvePoseSprite(actor.unit->graphic, actor.direction, actor.pose, actor.elapsed,
                 actor.loop, actor.windup);
             if (sprite) {
@@ -6241,7 +6256,6 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
                 keyActors.push_back({minimum, maximum, actor.point, actor.point.y});
             }
         }
-        const auto at = ScreenPoint(view, board, actor.point);
         const auto* visible = FindUnit(shown, actor.unit->id);
         if (visible != nullptr && visible->hp > 0 && actor.opacity > 0 && actor.scale > 0.0f) {
             const auto color = actor.unit->id == shown.active ? 0xfff5d078u
@@ -6358,25 +6372,23 @@ void DrawActors(const ViewState& view, const Viewport& board, const std::vector<
     std::ranges::stable_sort(depth, std::greater<>{}, &DepthEntry::depth);
     for (const auto& entry : depth) {
         if (entry.effect) { drawSoraEffect(*entry.effect, 10); continue; }
-        if (entry.wall != nullptr) {
-            const auto& wall = *entry.wall;
-            const auto minimum = CellPoint(wall.cell) + wall.offset;
-            const auto p = ScreenPoint(view, board, minimum);
-            if (board.Intersects(p.x, p.y, wall.picture->w * view.zoom, wall.picture->h * view.zoom)) {
-                const auto maximum = minimum + ViewPoint{static_cast<float>(wall.picture->w), static_cast<float>(wall.picture->h)};
-                bool hidesActor = false;
-                for (auto& actor : keyActors) {
-                    if (entry.depth >= actor.depth && minimum.x < actor.maximum.x && maximum.x > actor.minimum.x
-                        && minimum.y < actor.maximum.y && maximum.y > actor.minimum.y) {
-                        actor.covered = true;
-                        hidesActor = true;
-                    }
+        if (entry.object != nullptr) {
+            const auto& object = *entry.object;
+            const auto minimum = object.topLeft;
+            const auto maximum = minimum + object.size;
+            bool hidesActor = false;
+            for (auto& actor : keyActors) {
+                if (entry.depth >= actor.depth && minimum.x < actor.maximum.x && maximum.x > actor.minimum.x
+                    && minimum.y < actor.maximum.y && maximum.y > actor.minimum.y) {
+                    actor.covered = true;
+                    hidesActor = true;
                 }
-                // 维持深度顺序，只调低遮住关键单位的实体图档不透明度。
-                const auto style = GraphicStyle(hidesActor ? 0x85ffffffu : 0xffffffffu);
-                static_cast<void>(render::DrawZoomedGraphic(p.x, p.y, view.zoom, 10,
-                    static_cast<int>(wall.picture->seqNo), style));
             }
+            // Match the ground tint outside the playable board, keeping the original depth order.
+            const auto rgb = object.insideBoard ? 0x00ffffffu : 0x00c4c4c4u;
+            const auto style = GraphicStyle((hidesActor ? 0x85000000u : 0xff000000u) | rgb);
+            const auto at = ScreenPoint(view, board, minimum);
+            static_cast<void>(render::DrawZoomedGraphic(at.x, at.y, view.zoom, 10, object.image, style));
             continue;
         }
         const auto& actor = *entry.actor;
@@ -7191,6 +7203,7 @@ bool DrawTacticalBattle(session::ClientSession& session)
         && (!battle.ending || view.nextTerrainRead == 0)) {
         ReadTacticalTerrain(session, *view.ground, view.terrain);
         PrepareFloorUnderlay(view.terrain);
+        PrepareTerrainObjects(view.terrain);
         view.nextTerrainRead = now + 1500u;
     }
     const Viewport fullClient {0, 0, platform::gWindowWidth, platform::gWindowHeight};
@@ -7200,14 +7213,13 @@ bool DrawTacticalBattle(session::ClientSession& session)
         static_cast<void>(cg::yobi::detail::DrawBattleTiledEffect_41E890(session,
             cg::yobi::detail::BattleTiledEffect_Water, 6));
     }
-    std::bitset<kBoardCells> covered;
-    const auto walls = FindWalls(view, covered);
+    const auto covered = FindObstacleCoverage(view);
     const auto adjusted = view.playback ? std::optional(RenderSnapshot(view)) : std::nullopt;
     const auto& shown = adjusted ? *adjusted : view.visual;
     DrawBoardMarks(session, view, board, shown, CurrentHighlight(session), covered, CommandFrameReady(session));
     DrawElementField(view, board, shown, now);
     DrawBarriers(view, board, shown);
-    DrawActors(view, board, walls, shown, now);
+    DrawActors(view, board, fullClient, shown, now);
     const auto& schedule = view.playback ? view.playback->after : shown;
     DrawControls(session, shown, schedule);
     if (view.stage == ViewState::Stage::RevealBoard) {
