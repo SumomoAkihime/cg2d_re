@@ -784,13 +784,58 @@ void HideMenus(session::ClientSession& session, ControlsState& controls)
     controls.commands = controls.skills = false;
 }
 
+void PlaceCommandMenu(session::ClientSession& session, ControlsState& controls, const Unit& actor,
+    ui::WindowInstance& window, int anchorX, int anchorY)
+{
+    const auto layout = CurrentCommandMenuLayout(session);
+    const auto& view = *session.Tactical().view;
+    const int minX = TimelineRight() + 6;
+    const int maxX = std::max(minX, platform::gWindowWidth - layout.width - 6);
+    const int maxY = std::max(0, TacticalPartyTop() - layout.height - 6);
+    const int top = std::clamp(anchorY - layout.anchorLift - layout.height / 2, std::min(40, maxY), maxY);
+    const int nameGap = (render::TextMeasure(actor.name, kBattleUnitNameFont) + 1) / 2 + 6;
+    const int gap = std::max({48, nameGap, static_cast<int>(std::lround(32.0f * actor.size * view.zoom)) + 24});
+    const int rightX = anchorX + gap, leftX = anchorX - gap - layout.width;
+    const auto place = [&](int x) {
+        x = std::clamp(x, minX, maxX);
+        return ControlBounds{x, top, x + layout.width, top + layout.height};
+    };
+    const auto right = place(rightX), left = place(leftX);
+    if (rightX > maxX || leftX < minX) {
+        // 靠近边缘时优先选择容得下整窗的一侧。
+        controls.commandsOnLeft = maxX - rightX < leftX - minX;
+    } else {
+        // 两侧都放得下时比较遮住的单位面积，给当前侧留出动画抖动余量。
+        const auto overlap = [](const ControlBounds& panel, const ControlBounds& unit) {
+            if (!panel.Overlaps(unit)) return 0;
+            return (std::min(panel.right, unit.right) - std::max(panel.left, unit.left))
+                * (std::min(panel.bottom, unit.bottom) - std::max(panel.top, unit.top));
+        };
+        int coveredRight = 0, coveredLeft = 0;
+        for (const auto& other : view.visual.units) {
+            if (other.id == actor.id || other.escaped || (other.enemy && other.hp <= 0 && !other.revivable)) continue;
+            const auto bounds = BattleUnitScreenBounds(session, other);
+            coveredRight += overlap(right, bounds);
+            coveredLeft += overlap(left, bounds);
+        }
+        constexpr int switchMargin = 256;
+        if (std::abs(coveredLeft - coveredRight) > switchMargin)
+            controls.commandsOnLeft = coveredLeft < coveredRight;
+    }
+    window.x = controls.commandsOnLeft ? left.left : right.left;
+    window.y = top;
+    window.width = layout.width;
+    window.height = layout.height;
+    controls.commandPointerY = std::clamp(anchorY - layout.anchorLift - top, 20, layout.height - 20);
+}
+
 void PositionMenus(session::ClientSession& session, ControlsState& controls, const Unit& unit)
 {
     const int width = platform::gWindowWidth;
     const int height = platform::gWindowHeight;
     const int bottom = TacticalPartyTop();
     const int timelineRight = TimelineRight();
-    // 主环只在一级指令出现；窗口矩形包含透明中心，阻止点击穿透。
+    // 一级指令窗跟随行动者，二级菜单与目标选择独占输入。
     if (controls.commandsCollapsed || controls.skills || controls.optionMenu) {
         CloseWindow(session, ui::WindowId_BattleCommand);
         controls.commands = false;
@@ -802,11 +847,7 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
                 ui::detail::OpenTacticalCommands(session, unit);
             }
             if (auto* command = VisibleNativeWindow(session, ui::WindowId_BattleCommand)) {
-                const auto layout = CurrentCommandMenuLayout(session);
-                command->width = layout.width;
-                command->height = layout.height;
-                command->x = anchorX - layout.width / 2;
-                command->y = anchorY - layout.anchorLift - layout.height / 2;
+                PlaceCommandMenu(session, controls, unit, *command, anchorX, anchorY);
             }
         } else {
             CloseWindow(session, ui::WindowId_BattleCommand);
@@ -815,7 +856,7 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
     }
     if (controls.optionMenu && !VisibleNativeWindow(session, OptionWindow(*controls.optionMenu)))
         controls.optionMenu.reset();
-    // 收起仅改变主环的可见性，不暂停回合的输入确认与倒计时。
+    // 收起仅改变指令窗的可见性，不暂停回合的输入确认与倒计时。
     if (controls.commands || controls.commandsCollapsed || controls.skills || controls.optionMenu)
         (void)AcknowledgeInputReady(session);
     if (!controls.skills) return;
@@ -1511,7 +1552,7 @@ void DrawTimer(session::ClientSession& session, ControlsState& controls)
         audio::PlaySe_52C450(session, 202, 320);
     }
     controls.timerSecond = seconds;
-    // 倒计时固定在右上角，避开角色、目标提示和指令环。
+    // 倒计时固定在右上角，避开角色、目标提示和指令窗。
     const int x = platform::gWindowWidth-83, y = 8;
     const auto label = std::to_wstring(seconds) + L" 秒";
     const int width = render::TextMeasure(label,12);
@@ -2337,12 +2378,21 @@ ControlBounds CommandToggleBounds() noexcept
     return {chat.x, chat.y - gap - chat.height, chat.x + chat.width, chat.y - gap};
 }
 
+ControlBounds ResetCameraBounds() noexcept
+{
+    const auto command = CommandToggleBounds();
+    constexpr int gap = 4;
+    const int height = ui::detail::WindowBottomBar_TacticalRect().height;
+    return {command.left, command.top - gap - height, command.right, command.top - gap};
+}
+
 static bool HudOverlaps(session::ClientSession& session, const ControlBounds& rect)
 {
     const auto* controls = session.Tactical().controls.get();
     const int timerLeft = platform::gWindowWidth - 83;
     return (controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
             || (controls->ShowCommandToggle() && CommandToggleBounds().Overlaps(rect))
+            || (!session.Tactical().ending && ResetCameraBounds().Overlaps(rect))
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
             || (!controls->selection && controls->statusDetail.Overlaps(rect))
             || controls->returnToController.Overlaps(rect)
@@ -2359,8 +2409,7 @@ bool ControlsBlockWheel(session::ClientSession& session, int x, int y)
 {
     const auto& controls = session.Tactical().controls;
     return (controls && controls->pointerCaptured) || ui::WindowRuntime_PointerDragBlocksMouse(session)
-        || HudOverlaps(session, {x, y, x + 1, y + 1})
-        || ui::WindowRuntime_TacticalHudObscures(session, x, y, x + 1, y + 1, true);
+        || ControlsObscure(session, x, y, x + 1, y + 1);
 }
 
 bool ControlsCover(session::ClientSession& session, int x, int y)
@@ -2460,7 +2509,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     const auto layout = ReadTacticalLayout();
     const int timelineRight = TimelineRight();
     const int detailLeft = timelineRight + 4;
-    // 小窗口的时间线详情停在指令环左缘。菜单可拖动，按实际位置而非固定宽度计算。
+    // 小窗口的时间线详情停在指令窗左缘。菜单可拖动，按实际位置而非固定宽度计算。
     int detailWidth=std::min(224,platform::gWindowWidth-detailLeft-8);
     for (const int id : {ui::WindowId_BattleCommand, ui::WindowId_Skill, ui::WindowId_BattlePets, ui::WindowId_BattleItems}) {
         const auto* menu=VisibleNativeWindow(session,id);

@@ -1,6 +1,7 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/platform/LegacyMouse.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
+#include "cg/tactical/TacticalBattleView.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/TextPendingQueue.hpp"
@@ -8,7 +9,7 @@
 #include "../WindowComponents.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "../WindowRuntimeInternal.hpp"
-#include "../NativeMenuSkin.hpp"
+#include "../ArcaneButtonSkin.hpp"
 #include "../../world/ChatHistory.hpp"
 
 #include <algorithm>
@@ -123,14 +124,9 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
             frame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
         }
         const bool pressed = inside && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left);
-        const bool down = pressed || selected;
-        const int shift = down ? 1 : 0;
         const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-        render::ClearTextQueueTail_456D50(3);
-        render::DrawText2_456670(static_cast<std::int16_t>(bounds.left + (width - render::TextMeasure(label,12))/2 + shift),
-            static_cast<std::int16_t>(bounds.top + (height - 12)/2 + shift), 3, 12, pressed ? 79 : 0, label, 0);
-        nativeMenuSkin::DrawDialogButton(bounds.left, bounds.top, width, down ? 243049 : inside ? 243050 : 243048);
-        render::ClearTextQueueTail_456D50(3);
+        detail::arcaneButtonSkin::DrawTextButton(bounds.left, bounds.top, width, height,
+            label, inside, selected, pressed);
     };
     const tactical::ControlBounds chat{rect.x, rect.y, rect.x + rect.width, rect.y + rect.height};
     if (acceptsMouse && chat.Contains(mouseX, mouseY)
@@ -138,10 +134,18 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
         WindowRuntime_ToggleTacticalChat(session);
     drawButton(chat, frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天", frame.tacticalHud.chatExpanded);
 
-    // 主环在战斗输入阶段切换，此处只负责与聊天按钮相同的原生三态绘制。
+    // 指令窗在战斗输入阶段切换，此处只负责与聊天按钮相同的原生三态绘制。
     const auto& controls = session.Tactical().controls;
     if (controls && controls->ShowCommandToggle() && tactical::CommandFrameReady(session)) {
         drawButton(tactical::CommandToggleBounds(), controls->commandsCollapsed ? L"展开指令" : L"收起指令", false);
+    }
+    // 选目标、播放动作时也能恢复视距，按钮位置不随指令窗显隐变化。
+    if (controls && !session.Tactical().ending) {
+        const auto reset = tactical::ResetCameraBounds();
+        if (acceptsMouse && reset.Contains(mouseX, mouseY)
+            && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown))
+            static_cast<void>(tactical::ResetTacticalCamera(session));
+        drawButton(reset, L"恢复视距", false);
     }
 }
 

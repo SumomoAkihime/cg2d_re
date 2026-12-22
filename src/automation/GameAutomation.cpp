@@ -1475,6 +1475,7 @@ Node Ui(session::ClientSession& session)
         tacticalUi["zoom"] = Number(view.zoom);
         tacticalUi["zoom_goal"] = Number(view.zoomGoal);
         tacticalUi["manual_camera"] = Boolean(view.manual);
+        tacticalUi["zoom_locked"] = Boolean(view.lockedZoom.has_value());
         tacticalUi["targeting"] = Boolean(view.targeting);
         tacticalUi["party_top"] = Integer(tactical::TacticalPartyTop());
         if (battle.controls) {

@@ -5,41 +5,30 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <numbers>
 
 namespace cg::tactical {
 
-// 主环所有尺寸共用一个缩放比例。普通视距保留原图尺寸，最远处仍留足点选面积。
+// 普通视距使用原尺寸的 133×208 面板和 12 像素指针。远景只压缩行距和图标，字图保持 1:1。
 struct CommandMenuLayout {
-    int width, height, buttonWidth, buttonHeight, fontSize, anchorLift;
-    int radiusX, radiusY, dialDiameter, iconSize;
+    static constexpr int rows = 6;
+    static constexpr int pointer = 12;
+    static constexpr int inset = 8;
+    int width, height, rowHeight, iconSize, anchorLift;
 
-    // 从右侧顺时针排列。共用取整后的偏移，避免奇数半径下对称按钮相差一像素。
-    std::array<int, 4> ButtonRect(int direction) const noexcept
+    std::array<int, 4> ButtonRect(int row, bool onLeft) const noexcept
     {
-        const int half = (radiusX + 1) / 2;
-        const int rise = static_cast<int>(std::lround(radiusY * std::numbers::sqrt3 / 2));
-        const std::array dx{radiusX, half, -half, -radiusX, -half, half};
-        const std::array dy{0, rise, rise, 0, -rise, -rise};
-        return {(width - buttonWidth) / 2 + dx[direction], (height - buttonHeight) / 2 + dy[direction],
-            buttonWidth, buttonHeight};
+        return {inset + (onLeft ? 0 : pointer), inset + row * rowHeight,
+            width - pointer - 2 * inset, rowHeight - 1};
     }
 };
 
 inline CommandMenuLayout ReadCommandMenuLayout(int width, int height, float relativeZoom) noexcept
 {
     const float scale = std::clamp(0.60f + 0.40f * relativeZoom, 0.76f, 1.0f);
-    const auto px = [scale](int value) { return static_cast<int>(std::lround(value * scale)); };
-    // 外框、按钮和盘面按偶数像素取整，左右、上下共用同一条中心线。
-    const auto even = [&](int value) { return 2 * px(value / 2); };
-    const auto layout = [&](int w, int h, int bw, int bh, int font, int lift) {
-        return CommandMenuLayout{even(w), even(h), even(bw), even(bh), px(font), px(lift),
-            px((w - bw) / 2 - 4), px((h - bh) / 2 - 12), even(w - bw + 12),
-            px(std::min(40, bw * 32 / 100))};
-    };
-    if (width >= 1500 && height >= 1000) return layout(540, 500, 152, 66, 26, 64);
-    if (width >= 1000 && height >= 700) return layout(440, 400, 120, 54, 20, 52);
-    return layout(320, 280, 100, 40, 16, 40);
+    const int lift = width >= 1500 && height >= 1000 ? 64 : width >= 1000 && height >= 700 ? 52 : 40;
+    const int pitch = std::max(28, static_cast<int>(std::lround(32 * scale)));
+    return {145 - 2 * (32 - pitch), CommandMenuLayout::rows * pitch + 2 * CommandMenuLayout::inset,
+        pitch, pitch - 8, static_cast<int>(std::lround(lift * scale))};
 }
 
 CommandMenuLayout CurrentCommandMenuLayout(session::ClientSession& session) noexcept;

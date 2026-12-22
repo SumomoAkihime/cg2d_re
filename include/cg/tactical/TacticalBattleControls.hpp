@@ -111,7 +111,9 @@ struct ControlsState {
     bool pointerCaptured = false;
     bool ready = false;
     bool commands = false;
-    bool commandsCollapsed = false; // 仅当前行动，和子菜单、选目标暂时隐藏主环分开。
+    bool commandsCollapsed = false; // 仅当前行动，和子菜单、选目标暂时隐藏指令窗分开。
+    bool commandsOnLeft = false; // 指令窗位于行动者左侧时，边框指针朝右。
+    int commandPointerY = 0; // 贴近上下边界时，指针沿侧边跟随行动者。
     bool skills = false;
 
     bool ShowCommandToggle() const noexcept
@@ -125,6 +127,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
 void ResetControls(session::ClientSession& session);
 int TacticalPartyTop() noexcept;
 ControlBounds CommandToggleBounds() noexcept;
+ControlBounds ResetCameraBounds() noexcept;
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom);
 bool ControlsCover(session::ClientSession& session, int x, int y);
 bool ControlsBlockWheel(session::ClientSession& session, int x, int y);

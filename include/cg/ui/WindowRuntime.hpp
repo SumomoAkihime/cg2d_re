@@ -193,7 +193,7 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session);
 bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowInstance& window,
     std::int32_t& left, std::int32_t& top, std::int32_t& right, std::int32_t& bottom) noexcept;
 bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
-    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom, bool forWheel = false) noexcept;
+    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept;
 // 原函数：0x00504120。
 std::int32_t WindowRuntime_Render(session::ClientSession& session); // 转生计时到期发送/清标志后，透传完整窗口更新返回。
 // 原函数：0x00472240。
