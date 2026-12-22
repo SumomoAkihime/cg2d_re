@@ -3636,8 +3636,10 @@ void IncludeUnitBounds(FramingPoint& point, const ViewState& view, const Snapsho
         const auto& play = *view.playback;
         includePose(play.direction, play.pose, std::max(0, play.impact - play.travel + play.poseOffset));
     }
-    point.right = std::max(point.right, static_cast<float>(render::TextMeasure(unit.name, 12)) - 10.0f + centerOffset.x);
-    point.below = std::max(point.below, (unit.pushImmune ? 42.0f : 28.0f) + centerOffset.y);
+    const auto name = MeasureBattleName(unit);
+    point.left = std::max(point.left, name.halfWidth + 8.0f - centerOffset.x);
+    point.right = std::max(point.right, name.halfWidth + 8.0f + centerOffset.x);
+    point.below = std::max(point.below, name.bottom + 6.0f + centerOffset.y);
 }
 
 std::optional<ViewPoint> FindFraming(session::ClientSession& session, const ViewState& view, const Viewport& board,
@@ -5005,11 +5007,12 @@ void AddArrow(std::vector<CanvasShape>& lines, ViewPoint start, ViewPoint end, s
     AddLine(lines, tip - side, end, color, 2);
 }
 
-void BoardText(const Viewport& board, ViewPoint point, std::wstring_view text, std::int8_t color)
+void BoardText(const Viewport& board, ViewPoint point, std::wstring_view text, std::int8_t color,
+    std::int8_t font = 12)
 {
     const std::array clip {board.left, board.top, board.right, board.bottom};
     static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(point.x),
-        static_cast<std::int16_t>(point.y), 0, 12, color, text, 0, &clip));
+        static_cast<std::int16_t>(point.y), 0, font, color, text, 0, &clip));
 }
 
 void DrawPushPreview(session::ClientSession& session, const ViewState& view, const Viewport& board,
@@ -5990,7 +5993,7 @@ void DrawImpactText(const Viewport& board, ViewPoint at, const ActorPose& actor,
 }
 
 void DrawStatusSummary(const Viewport& board, ViewPoint at, const Unit& unit,
-    std::uint64_t now)
+    std::uint64_t now, int statusOffset)
 {
     const auto statuses = OrderedStatuses(unit);
     const int visible = static_cast<int>((std::min)(statuses.size(), std::size_t{6}));
@@ -6006,7 +6009,7 @@ void DrawStatusSummary(const Viewport& board, ViewPoint at, const Unit& unit,
     const int height = rows * pitchY + (statuses.size() > 6 ? counterHeight + 4 : 0);
     const int left = std::clamp(static_cast<int>(at.x) - width / 2, board.left + 4,
         (std::max)(board.left + 4, board.right - width - 4));
-    const int top = std::clamp(static_cast<int>(at.y) + 28, board.top + 4,
+    const int top = std::clamp(static_cast<int>(at.y) + statusOffset, board.top + 4,
         (std::max)(board.top + 4, board.bottom - height - 4));
     const render::PngRectangle clip{board.left, board.top, board.right, board.bottom};
     for (int index = 0; index < visible; ++index) {
@@ -6039,6 +6042,76 @@ void DrawStatusSummary(const Viewport& board, ViewPoint at, const Unit& unit,
         static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(left + 4),
             static_cast<std::int16_t>(top + rows * pitchY), 0, static_cast<std::int8_t>(font), 4,
             L"+" + std::to_wstring(statuses.size() - visible), 0, &clip));
+}
+
+struct BattleNameTag {
+    ViewPoint foot;
+    const Unit* unit;
+    const Unit* visible;
+    bool marked;
+};
+
+void DrawBattleNames(const Viewport& board, std::vector<BattleNameTag>& labels, std::uint64_t now)
+{
+    // 远景下相邻格的纵向间距小于字高。沿脚点从上到下排，只有相撞的标签才换行。
+    std::ranges::sort(labels, [](const BattleNameTag& a, const BattleNameTag& b) {
+        return a.foot.y != b.foot.y ? a.foot.y < b.foot.y : a.unit->id < b.unit->id;
+    });
+    std::vector<ControlBounds> occupied;
+    occupied.reserve(labels.size());
+    for (const auto& entry : labels) {
+        const auto& unit = *entry.unit;
+        const auto name = MeasureBattleName(unit);
+        const int markWidth = entry.marked ? render::TextMeasure(L"点名", 12) + 6 : 0;
+        const int half = unit.pushImmune ? std::max(name.halfWidth, render::TextMeasure(L"免推", 12) / 2) : name.halfWidth;
+        const int x = static_cast<int>(entry.foot.x), y = static_cast<int>(entry.foot.y);
+        const ControlBounds base{x - half - markWidth - 2, y + name.top, x + half + 2, y + name.bottom};
+        if (base.right <= board.left || base.left >= board.right || base.bottom <= board.top || base.top >= board.bottom)
+            continue;
+        const auto place = [&](bool down) {
+            auto bounds = base;
+            // 每次跳过整块已占用的区域，直到找到能容纳名字和附加标识的位置。
+            for (;;) {
+                const auto hit = std::ranges::find_if(occupied, [&](const auto& used) { return used.Overlaps(bounds); });
+                if (hit == occupied.end()) return bounds;
+                const int shift = down ? hit->bottom - bounds.top : hit->top - bounds.bottom;
+                bounds.top += shift;
+                bounds.bottom += shift;
+            }
+        };
+        auto bounds = place(true);
+        if (bounds.bottom > board.bottom && bounds.top != base.top) bounds = place(false);
+        occupied.push_back(bounds);
+        const ViewPoint at{entry.foot.x, entry.foot.y + (bounds.top - base.top)};
+        const ViewPoint nameAt{at.x - name.halfWidth, at.y + name.top};
+        if (entry.marked) BoardText(board, {nameAt.x - markWidth, nameAt.y}, L"点名", 4);
+        BoardText(board, nameAt, unit.name,
+            static_cast<std::int8_t>(unit.nameColor >= 0 ? unit.nameColor : (unit.enemy ? 7 : 0)),
+            kBattleUnitNameFont);
+        if (entry.visible->unifiedStatus) DrawStatusSummary(board, at, *entry.visible, now, name.bottom + 2);
+        else if (!entry.visible->arcaneEffects.empty()) {
+            constexpr std::wstring_view names[] {L"冻结", L"封技", L"气绝", L"STR", L"DEF", L"ADF",
+                L"AGL", L"SPD", L"MOV", L"全伤盾", L"魔法屏障", L"封魔"};
+            std::wstring label;
+            for (const auto& effect : entry.visible->arcaneEffects) {
+                if (!label.empty()) label += L"　";
+                label += names[effect.kind];
+                if (effect.kind == 9) label += L"1次";
+                else if (effect.kind == 3 || effect.kind == 4 || effect.kind == 5 || effect.kind == 7) {
+                    label += L" " + std::to_wstring(effect.value) + L"%";
+                } else if (effect.kind == 6 || effect.kind == 8) {
+                    label += L" ";
+                    if (effect.value > 0) label += L"+";
+                    label += std::to_wstring(effect.value);
+                }
+                if (effect.turns > 0) label += L" " + std::to_wstring(effect.turns) + L"回";
+            }
+            BoardText(board, {at.x - 32, at.y + std::max(34, name.bottom + 2)}, label, 4);
+        }
+        if (unit.pushImmune) {
+            BoardText(board, {at.x - render::TextMeasure(L"免推", 12) * 0.5f, at.y + name.nextLine}, L"免推", 4);
+        }
+    }
 }
 
 void SampleCraftPose(ActorPose& actor, const craft::Playback& track, int time)
@@ -6243,6 +6316,8 @@ void DrawActors(const ViewState& view, const Viewport& board,
     std::vector<DepthEntry> depth;
     std::vector<CanvasShape> rings;
     std::vector<OcclusionTarget> keyActors;
+    std::vector<BattleNameTag> labels;
+    labels.reserve(actors.size());
     const auto* playback = view.playback ? &*view.playback : nullptr;
     depth.reserve(view.terrain.objectSprites.size() + actors.size());
     for (const auto& object : view.terrain.objectSprites) {
@@ -6303,39 +6378,14 @@ void DrawActors(const ViewState& view, const Viewport& board,
                 const float left = at.x - render::TextMeasure(mark, 12) * 0.5f;
                 BoardText(board, {left, at.y - 58.0f * view.zoom * actor.scale - 13}, mark, 4);
             }
-            if (std::ranges::any_of(shown.casts, [&](const Cast& cast) {
+            const bool marked = std::ranges::any_of(shown.casts, [&](const Cast& cast) {
                 return cast.target == id && BossWarningTarget(shown, cast) == visible;
-            })) {
-                AddRing(rings, at, 22.0f * view.zoom, 11.0f * view.zoom, 0xffff6656u, true);
-                BoardText(board, at + ViewPoint{-48, 8}, L"点名", 4);
-            }
-            BoardText(board, at + ViewPoint{-18, 8}, actor.unit->name,
-                static_cast<std::int8_t>(actor.unit->nameColor >= 0 ? actor.unit->nameColor : (actor.unit->enemy ? 7 : 0)));
-            if (visible->unifiedStatus) DrawStatusSummary(board,at,*visible,now);
-            else if (!visible->arcaneEffects.empty()) {
-                constexpr std::wstring_view names[] {L"冻结", L"封技", L"气绝", L"STR", L"DEF", L"ADF",
-                    L"AGL", L"SPD", L"MOV", L"全伤盾", L"魔法屏障", L"封魔"};
-                std::wstring label;
-                for (const auto& effect : visible->arcaneEffects) {
-                    if (!label.empty()) label += L"　";
-                    label += names[effect.kind];
-                    if (effect.kind == 9) label += L"1次";
-                    else if (effect.kind == 3 || effect.kind == 4 || effect.kind == 5 || effect.kind == 7) {
-                        label += L" " + std::to_wstring(effect.value) + L"%";
-                    } else if (effect.kind == 6 || effect.kind == 8) {
-                        label += L" ";
-                        if (effect.value > 0) label += L"+";
-                        label += std::to_wstring(effect.value);
-                    }
-                    if (effect.turns > 0) label += L" " + std::to_wstring(effect.turns) + L"回";
-                }
-                BoardText(board, at + ViewPoint{-32, 34}, label, 4);
-            }
-            if (actor.unit->pushImmune) {
-                BoardText(board, at + ViewPoint{8, 22}, L"免推", 4);
-            }
+            });
+            if (marked) AddRing(rings, at, 22.0f * view.zoom, 11.0f * view.zoom, 0xffff6656u, true);
+            labels.push_back({at, actor.unit, visible, marked});
         }
     }
+    DrawBattleNames(board, labels, now);
     QueueCanvas(board, 7, rings);
     float earthquakeOffset = 0.0f;
     if (!PresentationOptions().reducedMotion && view.playback && (view.playback->selfDestruct
