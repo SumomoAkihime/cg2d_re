@@ -9,6 +9,9 @@ namespace cg::tactical {
 namespace craft { struct Playback; }
 namespace sora { class NativePlayback; struct NativeInput; }
 
+// 与普通地图单位名称共用字体编号，未配置 14 号时由字体系统回退到 0 号。
+inline constexpr std::int8_t kBattleUnitNameFont = 14;
+
 struct ViewPoint {
     float x = 0.0f, y = 0.0f;
 };

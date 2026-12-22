@@ -148,16 +148,6 @@ Fonts:
     RasterHeight: 13
     Style: normal
     Weight: 700
-  - Id: 14
-    Family: "宋体"
-    Width: 6
-    Height: 12
-    FullWidth: 12
-    GlyphHeight: 12
-    RasterWidth: 0
-    RasterHeight: 12
-    Style: normal
-    Weight: 700
 
 # 战斗技能特效。Effects 留空时沿用原效果；启用示例时取消对应条目的整组注释，填写实际编号。
 # SkillId、TechId 均必填。每类只按原始 TechId 匹配，重复时取第一条，0 不是通配符。
