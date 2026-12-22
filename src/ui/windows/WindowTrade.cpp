@@ -1,3 +1,4 @@
+#include "cg/render/PngImage.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
@@ -1249,7 +1250,7 @@ static void WindowTrade_HandleOwnInventory(
         const render::GraphicDescriptor16* const mode =
             std::bit_cast<std::int8_t>(trade.itemMarks[slot]) > 0 || occupancy[slot] != 0
             ? &dimmed : descriptor;
-        static_cast<void>(cg::render::DrawGraphic(centerX, centerY, 223, item.imageNo, 0, mode));
+        static_cast<void>(cg::render::DrawItemIcon(item, centerX, centerY, 223, mode));
         const std::int32_t count = item.count;
         if (count > 0) {
             cg::text::FormatTo(buffer, L"{:3}", count);
@@ -1488,13 +1489,12 @@ static void WindowTrade_HandleOwnItemDrag(
         WindowDrag_Cancel(session);
     }
     static_cast<void>(platform::RequestCursorState_506DE0(session, 1, 0));
-    const std::int32_t imageNo =
-        session.WorldScene().playerItems[WindowTrade_ReadSelectedItem(session, sourceIndex)].imageNo;
+    const auto& item = session.WorldScene().playerItems[WindowTrade_ReadSelectedItem(session, sourceIndex)];
     const std::int32_t y =
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseY);
     const std::int32_t x =
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseX);
-    static_cast<void>(cg::render::DrawGraphic(x, y, 230, imageNo, 0, &descriptor));
+    static_cast<void>(cg::render::DrawItemIcon(item, x, y, 230, &descriptor));
 }
 
 // 原函数：0x004B2E00。
@@ -1718,8 +1718,7 @@ static void WindowTrade_HandleSelectedItem(
             static_cast<void>(cg::render::DrawGraphic(
                 centerX, centerY, 223, 23040, 0, nullptr));
         }
-        static_cast<void>(cg::render::DrawGraphic(
-            centerX, centerY, 223, item.imageNo, 0, descriptor));
+        static_cast<void>(cg::render::DrawItemIcon(item, centerX, centerY, 223, descriptor));
         const std::int32_t count = item.count;
         if (count > 0) {
             cg::text::FormatTo(buffer, L"{:3}", count);

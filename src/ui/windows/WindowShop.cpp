@@ -1,3 +1,4 @@
+#include "cg/render/PngImage.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
@@ -3587,7 +3588,7 @@ static std::int32_t WindowShop_HandleInventory(WindowInstance& callbackWindow, c
                         static_cast<std::uint16_t>(x + 22), static_cast<std::uint16_t>(y + 22),
                         223, 254, 0);
                 }
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &descriptor));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
                 const std::int32_t count = item.count;
                 if (count > 0) {
                     cg::text::FormatTo(buffer, L"{:3}", count);
@@ -3627,7 +3628,7 @@ static std::int32_t WindowShop_HandleInventory(WindowInstance& callbackWindow, c
                 if (allowed == 0) {
                     static_cast<void>(cg::render::DrawGraphic(x, y, 223, 23040, 0, nullptr));
                 }
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &descriptor));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
                 const std::int32_t count = item.count;
                 if (count > 0) {
                     cg::text::FormatTo(buffer, L"{:3}", count);

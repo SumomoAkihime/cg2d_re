@@ -1,3 +1,6 @@
+#include "cg/render/PngImage.hpp"
+#include <algorithm>
+#include <string_view>
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
@@ -990,9 +993,9 @@ static std::int32_t WindowBank_HandleOwnItems(WindowInstance& callbackWindow, co
                     static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
                     static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
                     223, 249, 0);
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &dimmed));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
             } else {
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, item.imageNo, 0, &descriptor));
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
             }
             const std::int32_t count = item.count;
             if (count > 0) {
@@ -1888,6 +1891,19 @@ std::int32_t WindowBank_ReceiveStorageData(session::ClientSession& session, cons
         input::UnescapeLegacyTextAndNotify_52D2F0(buffer);
         WindowItem_BuildStorageDescription(session, index, 0, buffer);
     };
+    // 26.11e 完整银行记录为 25 个基础字段、20 个技能和 6 个装备。
+    // 战棋端 XCNY v2 会裁成前 35 项。按实际报文分组，避免把下一只宠或金币读作技能。
+    constexpr int compactFields = 25 + 10;
+    constexpr int fullFields = 25 + world::kPetTechniqueSlotCount + 6;
+    const std::string_view body(text);
+    const int separators = static_cast<int>(std::count(body.begin(), body.end(), '|'));
+    const auto fits = [&](int fields) {
+        if (buffer[0] == 'A') return fields == 1 + 20 * 6 + 5 * compactFields;
+        if (buffer[0] == 'P') return fields > 0 && fields % (1 + compactFields) == 0;
+        return false;
+    };
+    const bool compact = fits(separators) || (body.ends_with('|') && fits(separators - 1));
+    const int petFieldCount = compact ? compactFields : fullFields;
     const auto readPet = [&](WindowStoragePet* const record, const std::int32_t field) {
         if (network::ExtractDelimitedField_52CED0(text, '|', field, 1023, buffer) != 0) {
             return;
@@ -1917,11 +1933,13 @@ std::int32_t WindowBank_ReceiveStorageData(session::ClientSession& session, cons
         for (std::int32_t value = 0; value < 12; ++value) {
             *lastFields[value] = network::ParseDelimitedInteger_52CFA0(text, '|', field + 13 + value);
         }
-        for (std::int32_t skill = 0; skill < world::kPetTechniqueSlotCount; ++skill) {
+        const int skillCount = compact ? 10 : world::kPetTechniqueSlotCount;
+        for (std::int32_t skill = 0; skill < skillCount; ++skill) {
             network::ExtractDelimitedField_52CED0(text, '|', field + 25 + skill, 1023, buffer);
             input::UnescapeLegacyTextAndNotify_52D2F0(buffer);
             record->techniques[skill].name = cg::text::FromGbkWide(std::strlen(buffer) > 24 ? "???" : buffer);
         }
+        if (compact) return;
         for (std::size_t slot = 0; slot < record->equipmentNames.size(); ++slot) {
             network::ExtractDelimitedField_52CED0(text, '|',
                 field + 25 + world::kPetTechniqueSlotCount + static_cast<std::int32_t>(slot), 1023, buffer);
@@ -1929,8 +1947,6 @@ std::int32_t WindowBank_ReceiveStorageData(session::ClientSession& session, cons
             record->equipmentNames[slot] = cg::text::FromGbkWide(std::strlen(buffer) > 28 ? "???" : buffer);
         }
     };
-    // 已确认银行格式：25个基本字段、20个技能名、6个装备名。
-    constexpr std::int32_t petFieldCount = 25 + world::kPetTechniqueSlotCount + 6;
     switch (buffer[0]) {
     case 'A': {
         storage.groups[0].items.fill({});
