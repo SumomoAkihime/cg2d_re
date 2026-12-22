@@ -16,7 +16,6 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/PngImage.hpp"
 #include "cg/render/TextPendingQueue.hpp"
-#include "cg/resource/GraphicInfo.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/text/Encoding.hpp"
@@ -37,6 +36,14 @@ constexpr int kTimelineLeft = 8;
 constexpr int kTimelineTop = 8;
 constexpr int kTimelineHeadingHeight = 22;
 
+constexpr int kPartyNameHeight = 18;
+constexpr int kPartyCardHeight = kPartyNameHeight + 30;
+constexpr int kPartyRowGap = 5;
+constexpr int kPartyColumnGap = 6;
+constexpr int kPartyTopPadding = 4;
+constexpr int kPartyBottomPadding = 8;
+constexpr int kPartyMinimumFooter = kPartyTopPadding + 2 * kPartyCardHeight + kPartyRowGap + kPartyBottomPadding;
+
 struct TacticalLayout {
     int footer;
     int timelineWidth;
@@ -49,7 +56,7 @@ TacticalLayout ReadTacticalLayout() noexcept
     const int height = platform::gWindowHeight;
     if (height >= 1080) return {124, 78, 56, 4};
     if (height >= 960) return {116, 70, 48, 4};
-    return {100, 64, 48, 3};
+    return {kPartyMinimumFooter, 64, 48, 3};
 }
 
 int TimelineRight()
@@ -967,96 +974,74 @@ void Meter(int x, int y, int width, std::wstring_view label, int value, int maxi
     };
     const int used = pixels(value);
     const int after = spend > 0 ? pixels(std::max(value, 0) - spend) : used;
-    const auto text = MeterReadout(label, value, maximum, width);
-    Label(x, y, width, text, static_cast<std::int8_t>(value > 0 ? 0xFB : 0xFC));
+    const bool narrow = width < 47;
+    const int valueY = y + (narrow ? 11 : 0);
+    const auto text = narrow ? MeterReadout(L"", value, -1, width) : MeterReadout(label, value, maximum, width);
+    if (narrow) Label(x, y, width, label, static_cast<std::int8_t>(0x8C));
+    Label(x, valueY, width, text, static_cast<std::int8_t>(value > 0 ? 0xFB : 0xFC));
     if (spend > 0) {
         const auto cost = L"-" + std::to_wstring(spend);
         const int costWidth = render::TextMeasure(cost, 12);
         if (render::TextMeasure(text, 12) + costWidth + 3 <= width)
-            Label(x + width - costWidth, y, costWidth, cost, static_cast<std::int8_t>(0x8D));
+            Label(x + width - costWidth, valueY, costWidth, cost, static_cast<std::int8_t>(0x8D));
     }
-    // 直接按屏幕像素画槽沿、高光和消耗预览，最少留一像素表示非零数值。
-    Box(x, y + 15, width, 6, 0xFF96734Au, 201);
-    Box(x + 1, y + 16, bar, 4, 0xFFD4BB8Fu, 202);
-    Box(x + 1, y + 16, after, 4, fill, 203);
-    Box(x + 1, y + 16, after, 1, light, 204);
-    Box(x + 1 + after, y + 16, used - after, 4, 0xFF99643Bu, 204);
-    Box(x, y + 21, width, 1, 0xFFFFF4D8u, 201);
+    const int top = y + (narrow ? 23 : 16);
+    constexpr int thickness = 5;
+    Box(x, top, width, thickness, 0xFF96734Au, 201);
+    Box(x + 1, top + 1, bar, thickness - 2, 0xFFD4BB8Fu, 202);
+    Box(x + 1, top + 1, after, thickness - 2, fill, 203);
+    Box(x + 1, top + 1, after, 1, light, 204);
+    Box(x + 1 + after, top + 1, used - after, thickness - 2, 0xFF99643Bu, 204);
 }
-
-struct PartyMember {
-    const Unit* owner;
-    const Unit* pet;
-};
-
-struct PartyLayout {
-    static constexpr int gap = 6, inset = 4, rowHeight = 40;
-    static constexpr int portraitWidth = 218, portraitHeight = 88;
-    static constexpr int pairWidth = 2 * portraitWidth + gap;
-    std::vector<PartyMember> members;
-    std::array<ControlBounds, 5> cards{};
-    bool portraits = false;
-
-    // 画面与治疗、复活和打开明细使用相同的分栏。肖像卡之间的空隙不属于任一成员。
-    const Unit* At(int x, int y) const
-    {
-        for (std::size_t i = 0; i < members.size(); ++i) {
-            const auto& card = cards[i];
-            if (!card.Contains(x, y)) continue;
-            const auto& member = members[i];
-            if (!member.pet) return member.owner;
-            if (!portraits) return y < card.top + inset + rowHeight ? member.owner : member.pet;
-            if (x < card.left + portraitWidth) return member.owner;
-            return x >= card.right - portraitWidth ? member.pet : nullptr;
-        }
-        return nullptr;
-    }
-};
 
 bool IsPartyUnit(const Unit& unit)
 {
     return !unit.enemy && !unit.escaped && (unit.hp != 0 || unit.graphic != 0 || unit.revivable);
 }
 
-PartyLayout ReadPartyLayout(const Snapshot& state)
+std::array<PartyCardTarget, 2 * kPartyColumns> ReadPartyLayout(const Snapshot& state)
 {
-    PartyLayout party;
-    for (const Unit& unit : state.units) {
-        if (!IsPartyUnit(unit) || unit.id != unit.owner) continue;
-        const auto pet = std::ranges::find_if(state.units, [&](const Unit& member) {
-            return IsPartyUnit(member) && member.id != unit.id && member.owner == unit.id;
+    std::array<PartyCardTarget, 2 * kPartyColumns> cards{};
+    std::vector<const Unit*> owners;
+    owners.reserve(kPartyColumns);
+    for (const auto& unit : state.units)
+        if (IsPartyUnit(unit) && unit.id == unit.owner) owners.push_back(&unit);
+    std::ranges::sort(owners, {}, &Unit::id);
+    const auto count = std::min(static_cast<int>(owners.size()), kPartyColumns);
+    if (count == 0) return cards;
+
+    constexpr int margin = 8;
+    const int right = ResetCameraBounds().left - margin;
+    const int width = std::min(224, (right - margin - (kPartyColumns - 1) * kPartyColumnGap) / kPartyColumns);
+    if (width <= 0) return cards;
+    const int span = count * width + (count - 1) * kPartyColumnGap;
+    const int left = std::min((platform::gWindowWidth - span) / 2, right - span);
+    const int petTop = TacticalPartyTop() + kPartyTopPadding;
+    const int ownerTop = petTop + kPartyCardHeight + kPartyRowGap;
+
+    for (int column = 0; column < count; ++column) {
+        const int x = left + column * (width + kPartyColumnGap);
+        const auto& owner = *owners[column];
+        cards[kPartyColumns + column] = {{x, ownerTop, x + width, ownerTop + kPartyCardHeight}, owner.id};
+        const auto pet = std::ranges::find_if(state.units, [&](const Unit& unit) {
+            return IsPartyUnit(unit) && unit.owner == owner.id && unit.id != owner.id;
         });
-        party.members.push_back({&unit, pet == state.units.end() ? nullptr : &*pet});
+        if (pet != state.units.end())
+            cards[column] = {{x, petTop, x + width, petTop + kPartyCardHeight}, pet->id};
     }
-    std::ranges::sort(party.members, {}, [](const PartyMember& member) { return member.owner->id; });
-    const int count = std::min(5, static_cast<int>(party.members.size()));
-    if (count == 0) return party;
-    party.members.resize(count);
-    const int width = platform::gWindowWidth;
-    const int top = TacticalPartyTop() + 4;
-    // 固定给右下两枚按钮留位，避免切换菜单时多人队伍栏来回跳动。
-    const auto toggle = CommandToggleBounds();
-    const int pets = static_cast<int>(std::ranges::count_if(party.members,
-        [](const PartyMember& member) { return member.pet != nullptr; }));
-    const int right = (top + PartyLayout::portraitHeight > toggle.top ? toggle.left : width) - 8;
-    const int fullSpan = (count + pets) * (PartyLayout::portraitWidth + PartyLayout::gap) - PartyLayout::gap;
-    party.portraits = fullSpan <= right - 8;
-    const int compactWidth = std::min(416, (right - 8 - (count - 1) * PartyLayout::gap) / count);
-    const int span = party.portraits ? fullSpan : compactWidth * count + (count - 1) * PartyLayout::gap;
-    int left = std::min((width - span) / 2, right - span);
-    for (int i = 0; i < count; ++i) {
-        const bool pet = party.members[i].pet != nullptr;
-        const int w = party.portraits ? (pet ? PartyLayout::pairWidth : PartyLayout::portraitWidth) : compactWidth;
-        const int h = party.portraits || pet ? PartyLayout::portraitHeight : PartyLayout::rowHeight + 2 * PartyLayout::inset;
-        party.cards[i] = {left, top, left + w, top + h};
-        left += w + PartyLayout::gap;
-    }
-    return party;
+    return cards;
 }
 
-const Unit* PartyCardRecipient(const Snapshot& state, int x, int y)
+const Unit* PartyCardRecipient(const std::array<PartyCardTarget, 2 * kPartyColumns>& cards,
+    const Snapshot& state, int x, int y)
 {
-    return ReadPartyLayout(state).At(x, y);
+    for (const auto& card : cards) {
+        if (card.unit >= 0 && card.bounds.Contains(x, y)) {
+            const auto* member = FindUnit(state, card.unit);
+            return member && IsPartyUnit(*member) ? member : nullptr;
+        }
+    }
+    return nullptr;
 }
 
 void InspectPartyMember(session::ClientSession& session, ControlsState& controls, const Snapshot& state, const Unit& unit)
@@ -1135,75 +1120,6 @@ int PartySpend(const Unit& unit, int active, const Cost& cost)
     return payer == unit.id ? cost.amount : 0;
 }
 
-void DrawPartyFrame(const ControlBounds& card)
-{
-    // 左右端固定 8px，中段只裁切，避免多人队伍缩放边框。
-    const int width = card.right - card.left;
-    const int height = card.bottom - card.top;
-    const int sourceY = height == 88 ? 0 : 88;
-    if (width <= 16) return;
-    const auto strip = [&](int x, int offset, int size) {
-        const render::PngRectangle src{offset, sourceY, offset + size, sourceY + height};
-        return render::DrawPngImage(L"effects/arcane-ui/battle-party-trim.png", &src,
-            x, card.top, size, height, 0xFFFFFFFFu, 198);
-    };
-    if (strip(card.left, 0, width - 8) < 0 || strip(card.right - 8, 408, 8) < 0)
-        Box(card.left, card.top, width, height, 0xFF9D7543u, 198);
-}
-
-constexpr auto kPartyTexture = L"effects/arcane-ui/battle-party-rows.png";
-
-void DrawPartyPortrait(session::ClientSession& session, const Unit& unit, bool localPlayer, int x, int y)
-{
-    // 本人使用人物简介中的原始头像。其他参战者没有对应头像图号时使用自己的站姿。
-    const auto* player = session.WorldScene().player.get();
-    if (localPlayer && player && !unit.transformed && player->value17C > 0) {
-        int index = 0;
-        static_cast<void>(resource::GetGraphicMapNoIndex(player->value17C, &index));
-        const auto* image = index > 0 ? resource::gGraphicInfo.Find(static_cast<std::uint32_t>(index)) : nullptr;
-        if (image && image->w > 0 && image->h > 0) {
-            const float scale = std::min(54.0f / image->w, 60.0f / image->h);
-            render::GraphicDescriptor16 paint{};
-            paint.color = 0xFFFFFFFFu;
-            paint.mixFlags = render::GraphicMixFlag_OriginalPalette;
-            if (render::DrawZoomedGraphic(x + 34 - std::round(image->w * scale / 2),
-                    y + 34 - std::round(image->h * scale / 2), scale, 201, index, paint) >= 0) return;
-        }
-    }
-    DrawTacticalPortrait(session, unit, x + 10, y + 10, 48, 48, true);
-}
-
-void DrawPortraitMeter(int x, int y, int row, std::wstring_view label, int value, int maximum, int spend)
-{
-    constexpr int bar = 136;
-    const auto pixels = [=](int units) {
-        if (units <= 0 || maximum <= 0) return 0;
-        return std::max(1, static_cast<int>(static_cast<std::int64_t>(bar) * std::min(units, maximum) / maximum));
-    };
-    const int used = pixels(value);
-    const int after = spend > 0 ? pixels(std::max(0, value) - spend) : used;
-    const auto numbers = std::format(L"{}/{}", value, maximum);
-    const int size = render::TextMeasure(numbers, 12);
-    y += 24 + row * 20;
-    Label(x + 81, y - 1, 18, label, static_cast<std::int8_t>(0x8C));
-    if (size <= 108) {
-        Label(x + 206 - size, y - 1, size + 2, numbers, static_cast<std::int8_t>(value > 0 ? 0xFB : 0xFC));
-        if (spend > 0) {
-            const auto price = L"-" + std::to_wstring(spend);
-            if (render::TextMeasure(price, 12) + size + 5 <= 108)
-                Label(x + 98, y - 1, 108 - size, price, static_cast<std::int8_t>(0x8D));
-        }
-    } else {
-        Label(x + 98, y - 1, 108, MeterReadout(L"", value, maximum, 108), static_cast<std::int8_t>(0xFB));
-    }
-    if (after > 0) {
-        const int sourceY = 440 + row * 6;
-        const render::PngRectangle barSrc{0, sourceY, after, sourceY + 4};
-        render::DrawPngImage(kPartyTexture, &barSrc, x + 70, y + 13, after, 4, 0xFFFFFFFFu, 202);
-    }
-    if (used > after) Box(x + 70 + after, y + 13, used - after, 4, 0xFF975639u, 203);
-}
-
 std::wstring PartyName(std::wstring name, int width)
 {
     if (render::TextMeasure(name, 12) <= width) return name;
@@ -1213,62 +1129,47 @@ std::wstring PartyName(std::wstring name, int width)
     return name + L"…";
 }
 
-void DrawPartyMember(session::ClientSession& session, const Unit& unit, int x, int y, int width,
-    int active, bool pet, bool revive, bool hovered, bool portraits, bool localPlayer, const Cost& cost)
+void DrawPartyMember(const Unit& unit, const ControlBounds& bounds, int active, bool revive,
+    bool hovered, const Cost& cost)
 {
+    const bool pet = unit.id != unit.owner;
     const bool selected = unit.id == active;
     const bool revivable = revive && EligibleRecipient(unit, true);
-    const auto state = unit.hp == 0 ? (revivable ? L"可复活" : L"倒地") : selected ? L"行动中" : L"待命";
+    const std::wstring_view state = unit.hp == 0 ? (revivable ? L"可复活" : L"倒地")
+        : selected ? L"行动中" : L"";
     auto name = DisplayName(unit);
     std::wstring mark;
     if (unit.oathGuard >= 0 && unit.hp > 0) mark += unit.lanceCharges ? L"阵" : L"护";
     if (unit.dualForm) mark += unit.dualForm == 1 ? L"攻" : L"守";
     if (!mark.empty()) name = mark + L" " + name;
+
+    const int x = bounds.left, y = bounds.top, width = bounds.right - x;
+    const auto edge = hovered ? 0xFF43BC88u : selected ? 0xFFEEC675u : 0xFF9D7947u;
+    const auto body = unit.hp == 0 ? 0xFFE1D6C5u : 0xFFF8E5C3u;
+    const auto header = selected ? 0xFF246372u : pet ? 0xFF496568u : 0xFF3F566Fu;
+    Box(x, y, width, kPartyCardHeight, edge, 199);
+    Box(x + 1, y + 1, width - 2, kPartyCardHeight - 2, body);
+    Box(x + 1, y + 1, width - 2, kPartyNameHeight, header, 201);
+
+    const int stateWidth = render::TextMeasure(state, 12);
+    const int nameWidth = width - stateWidth - (state.empty() ? 10 : 15);
+    const int nameY = y + 1 + (kPartyNameHeight - 12) / 2;
+    Label(x + 5, nameY, nameWidth, PartyName(name, nameWidth));
+    Label(x + width - stateWidth - 5, nameY, stateWidth, state, selected || revivable ? 4 : 0);
+
     const int spend = PartySpend(unit, active, cost);
-    if (portraits) {
-        const int sourceY = (int(selected) + 2 * int(hovered)) * PartyLayout::portraitHeight;
-        const render::PngRectangle face{0, sourceY, width, sourceY + PartyLayout::portraitHeight};
-        if (render::DrawPngImage(kPartyTexture, &face, x, y, width, PartyLayout::portraitHeight, 0xFFFFFFFFu, 199) >= 0) {
-            DrawPartyPortrait(session, unit, localPlayer, x, y);
-            const int sourceX = pet ? 68 : 0;
-            const render::PngRectangle bezel{sourceX, 352, sourceX + 68, 440};
-            render::DrawPngImage(kPartyTexture, &bezel, x, y, 68, 88, 0xFFFFFFFFu, 203);
-            Label(x + 27, y + 65, 27, pet ? L"宠物" : L"角色");
-            Label(x + 68, y + 8, 91, PartyName(name, 91));
-            const int stateWidth = render::TextMeasure(state, 12);
-            Label(x + 186 - stateWidth / 2, y + 8, stateWidth + 2, state,
-                static_cast<std::int8_t>(selected ? 0x8C : 0));
-            DrawPortraitMeter(x, y, 0, L"HP", unit.hp, unit.maxHp, 0);
-            DrawPortraitMeter(x, y, 1, L"MP", unit.mp, unit.maxMp, cost.cp ? 0 : spend);
-            DrawPortraitMeter(x, y, 2, L"CP", unit.cp, unit.maxCp, cost.cp ? spend : 0);
-            return;
-        }
-    }
-    // 多人窄屏保留上下配对和完整的三条资源槽，标题色与大卡对应。
-    // 缺失外部素材时也能区分两张卡片并显示全部资源。
-    const int row = portraits ? PartyLayout::portraitHeight : PartyLayout::rowHeight;
-    Box(x, y, width, row, hovered ? 0xFF37BC87u : 0xFF9D7947u, 199);
-    Box(x + 1, y + 1, width - 2, row - 2, hovered ? 0xFFE5EAC1u : 0xFFF8E5C3u);
-    Box(x + 1, y + 1, width - 2, 14, selected ? 0xFF246372u : 0xFF3F566Fu, 201);
-    const int stateWidth = std::min(width / 2, render::TextMeasure(state, 12));
-    const int nameWidth = width - stateWidth - 10;
-    Label(x + 4, y + 2, nameWidth, PartyName((pet ? L"宠 " : L"") + name, nameWidth));
-    Label(x + width - stateWidth - 4, y + 2, stateWidth, state, selected ? 4 : 0);
-    if (portraits) {
-        Meter(x + 7, y + 17, width-14, L"HP", unit.hp, unit.maxHp, 0xFFC44338u, 0xFFFF9180u, 0);
-        Meter(x + 7, y + 40, width-14, L"MP", unit.mp, unit.maxMp, 0xFF397EBFu, 0xFF8BCDFBu, cost.cp ? 0 : spend);
-        Meter(x + 7, y + 63, width-14, L"CP", unit.cp, unit.maxCp, 0xFFCB8625u, 0xFFFFDC71u, cost.cp ? spend : 0);
-        return;
-    }
-    const int pitch = (width - 5) / 3;
-    Meter(x + 4, y + 16, pitch-3, L"HP", unit.hp, unit.maxHp, 0xFFC44338u, 0xFFFF9180u, 0);
-    Meter(x + 4 + pitch, y + 16, pitch-3, L"MP", unit.mp, unit.maxMp, 0xFF397EBFu, 0xFF8BCDFBu, cost.cp ? 0 : spend);
-    Meter(x + 4 + pitch*2, y + 16, pitch-3, L"CP", unit.cp, unit.maxCp, 0xFFCB8625u, 0xFFFFDC71u, cost.cp ? spend : 0);
+    constexpr int padding = 5, meterGap = 5;
+    const int meterWidth = (width - 2 * padding - 2 * meterGap) / 3;
+    const int first = x + padding, stride = meterWidth + meterGap;
+    const int meterY = y + kPartyNameHeight + 2;
+    Meter(first, meterY, meterWidth, L"HP", unit.hp, unit.maxHp, 0xFFC44338u, 0xFFFF9180u, 0);
+    Meter(first + stride, meterY, meterWidth, L"MP", unit.mp, unit.maxMp, 0xFF397EBFu, 0xFF8BCDFBu, cost.cp ? 0 : spend);
+    Meter(first + 2 * stride, meterY, meterWidth, L"CP", unit.cp, unit.maxCp, 0xFFCB8625u, 0xFFFFDC71u, cost.cp ? spend : 0);
 }
 
 void DrawParty(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
-    const auto party = ReadPartyLayout(visual);
+    const auto cards = ReadPartyLayout(visual);
     auto* controls = session.Tactical().controls.get();
     Selection selection;
     if (controls && controls->selection) {
@@ -1283,25 +1184,15 @@ void DrawParty(session::ClientSession& session, const Snapshot& visual, int acti
     const auto* mouse = session.UiFrame().mouse.state.get();
     const int mouseX = mouse ? mouse->mouseX.Peek() : -1;
     const int mouseY = mouse ? mouse->mouseY.Peek() : -1;
-    const Unit* hovered = party.At(mouseX, mouseY);
+    const Unit* hovered = PartyCardRecipient(cards, visual, mouseX, mouseY);
     if (hovered && (NativeWindowsObscure(session, mouseX, mouseY, mouseX + 1, mouseY + 1)
         || ui::WindowRuntime_PointerDragBlocksMouse(session))) hovered = nullptr;
-    if (controls) controls->partyCards = party.cards;
-    for (std::size_t index = 0; index < party.members.size(); ++index) {
-        const auto& member = party.members[index];
-        const auto& card = party.cards[index];
-        if (!party.portraits) DrawPartyFrame(card);
-        const int inset = party.portraits ? 0 : PartyLayout::inset;
-        const int width = party.portraits ? PartyLayout::portraitWidth : card.right - card.left - 2 * inset;
-        const int x = card.left + inset, y = card.top + inset;
-        DrawPartyMember(session, *member.owner, x, y, width, active, false, revive, hovered == member.owner,
-            party.portraits, member.owner->id == visual.owner, cost);
-        if (member.pet) {
-            const int petX = party.portraits ? card.right - width : x;
-            const int petY = party.portraits ? y : y + PartyLayout::rowHeight;
-            DrawPartyMember(session, *member.pet, petX, petY, width, active, true, revive, hovered == member.pet,
-                party.portraits, false, cost);
-        }
+    // The last rendered boxes also drive click targeting and window occlusion.
+    if (controls) controls->partyCards = cards;
+    for (const auto& card : cards) {
+        if (card.unit < 0) continue;
+        if (const auto* unit = FindUnit(visual, card.unit))
+            DrawPartyMember(*unit, card.bounds, active, revive, unit == hovered, cost);
     }
 }
 
@@ -2267,7 +2158,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         controls.timelineExpanded = timelineExpanded;
         controls.timeline = timeline;
         controls.timelineDetail = timelineDetail;
-        controls.partyCards = partyCards;
+        if (sameWave) controls.partyCards = partyCards;
         controls.statusDetail = statusDetail;
         controls.inspectedAlly = inspectedAlly;
         controls.statusUnit = statusUnit;
@@ -2318,7 +2209,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             if (controls.ShowCommandToggle() && CommandToggleBounds().Contains(x, y) && CommandFrameReady(session)) {
                 controls.commandsCollapsed = !controls.commandsCollapsed;
                 controls.pointerCaptured = true;
-            } else if (const auto* member = PartyCardRecipient(display, x, y)) {
+            } else if (const auto* member = PartyCardRecipient(controls.partyCards, display, x, y)) {
                 InspectPartyMember(session, controls, display, *member);
                 controls.pointerCaptured = true;
             } else if (!controls.statusDetail.Contains(x, y)) {
@@ -2422,7 +2313,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     if (mouse && !pointerWasCaptured && (selection.revive || craftAlly || medicine) && selection.aim == Aim::Ally) {
         const int x = mouse->mouseX.Peek();
         const int y = mouse->mouseY.Peek();
-        if (const auto* member = PartyCardRecipient(display, x, y);
+        if (const auto* member = PartyCardRecipient(controls.partyCards, display, x, y);
             member && EligibleRecipient(*member, selection.revive) && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
             cardTarget = FindUnit(state, member->id);
         }
@@ -2455,7 +2346,7 @@ static bool HudOverlaps(session::ClientSession& session, const ControlBounds& re
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
             || (!controls->selection && controls->statusDetail.Overlaps(rect))
             || controls->returnToController.Overlaps(rect)
-            || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.Overlaps(rect); })));
+            || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.bounds.Overlaps(rect); })));
 }
 
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom)

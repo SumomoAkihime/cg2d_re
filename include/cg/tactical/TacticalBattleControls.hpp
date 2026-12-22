@@ -8,6 +8,7 @@
 namespace cg::tactical {
 
 inline constexpr int kPartyHeight = 100;
+inline constexpr int kPartyColumns = 5;
 
 struct Highlight {
     std::bitset<kBoardCells> movement, range, area, reviveTargets;
@@ -60,6 +61,11 @@ struct ControlBounds {
     }
 };
 
+struct PartyCardTarget {
+    ControlBounds bounds;
+    int unit = -1;
+};
+
 struct ControlsState {
     Highlight highlight;
     std::optional<ActionChoice> selection;
@@ -93,7 +99,7 @@ struct ControlsState {
     int timelineScroll = 0;
     ControlBounds timeline;
     ControlBounds timelineDetail;
-    std::array<ControlBounds, 5> partyCards;
+    std::array<PartyCardTarget, 2 * kPartyColumns> partyCards;
     ControlBounds statusDetail; // 仅可滚动的详情占用输入，普通悬浮卡不拦截战场。
     int statusUnit = -1;
     int inspectedAlly = -1; // 非本机成员只显示服务器下发的战斗信息。
