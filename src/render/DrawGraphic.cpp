@@ -301,7 +301,7 @@ std::int32_t DrawGraphic(
 
 std::int32_t DrawZoomedGraphic(
     const float x, const float y, const float zoom, const std::uint8_t layer,
-    const std::int32_t graphicIndex, const GraphicDescriptor16& descriptor, const bool turnTile)
+    const std::int32_t graphicIndex, const GraphicDescriptor16& descriptor, const bool floorTile)
 {
     if (graphicIndex <= 0 || graphicIndex >= resource::gMaxGraphicCount) {
         return -2;
@@ -312,8 +312,15 @@ std::int32_t DrawZoomedGraphic(
         auto& item = gGraphicQueue.pending.records[pendingIndex];
         item.imageNo = graphicIndex;
         // value4 沿用入队时的 0，战棋图块的命中检测由战棋视图处理。
-        item.reference.zoom = zoom;
-        item.batchType = turnTile ? GraphicBatch_TurnedTile : GraphicBatch_ZoomedGraphic;
+        if (floorTile) {
+            // 不能逐砖取整原点，否则在非整数倍率下相邻的菱形边会漏出底色。
+            item.reference.tile = {zoom, static_cast<std::int16_t>((x - item.x) * 256.0f),
+                static_cast<std::int16_t>((y - item.y) * 256.0f)};
+            item.batchType = GraphicBatch_BattleTile;
+        } else {
+            item.reference.zoom = zoom;
+            item.batchType = GraphicBatch_ZoomedGraphic;
+        }
     }
     return pendingIndex;
 }

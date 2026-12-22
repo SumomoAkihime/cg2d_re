@@ -4,6 +4,7 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 namespace cg::tactical {
 namespace craft { struct Playback; }
@@ -13,6 +14,14 @@ struct ViewPoint {
     float x = 0.0f, y = 0.0f;
 };
 
+struct TerrainObjectSprite {
+    ViewPoint topLeft;
+    ViewPoint size;
+    int image;
+    float depth;
+    bool insideBoard;
+};
+
 struct TerrainSample {
     static constexpr int first = -32;
     static constexpr int size = kBoardWidth - 2 * first;
@@ -20,6 +29,7 @@ struct TerrainSample {
     std::array<std::uint16_t, size * size> objects {};
     std::array<std::uint16_t, size * size> attributes {};
     std::array<std::uint16_t, size * size> floorUnderlay {};
+    std::vector<TerrainObjectSprite> objectSprites;
 };
 
 struct ViewGuard {

@@ -448,8 +448,8 @@ static void DrawFixedScaleSprite(GraphicCacheItem32* const graphic, const float 
     }
 }
 
-// 地图原图的横轴映到战棋纵轴，纵轴反向映到横轴；不修改缓存中的纹理。
-static void DrawTurnedTile(GraphicCacheItem32* const graphic, const float zoom)
+// 与原生地图同向。相邻地砖和同一图档内的分块都保留浮点边界。
+static void DrawBattleTile(GraphicCacheItem32* const graphic)
 {
     const auto imageNo = graphic->imageNo;
     if (imageNo <= 0 || imageNo >= resource::gMaxGraphicCount) {
@@ -465,8 +465,9 @@ static void DrawTurnedTile(GraphicCacheItem32* const graphic, const float zoom)
         return;
     }
     const auto& entry = gGraphicDxCache103CFA4->Read(imageNo);
-    const float alongX = zoom * (24.0f / 32.0f);
-    const float alongY = zoom * (32.0f / 24.0f);
+    const auto& tile = graphic->reference.tile;
+    const float originX = graphic->x + tile.fractionX / 256.0f;
+    const float originY = graphic->y + tile.fractionY / 256.0f;
     for (TextureNode* node = entry.head; node != nullptr; node = node->next) {
         node->reuseState = platform::gFrameCount;
         if (LoadGraphicTexture_520B10(graphic, node) == 0) {
@@ -476,18 +477,15 @@ static void DrawTurnedTile(GraphicCacheItem32* const graphic, const float zoom)
         if (rectangle[2] <= rectangle[0] || rectangle[3] <= rectangle[1]) {
             continue;
         }
-        const float w = static_cast<float>(rectangle[2] - rectangle[0]) * alongX;
-        const float h = static_cast<float>(rectangle[3] - rectangle[1]) * alongY;
-        const float cx = static_cast<float>(graphic->x)
-            - static_cast<float>(node->blockY + rectangle[1]) * alongY - h * 0.5f;
-        const float cy = static_cast<float>(graphic->y)
-            + static_cast<float>(node->blockX + rectangle[0]) * alongX + w * 0.5f;
+        const float x = originX + node->blockX * tile.zoom;
+        const float y = originY + node->blockY * tile.zoom;
         static_cast<void>(DrawGpuTexture(node->surface,
             {static_cast<float>(rectangle[0]), static_cast<float>(rectangle[1]),
              static_cast<float>(rectangle[2]), static_cast<float>(rectangle[3])},
-            {cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f},
+            {x + rectangle[0] * tile.zoom, y + rectangle[1] * tile.zoom,
+             x + rectangle[2] * tile.zoom, y + rectangle[3] * tile.zoom},
             graphic->descriptor.color, LegacyTextureBlend::SourceAlpha,
-            LegacyTextureBlend::InverseSourceAlpha, false, TexturePass::Scene, 90.0));
+            LegacyTextureBlend::InverseSourceAlpha));
     }
     if (entry.palette != nullptr) {
         entry.palette->dirtyCount = 0;
@@ -617,8 +615,8 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
             case GraphicBatch_ZoomedGraphic:
                 if (submitPixels) { DrawFixedScaleSprite(graphic, graphic->reference.zoom); }
                 break;
-            case GraphicBatch_TurnedTile:
-                if (submitPixels) { DrawTurnedTile(graphic, graphic->reference.zoom); }
+            case GraphicBatch_BattleTile:
+                if (submitPixels) { DrawBattleTile(graphic); }
                 break;
             default:
                 break;
