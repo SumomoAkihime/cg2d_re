@@ -279,7 +279,9 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         const int state = !enabled || pressed ? 2 : focused ? 1 : 0;
         const bool defend = command.kind == tactical::Kind::Defend;
         const int sx = (defend ? 0 : 150) + state * 64;
-        const int sy = defend ? 0 : i * 20;
+        // 佣兵菜单插入防御后，逃跑仍使用原字图的最后一行。
+        const int labelRow = command.kind == tactical::Kind::Escape ? kCommandCount - 1 : i;
+        const int sy = defend ? 0 : labelRow * 20;
         const render::PngRectangle source{sx, sy, sx + 64, sy + 20};
         const int labelX = x + row->width - 78 + int(pressed);
         if (render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
