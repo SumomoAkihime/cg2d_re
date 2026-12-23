@@ -921,11 +921,13 @@ Node Unit(const tactical::Unit& unit)
     auto result = Object();
     result["id"] = Integer(unit.id);
     result["owner"] = Integer(unit.owner);
+    if (unit.master >= 0) result["master"] = Integer(unit.master);
     result["cell"] = Integer(unit.cell);
     result["size"] = Integer(unit.size);
     result["actions"] = Integer(unit.actions);
     result["facing"] = Integer(unit.facing);
     result["enemy"] = Boolean(unit.enemy);
+    result["mercenary"] = Boolean(unit.mercenary);
     result["name"] = Wide(unit.name);
     result["graphic"] = Integer(unit.graphic);
     result["hp"] = Integer(unit.hp);
@@ -1020,6 +1022,7 @@ Node TacticalBattle(session::ClientSession& session)
     result["now"] = Identity(state.now);
     result["actor"] = Integer(state.active);
     result["owner"] = Integer(state.owner);
+    result["mercenary_actors"] = Boolean(state.mercenaryActors);
     result["width"] = Integer(tactical::kBoardWidth);
     result["height"] = Integer(tactical::kBoardWidth);
     result["movement"] = Integer(state.movement);
@@ -1124,6 +1127,9 @@ Node TacticalBattle(session::ClientSession& session)
             entry["key"] = Identity(item.key);
             entry["type"] = Integer(static_cast<int>(item.type));
             entry["range"] = Integer(item.range);
+            if (!item.name.empty()) entry["name"] = Wide(item.name);
+            if (item.graphic > 0) entry["graphic"] = Integer(item.graphic);
+            if (item.count > 0) entry["count"] = Integer(item.count);
             entry["available"] = Boolean(ready && tactical::ActionAvailable(session,
                 {Kind::Item, item.slot, item.key, actionState.bagPage.value_or(-1)}));
             actions.push_back(entry);
@@ -1136,6 +1142,8 @@ Node TacticalBattle(session::ClientSession& session)
             entry["tech"] = Integer(pet.slot);
             entry["key"] = Identity(pet.key);
             entry["cell"] = Integer(pet.cell);
+            if (!pet.name.empty()) entry["name"] = Wide(pet.name);
+            if (pet.graphic > 0) entry["graphic"] = Integer(pet.graphic);
             entry["available"] = Boolean(ready && tactical::ActionAvailable(session, {Kind::Pet, pet.slot, pet.key}));
             actions.push_back(entry);
         }

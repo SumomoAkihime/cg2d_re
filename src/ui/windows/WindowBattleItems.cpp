@@ -216,7 +216,12 @@ static std::int32_t WindowBattleItems_RefreshMoney(WindowInstance& callbackWindo
 {
     auto& display = *callbackWindow.ownerSession;
     auto& text = display.UiFrame().native.inventory.battleMoneyText;
-    auto* source = IsTacticalItems(callbackWindow) ? tactical::CommandSession(display) : &display;
+    const bool tactical = IsTacticalItems(callbackWindow);
+    auto* source = tactical ? tactical::CommandSession(display) : &display;
+    if (tactical && source && source->Tactical().latest->active != source->Tactical().latest->owner) {
+        text.clear();
+        return 0;
+    }
     if (source && source->WorldScene().player) {
         cg::text::FormatTo(text, L"{:10}", source->WorldScene().player->valueFC);
     } else {
@@ -230,7 +235,12 @@ static std::int32_t WindowBattleItems_RefreshExtraValue(WindowInstance& callback
 {
     auto& display = *callbackWindow.ownerSession;
     auto& text = display.UiFrame().native.inventory.battleValueText;
-    auto* source = IsTacticalItems(callbackWindow) ? tactical::CommandSession(display) : &display;
+    const bool tactical = IsTacticalItems(callbackWindow);
+    auto* source = tactical ? tactical::CommandSession(display) : &display;
+    if (tactical && source && source->Tactical().latest->active != source->Tactical().latest->owner) {
+        text.clear();
+        return 0;
+    }
     if (source && source->WorldScene().player) {
         cg::text::FormatTo(text, L"{:10}", source->WorldScene().player->value15BCC);
     } else {
@@ -328,8 +338,8 @@ static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std:
     auto* source = tactical::CommandSession(session);
     if (!element || !source) return 0;
     auto& frame = session.UiFrame();
-    const auto& items = source->WorldScene().playerItems;
-    const int page = source->UiFrame().native.business.bagCurrentPage;
+    const auto& state = *source->Tactical().latest;
+    const int page = state.bagPage.value_or(source->UiFrame().native.business.bagCurrentPage);
     const bool hover = (events & MouseFlag_Hover) != 0;
     const bool doubleClick = (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDblClick) != 0;
     const auto& controls = *session.Tactical().controls;
@@ -339,16 +349,16 @@ static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std:
     std::optional<tactical::ActionChoice> selection;
     for (int position = 0; position < 20; ++position) {
         const int slot = position + 8;
-        const auto& item = items[slot];
-        if (item.used == 0) continue;
+        const auto* option = tactical::ItemForSlot(session, slot);
+        if (!option) continue;
         const int left = window.x + element->x + 15 + 50 * (position % 5);
         const int top = window.y + element->y + 48 + 50 * (position / 5);
-        const auto* option = tactical::ItemForSlot(session, slot);
         const bool pointerHover = controls.gamepadOptionSlot < 0 && hover
             && HitTestMouseRect_5049A0(session, left, top, left + 48, top + 48, -1) != 0;
         const bool padFocus = controls.gamepadOptionSlot == slot && option;
         if (pointerHover || padFocus) {
             if (pointerHover) frame.native.inventory.battleHover = slot;
+            frame.hoverText = option->name.empty() ? L"战斗道具" : option->name;
             render::DrawGraphicHover(static_cast<std::uint16_t>(left), static_cast<std::uint16_t>(top),
                 static_cast<std::uint16_t>(left + 48), static_cast<std::uint16_t>(top + 48),
                 223, frame.hoverFramePaletteIndex, 0);
@@ -356,19 +366,20 @@ static std::int32_t TacticalInventory(WindowInstance& window, ElementId id, std:
                 const tactical::ActionChoice choice{tactical::Kind::Item, slot, option->key, page};
                 tactical::HoverOption(session, choice);
                 if (pointerHover && doubleClick) selection = choice;
-            } else if (doubleClick) {
-                static_cast<void>(audio::PlaySe_52C450(session, 55, 320));
             }
         }
         const int centerX = left + 24, centerY = top + 25;
-        if (!option) {
-            // 与交易、银行共用居中红叉。同层逆序绘制，红叉先入队才会盖在图标上。
-            static_cast<void>(render::DrawGraphic(centerX, centerY, 223, 23040, 0, nullptr));
-        }
         graphic.color = 0xFFFFFFFFu;
-        static_cast<void>(render::DrawItemIcon(item, centerX, centerY, 223, &graphic));
-        if (item.count > 0) {
-            cg::text::FormatTo(count, L"{:3}", item.count);
+        if (option->graphic > 0)
+            static_cast<void>(render::DrawGraphic(centerX, centerY, 223, option->graphic, 0, &graphic));
+        else if (state.active == state.owner) {
+            const auto& native = source->WorldScene().playerItems[slot];
+            if (native.used != 0) static_cast<void>(render::DrawItemIcon(native, centerX, centerY, 223, &graphic));
+        }
+        const int itemCount = option->count > 0 ? option->count
+            : state.active == state.owner ? source->WorldScene().playerItems[slot].count : 0;
+        if (itemCount > 0) {
+            cg::text::FormatTo(count, L"{:3}", itemCount);
             static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(left + 21),
                 static_cast<std::int16_t>(top + 32), 3, 1, 1, count, 0, 0));
         }
@@ -388,10 +399,15 @@ static std::int32_t WindowBattleItems_Draw(WindowInstance& callbackWindow, const
     if (IsTacticalItems(callbackWindow)) {
         auto* source = tactical::CommandSession(session);
         if (!source) return 1;
-        if (!source->Tactical().pendingBagPage && hovered >= 8 && hovered <= 27
-            && session.UiFrame().mouse.state) {
-            const auto& item = source->WorldScene().playerItems[hovered];
-            if (item.used != 0) static_cast<void>(WindowItem_DrawEquipmentTooltip(session, hovered, 0, &item));
+        if (!source->Tactical().pendingBagPage && hovered >= 8 && hovered <= 27) {
+            if (const auto* item = tactical::ItemForSlot(session, hovered)) {
+                if (!item->name.empty()) session.UiFrame().hoverText = item->name;
+                else if (source->Tactical().latest->active == source->Tactical().latest->owner
+                    && session.UiFrame().mouse.state) {
+                    const auto& native = source->WorldScene().playerItems[hovered];
+                    if (native.used != 0) static_cast<void>(WindowItem_DrawEquipmentTooltip(session, hovered, 0, &native));
+                } else session.UiFrame().hoverText = L"战斗道具";
+            }
         }
         WindowRuntime_DrawCurrent(callbackWindow);
         const auto& battle = source->Tactical();
@@ -401,11 +417,14 @@ static std::int32_t WindowBattleItems_Draw(WindowInstance& callbackWindow, const
         });
         const auto* option = hovered >= 8 && hovered <= 27 ? tactical::ItemForSlot(session, hovered) : nullptr;
         const bool remote = option && option->type == tactical::ItemKind::Recovery && option->range == 5;
+        const auto* actor = state ? tactical::FindUnit(*state, state->active) : nullptr;
+        const bool mercenary = actor && actor->mercenary;
         const wchar_t* hint = battle.pendingBagPage ? L"正在同步背包页……"
             : remote && option->diameter == 3 ? L"群体施药 · 5 格 · 目标与上下左右"
-            : session.Tactical().controls->gamepadOptionSlot >= 0 ? L"A 使用 · LB/RB 翻页 · B 返回"
+            : session.Tactical().controls->gamepadOptionSlot >= 0
+                ? (mercenary ? L"A 使用 · B 返回" : L"A 使用 · LB/RB 翻页 · B 返回")
             : remote ? L"远程施药 · 射程 5 格 · 双击使用"
-            : available ? L"双击可用道具，再选择目标" : L"本页没有可用道具";
+            : available ? (mercenary ? L"佣兵背包 · 双击道具" : L"双击可用道具，再选择目标") : L"本页没有可用道具";
         static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(callbackWindow.x + 26),
             static_cast<std::int16_t>(callbackWindow.y + 10), 3, 8, 0, hint, 0, 0));
         return 1;

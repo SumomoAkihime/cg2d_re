@@ -2166,7 +2166,7 @@ int RecallTime(const ViewPlayback& play, const Unit& pet)
 {
     const auto& recalled = play.after.action->recalledPets;
     if (std::ranges::find(recalled, pet.id) == recalled.end()) return -1;
-    const int ownerHit = FirstHitTime(play, pet.owner);
+    const int ownerHit = FirstHitTime(play, PetMaster(pet));
     return ownerHit >= 0 ? ownerHit : play.impact;
 }
 
@@ -3896,7 +3896,8 @@ void FrameOpening(session::ClientSession&, ViewState& view, const Viewport& boar
     const int owner = OwnerCell(view.visual);
     const auto* actor = FindUnit(view.visual, view.visual.active);
     const auto menu = ReadCommandMenuLayout(board.Width(), platform::gWindowHeight,
-        view.zoomGoal / view.commandReferenceZoom);
+        view.zoomGoal / view.commandReferenceZoom, actor && actor->mercenary,
+        actor && actor->mercenary && view.visual.mercenaryActors);
     FramePoint(view, board, actor && !actor->enemy && BoardCell(actor->cell)
         ? UnitPoint(actor->cell, actor->size) : CellPoint(owner), view.zoomGoal,
         static_cast<float>(menu.anchorLift));
@@ -7125,7 +7126,7 @@ bool craft::CanPreview(session::ClientSession& session, int id)
         || !InputClockRunning(battle) || !battle.latest->craftShowcase || battle.view->rehearsal || !Find(id)) return false;
     const auto& state = battle.view->visual;
     const auto* actor = FindUnit(state, state.active);
-    if (!state.craftShowcase || state.active != state.owner || !actor || !BoardCell(actor->cell)
+    if (!state.craftShowcase || !actor || (state.active != state.owner && !actor->mercenary) || !BoardCell(actor->cell)
         || !EligibleRecipient(*actor, false)) return false;
     return std::ranges::any_of(state.units, [](const Unit& unit) {
         return unit.enemy && BoardCell(unit.cell) && EligibleRecipient(unit, false);
@@ -7239,9 +7240,13 @@ ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit
 CommandMenuLayout CurrentCommandMenuLayout(session::ClientSession& session) noexcept
 {
     const auto& view = session.Tactical().view;
+    const auto* actor = CommandUnit(session);
     // 使用平滑过渡中的实际倍率，避免滚轮刚转动时按钮先于画面跳到目标尺寸。
+    const bool extendedMercenary = actor && actor->mercenary && session.Tactical().latest
+        && session.Tactical().latest->mercenaryActors;
     return ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight,
-        view && view->zoom > 0.0f ? view->zoom / view->commandReferenceZoom : 1.0f);
+        view && view->zoom > 0.0f ? view->zoom / view->commandReferenceZoom : 1.0f,
+        actor && actor->mercenary, extendedMercenary);
 }
 
 bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y)

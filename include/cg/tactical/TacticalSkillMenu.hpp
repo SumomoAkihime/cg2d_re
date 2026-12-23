@@ -11,9 +11,11 @@ namespace cg::tactical {
 // 普通视距使用原尺寸的 133×208 面板和 12 像素指针。远景只压缩行距和图标，字图保持 1:1。
 struct CommandMenuLayout {
     static constexpr int rows = 6;
+    static constexpr int mercenaryRows = 3;
+    static constexpr int fullMercenaryRows = 7;
     static constexpr int pointer = 12;
     static constexpr int inset = 8;
-    int width, height, rowHeight, iconSize, anchorLift;
+    int width, height, rowHeight, iconSize, anchorLift, rowCount;
 
     std::array<int, 4> ButtonRect(int row, bool onLeft) const noexcept
     {
@@ -22,13 +24,16 @@ struct CommandMenuLayout {
     }
 };
 
-inline CommandMenuLayout ReadCommandMenuLayout(int width, int height, float relativeZoom) noexcept
+inline CommandMenuLayout ReadCommandMenuLayout(int width, int height, float relativeZoom,
+    bool mercenary = false, bool extendedMercenary = false) noexcept
 {
     const float scale = std::clamp(0.60f + 0.40f * relativeZoom, 0.76f, 1.0f);
     const int lift = width >= 1500 && height >= 1000 ? 64 : width >= 1000 && height >= 700 ? 52 : 40;
     const int pitch = std::max(28, static_cast<int>(std::lround(32 * scale)));
-    return {145 - 2 * (32 - pitch), CommandMenuLayout::rows * pitch + 2 * CommandMenuLayout::inset,
-        pitch, pitch - 8, static_cast<int>(std::lround(lift * scale))};
+    const int rows = mercenary ? (extendedMercenary ? CommandMenuLayout::fullMercenaryRows : CommandMenuLayout::mercenaryRows)
+        : CommandMenuLayout::rows;
+    return {145 - 2 * (32 - pitch), rows * pitch + 2 * CommandMenuLayout::inset,
+        pitch, pitch - 8, static_cast<int>(std::lround(lift * scale)), rows};
 }
 
 CommandMenuLayout CurrentCommandMenuLayout(session::ClientSession& session) noexcept;

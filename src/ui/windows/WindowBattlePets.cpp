@@ -135,9 +135,7 @@ static std::int32_t WindowBattlePets_Update(WindowInstance& callbackWindow, cons
     auto& session = *callbackWindow.ownerSession;
     if (IsTacticalPets(callbackWindow)) {
         if (auto* button = callbackWindow.FindElementById(WindowBattlePetsElementId::ButtonReturn)) {
-            auto* source = tactical::CommandSession(session);
-            button->visible = tactical::PetForSlot(session, 255)
-                || (source && source->WorldScene().petRecords && world::FindBattlePetIndex_43C4B0(*source) != -1);
+            button->visible = tactical::PetForSlot(session, 255) != nullptr;
         }
         return 1;
     }
@@ -245,7 +243,8 @@ static void WindowBattlePets_Refresh(
         if (tacticalWindow && pet.flags6AA == 2 && session.Tactical().latest) {
             const auto& snapshot = *session.Tactical().latest;
             for (const auto& unit : snapshot.units) {
-                if (unit.owner == snapshot.owner && unit.id != snapshot.owner && !unit.escaped) {
+                if (!unit.enemy && !tactical::IsBattleCharacter(unit) &&
+                    tactical::PetMaster(unit) == snapshot.owner && !unit.escaped) {
                     active = &unit;
                     break;
                 }
@@ -305,25 +304,32 @@ static std::int32_t TacticalPetRow(WindowInstance& window, ElementId id, std::in
     const auto* controls = session.Tactical().controls.get();
     auto* element = window.FindElementById(id);
     auto* source = tactical::CommandSession(session);
-    if (!controls || controls->optionMenu != tactical::Kind::Pet || !element
-        || !source || !source->WorldScene().petRecords) return 0;
+    if (!controls || controls->optionMenu != tactical::Kind::Pet || !element || !source) return 0;
     const int slot = static_cast<int>(id) - static_cast<int>(WindowBattlePetsElementId::SelectRow) + 3 * controls->petPage;
     if (slot < 0 || slot >= 5) return 0;
-    const auto& pet = (*source->WorldScene().petRecords)[slot];
-    const auto* option = pet.used == 1 ? tactical::PetForSlot(session, slot) : nullptr;
+    const auto* option = tactical::PetForSlot(session, slot);
     render::GraphicDescriptor16 descriptor {};
     descriptor.color = option ? 0xFFFFFFFFu : 0x80FFFFFFu;
     descriptor.mixFlags = render::GraphicMixFlag_OriginalPalette;
-    if (pet.used == 1) {
+    if (option && option->graphic > 0)
+        static_cast<void>(render::DrawGraphic(window.x + element->x + 28, window.y + element->y + 24,
+            223, option->graphic, 0, &descriptor));
+    else if (option && source->Tactical().latest->active == source->Tactical().latest->owner
+        && source->WorldScene().petRecords && slot < 5
+        && (*source->WorldScene().petRecords)[slot].used == 1) {
         WindowBattlePets_Refresh(*source, static_cast<std::int16_t>(window.x + element->x),
             static_cast<std::int16_t>(window.y + element->y), slot, 3, 223, &descriptor, true);
     }
+    if (option && !option->name.empty())
+        static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(window.x + element->x + 58),
+            static_cast<std::int16_t>(window.y + element->y + 17), 3, 12, 0, option->name, 0, 0));
     const bool hover = controls->gamepadOptionSlot == slot
         || (controls->gamepadOptionSlot < 0 && (events & MouseFlag_Hover) != 0);
-    if (hover && pet.used == 1) {
+    if (hover) {
         WindowElement_DrawHoverFrame(element, MouseFlag_Hover, session.UiFrame().hoverFramePaletteIndex);
-        session.UiFrame().hoverText = option ? L"召唤这只宠物；已有出战宠物时会换宠。"
-            : pet.flags6AA == 2 ? L"这只宠物当前出战。" : L"当前无法召唤这只宠物。";
+        session.UiFrame().hoverText = option
+            ? (option->name.empty() ? L"召唤这只宠物；已有出战宠物时会换宠。" : option->name)
+            : L"当前没有可用的宠物指令。";
         if (option) tactical::HoverOption(session, {tactical::Kind::Pet, slot, option->key});
     }
     if ((events & MouseFlag_LDownEvent) == 0) return 0;

@@ -38,7 +38,7 @@ std::vector<SkillMenuEntry> BuildSkillMenu(const Unit& actor, SkillMenu menu, in
     });
     std::vector<SkillMenuEntry> rows;
     std::vector<int> grouped;
-    const bool player = actor.id == actor.owner;
+    const bool player = IsBattleCharacter(actor);
     if (player && actor.hasInterrupt && menu == SkillMenu::Crafts && group < 0)
         rows.push_back({{Kind::Interrupt}});
     for (const auto* skill : ordered) {

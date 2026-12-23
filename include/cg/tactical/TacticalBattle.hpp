@@ -157,6 +157,7 @@ inline constexpr int kProfessionCraftCapability = 48;
 inline constexpr int kProfessionCraftCapability2 = 49;
 inline constexpr int kProfessionCraftCapability3 = 50;
 inline constexpr int kProfessionCraftCapability4 = 51;
+inline constexpr int kMercenaryCapability = 52;
 inline constexpr std::size_t kAilmentResistanceCount = 8;
 inline constexpr std::size_t kInstantDeathResistance = kAilmentResistanceCount;
 inline constexpr std::size_t kAttributeDownResistance = kAilmentResistanceCount + 1;
@@ -262,7 +263,8 @@ struct EnemyIntel {
 struct Unit {
     int nameColor = -1;
     int id = -1; // 原战斗显示位。移动和击退只改变 cell。
-    int owner = -1;
+    int owner = -1; // 可提交指令的真人显示位。
+    int master = -1; // 佣兵宠物实际所属的佣兵显示位。
     int cell = -1;
     int size = 1;
     int actions = 1;
@@ -275,6 +277,7 @@ struct Unit {
     bool hasInterrupt = false;
     int range = 0;
     bool enemy = false;
+    bool mercenary = false; // 临时佣兵；保持独立于宠物的协议身份。
     bool pushImmune = false;
     bool defending = false;
     bool escaped = false;
@@ -317,7 +320,9 @@ inline bool EligibleRecipient(const Unit& unit, bool revive)
     return !unit.escaped && (revive ? unit.hp == 0 && unit.revivable : unit.hp > 0);
 }
 
-inline bool CopyCharacter(const Unit& unit) { return !unit.enemy && unit.owner == unit.id; }
+inline bool IsBattleCharacter(const Unit& unit) { return !unit.enemy && (unit.owner == unit.id || unit.mercenary); }
+inline int PetMaster(const Unit& pet) { return pet.master >= 0 ? pet.master : pet.owner; }
+inline bool CopyCharacter(const Unit& unit) { return IsBattleCharacter(unit); }
 
 inline bool TargetsFallenAlly(const Skill& skill) { return skill.command == 50 || skill.tech == kHomeHymnTech; }
 
@@ -538,6 +543,9 @@ struct ItemOption {
     int range = 0;
     int diameter = 1;
     Timing timing;
+    std::wstring name;
+    int graphic = 0;
+    int count = 0;
 };
 
 struct PetOption {
@@ -545,6 +553,8 @@ struct PetOption {
     std::uint64_t key = 0;
     int cell = -1;
     Timing timing;
+    std::wstring name;
+    int graphic = 0;
 };
 
 struct ElementField {
@@ -622,6 +632,7 @@ struct Snapshot {
     bool professionCrafts2 = false;
     bool professionCrafts3 = false;
     bool professionCrafts4 = false;
+    bool mercenaryActors = false;
     std::array<int, kBattleSlots> resonancePreview{}; // 本轮可选主目标的预测系别，0 表示不可选。
 };
 
