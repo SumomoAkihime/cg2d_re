@@ -1051,7 +1051,7 @@ std::array<PartyCardTarget, 2 * kPartyColumns> ReadPartyLayout(const Snapshot& s
     std::vector<const Unit*> owners;
     owners.reserve(kPartyColumns);
     for (const auto& unit : state.units)
-        if (IsPartyUnit(unit) && unit.id == unit.owner) owners.push_back(&unit);
+        if (IsPartyUnit(unit) && (unit.id == unit.owner || unit.mercenary)) owners.push_back(&unit);
     std::ranges::sort(owners, {}, &Unit::id);
     const auto count = std::min(static_cast<int>(owners.size()), kPartyColumns);
     if (count == 0) return cards;
@@ -1070,7 +1070,8 @@ std::array<PartyCardTarget, 2 * kPartyColumns> ReadPartyLayout(const Snapshot& s
         const auto& owner = *owners[column];
         cards[kPartyColumns + column] = {{x, ownerTop, x + width, ownerTop + kPartyCardHeight}, owner.id};
         const auto pet = std::ranges::find_if(state.units, [&](const Unit& unit) {
-            return IsPartyUnit(unit) && unit.owner == owner.id && unit.id != owner.id;
+            return IsPartyUnit(unit) && unit.id != owner.id && !unit.mercenary
+                && (unit.master >= 0 ? unit.master == owner.id : unit.owner == owner.id);
         });
         if (pet != state.units.end())
             cards[column] = {{x, petTop, x + width, petTop + kPartyCardHeight}, pet->id};
@@ -1094,7 +1095,11 @@ void InspectPartyMember(session::ClientSession& session, ControlsState& controls
 {
     auto& frame = session.UiFrame();
     auto& hud = frame.tacticalHud;
-    const bool pet = unit.id != unit.owner;
+    const bool pet = !unit.mercenary && unit.id != unit.owner && unit.master < 0;
+    if (unit.mercenary) {
+        controls.inspectedAlly = controls.inspectedAlly == unit.id ? -1 : unit.id;
+        return;
+    }
     // 战斗站位与宠物栏下标无关。队友和无法核对的宠物只能查看当前战斗快照。
     int row = -1;
     if (unit.owner == state.owner && pet && session.WorldScene().petRecords) {
@@ -1108,7 +1113,7 @@ void InspectPartyMember(session::ClientSession& session, ControlsState& controls
             row = i;
         }
     }
-    if (unit.owner != state.owner || (pet && row < 0)) {
+    if (unit.owner != state.owner || (unit.master >= 0) || (pet && row < 0)) {
         controls.inspectedAlly = controls.inspectedAlly == unit.id ? -1 : unit.id;
         return;
     }
@@ -1191,12 +1196,13 @@ std::wstring PartyName(std::wstring name, int width)
 void DrawPartyMember(const Unit& unit, const ControlBounds& bounds, int active, bool revive,
     bool hovered, const Cost& cost)
 {
-    const bool pet = unit.id != unit.owner;
+    const bool pet = !unit.mercenary && unit.id != unit.owner;
     const bool selected = unit.id == active;
     const bool revivable = revive && EligibleRecipient(unit, true);
     const std::wstring_view state = unit.hp == 0 ? (revivable ? L"可复活" : L"倒地")
         : selected ? L"行动中" : L"";
     auto name = DisplayName(unit);
+    if (unit.mercenary) name = L"佣兵 · " + name;
     std::wstring mark;
     if (unit.oathGuard >= 0 && unit.hp > 0) mark += unit.lanceCharges ? L"阵" : L"护";
     if (unit.dualForm) mark += unit.dualForm == 1 ? L"攻" : L"守";
@@ -1362,7 +1368,7 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     // 队伍栏悬停只高亮卡片。点击查看队友时仍可用战斗快照，场上单位按格子悬停。
     const auto* partyUnit = controls->inspectedAlly >= 0 && !controls->selection
         ? FindUnit(visual, controls->inspectedAlly) : nullptr;
-    if (partyUnit && partyUnit->owner == visual.owner) {
+    if (partyUnit && !partyUnit->mercenary && partyUnit->master < 0 && partyUnit->owner == visual.owner) {
         const auto open = [&](int id) {
             return VisibleNativeWindow(session, id) && !ui::WindowRuntime_HidesHudWindow(session, id);
         };
@@ -1764,7 +1770,6 @@ bool OptionMenuAvailable(session::ClientSession& session, Kind kind)
     auto* source = CommandSession(session);
     if (!source) return false;
     const auto& state = *source->Tactical().latest;
-    if (state.active != state.owner) return false;
     return kind == Kind::Item ? state.items.has_value() : kind == Kind::Pet && state.pets.has_value();
 }
 
@@ -1774,11 +1779,12 @@ const ItemOption* ItemForSlot(session::ClientSession& session, int slot)
     if (!source) return nullptr;
     const auto& battle = source->Tactical();
     const auto& state = *battle.latest;
-    if (state.active != state.owner || battle.pendingBagPage
-        || state.bagPage != source->UiFrame().native.business.bagCurrentPage) return nullptr;
+    const auto* actor = FindUnit(state, state.active);
+    if (battle.pendingBagPage || (actor && actor->id == state.owner
+        && state.bagPage != source->UiFrame().native.business.bagCurrentPage)) return nullptr;
     const auto* item = FindOption(state.items, slot);
-    return item && (item->type != ItemKind::Bomb
-        || ui::detail::TacticalBombAvailable(*source, slot, FindUnit(state, state.active)->mp)) ? item : nullptr;
+    return item && (item->type != ItemKind::Bomb || !actor || actor->id != state.owner
+        || ui::detail::TacticalBombAvailable(*source, slot, actor->mp)) ? item : nullptr;
 }
 
 const PetOption* PetForSlot(session::ClientSession& session, int slot)
@@ -1786,7 +1792,7 @@ const PetOption* PetForSlot(session::ClientSession& session, int slot)
     auto* source = CommandSession(session);
     if (!source) return nullptr;
     const auto& state = *source->Tactical().latest;
-    return state.active == state.owner ? FindOption(state.pets, slot) : nullptr;
+    return FindOption(state.pets, slot);
 }
 
 void HoverOption(session::ClientSession& session, ActionChoice choice)
@@ -1829,7 +1835,7 @@ bool ActionAvailable(session::ClientSession& session, ActionChoice choice)
         return CopyCharacter(*actor) && actor->transformMode >= 0;
     }
     const auto* forecast = Forecast(state, choice);
-    if (choice.kind == Kind::Escape && actor->id != actor->owner) {
+    if (choice.kind == Kind::Escape && actor->id != actor->owner && !actor->mercenary) {
         return false;
     }
     if ((state.preview || choice.kind == Kind::Defend || choice.kind == Kind::Escape) &&
@@ -1837,7 +1843,7 @@ bool ActionAvailable(session::ClientSession& session, ActionChoice choice)
         return false;
     }
     if (choice.kind == Kind::Interrupt) {
-        return actor->id == actor->owner && actor->hasInterrupt && actor->maxCp > 0 && forecast
+        return (actor->id == actor->owner || actor->mercenary) && actor->hasInterrupt && actor->maxCp > 0 && forecast
             && Affordable(ReadCost(*forecast), state, *actor);
     }
     if (choice.kind != Kind::Skill) {
@@ -1899,7 +1905,7 @@ std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoi
         if (skill->tech == kEarlyWarningTech) return L"射程内没有覆盖友军的固定预警";
         if (skill->tech == kResonanceTech || skill->tech == kInsightTech) return L"范围内没有可选的敌人";
     }
-    if (choice.kind == Kind::Escape && actor->id != actor->owner) return L"宠物不能发起逃跑";
+    if (choice.kind == Kind::Escape && actor->id != actor->owner && !actor->mercenary) return L"宠物不能发起逃跑";
     if (choice.kind == Kind::Transform && !CopyCharacter(*actor)) return L"当前行动者不能使用精灵变身";
     return L"当前状态或目标条件不满足";
 }
@@ -2068,7 +2074,7 @@ void ToggleSkills(session::ClientSession& session, SkillMenu menu)
     const auto& battle = source->Tactical();
     const int subject = actor->id == actor->owner ? 0 : 1;
     if (menu == SkillMenu::Magic) {
-        controls.magicSchool = battle.magicSchool[subject];
+        controls.magicSchool = actor->mercenary || actor->master >= 0 ? -1 : battle.magicSchool[subject];
         const auto hasSchool = [&](int school) {
             return std::ranges::any_of(actor->skills, [&](const Skill& skill) {
                 return IsMagicMenuSkill(skill) && static_cast<int>(skill.school) == school;
@@ -2078,8 +2084,10 @@ void ToggleSkills(session::ClientSession& session, SkillMenu menu)
             for (int school = 0; school < 7; ++school)
                 if (hasSchool(school)) { controls.magicSchool = school; break; }
         }
-        controls.skillScroll = battle.magicSkillScroll[subject][controls.magicSchool];
-    } else controls.skillScroll = subject == 0 ? battle.playerSkillScroll : battle.petSkillScroll;
+        controls.skillScroll = actor->mercenary || actor->master >= 0 ? 0
+            : battle.magicSkillScroll[subject][controls.magicSchool];
+    } else if (actor->id == actor->owner || (actor->id != actor->owner && actor->master < 0))
+        controls.skillScroll = subject == 0 ? battle.playerSkillScroll : battle.petSkillScroll;
     controls.skillFocus = controls.skillScroll;
     PositionMenus(session, controls, *actor);
 }
@@ -2209,16 +2217,11 @@ bool GamepadUsesUnitAim(const Snapshot& state, const Unit& actor, ActionChoice c
 std::vector<int> GamepadOptions(session::ClientSession& session, session::ClientSession& source, Kind kind)
 {
     std::vector<int> slots;
-    if (kind == Kind::Item) {
-        for (int slot = 8; slot < 28; ++slot) {
-            if (source.WorldScene().playerItems[slot].used != 0 && ItemForSlot(session, slot))
-                slots.push_back(slot);
-        }
-    } else if (const auto& pets = source.WorldScene().petRecords; pets) {
-        for (int slot = 0; slot < 5; ++slot) {
-            if ((*pets)[slot].used == 1 && PetForSlot(session, slot)) slots.push_back(slot);
-        }
-        if (PetForSlot(session, 255)) slots.push_back(255);
+    const auto& state = *source.Tactical().latest;
+    if (kind == Kind::Item && state.items) {
+        for (const auto& item : *state.items) if (ItemForSlot(session, item.slot)) slots.push_back(item.slot);
+    } else if (kind == Kind::Pet && state.pets) {
+        for (const auto& pet : *state.pets) if (PetForSlot(session, pet.slot)) slots.push_back(pet.slot);
     }
     return slots;
 }
@@ -2441,8 +2444,13 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
         return;
     }
     const bool pet = shortcut == Shortcut::Pet;
+    const auto* acting = FindUnit(state, state.active);
+    const int master = acting && acting->mercenary ? acting->id
+        : acting && acting->master >= 0 ? acting->master : state.owner;
     const auto member = std::ranges::find_if(state.units, [&](const Unit& unit) {
-        return IsPartyUnit(unit) && unit.owner == state.owner && (unit.id != unit.owner) == pet;
+        if (!IsPartyUnit(unit)) return false;
+        if (pet) return !unit.mercenary && unit.id != unit.owner && PetMaster(unit) == master;
+        return unit.id == master && (unit.id == unit.owner || unit.mercenary);
     });
     if (member != state.units.end()) InspectPartyMember(session, controls, state, *member);
     else GamepadNotice(controls, pet ? L"当前没有出战宠物" : L"当前没有出战角色");
@@ -2463,8 +2471,12 @@ void UseGamepadSkillSlot(session::ClientSession& session, int slot)
         GamepadNotice(*controls, L"请在本回合的指令或技能菜单操作");
         return;
     }
-    const bool pet = actor->id != actor->owner;
-    const auto bound = ReadGamepadSkills(*source, pet)[slot];
+    if (actor->mercenary || actor->master >= 0) {
+        GamepadNotice(*controls, L"请从技能菜单选择此行动者的技能");
+        return;
+    }
+    const bool pet = actor->id != actor->owner && !actor->mercenary;
+    const auto bound = actor->mercenary ? std::optional<ActionChoice>{} : ReadGamepadSkills(*source, pet)[slot];
     const auto key = std::wstring(kSkillSlotNames[slot]);
     if (controls->skills) {
         const int index = controls->skillFocus;
@@ -2958,10 +2970,11 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
         text(x, y + 6, width, L"View    ↑ AT    ↓ 敌情    ← 人物    → 宠物    LB 收放指令    RB 返回主控");
         auto* source = CommandSession(session);
         const auto* actor = CommandUnit(session);
-        const bool pet = actor && actor->id != actor->owner;
-        const auto slots = source && actor ? ReadGamepadSkills(*source, pet) : GamepadSkillSlots{};
+        const bool pet = actor && actor->id != actor->owner && !actor->mercenary;
+        const auto slots = source && actor && !actor->mercenary && actor->master < 0
+            ? ReadGamepadSkills(*source, pet) : GamepadSkillSlots{};
         const int span = (width - 54) / 4;
-        text(x + 3, y + 32, 42, actor ? (pet ? L"宠物" : L"人物") : L"等待");
+        text(x + 3, y + 32, 42, actor ? (actor->mercenary ? L"佣兵" : pet ? L"宠物" : L"人物") : L"等待");
         for (int i = 0; i < 4; ++i) {
             const int left = x + 46 + i * span;
             Box(left, y + 25, span - 3, 26, 0xFFBD975Cu, 202);
@@ -3054,6 +3067,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
             Box(detailLeft, detailY, detailWidth, height - 1, selected ? 0xFF25C57Du : 0xFF9A7848u, 205);
             Box(detailLeft + 1, detailY + 1, detailWidth - 2, height - 3, selected ? 0xFFE2F4D8u : 0xFFF8E5C3u, 206);
             auto shortName=DisplayName(unit);
+            if (unit.mercenary) shortName = L"[佣兵] " + shortName;
             if (render::TextMeasure(shortName,12)>detailWidth-12) {
                 while(!shortName.empty() && render::TextMeasure(shortName,12)>detailWidth-24) shortName.pop_back();
                 shortName+=L"…";

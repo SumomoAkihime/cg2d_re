@@ -49,6 +49,14 @@ constexpr CommandButton kCommands[]{
 };
 constexpr int kCommandCount = static_cast<int>(std::size(kCommands));
 static_assert(kCommandCount == tactical::CommandMenuLayout::rows);
+constexpr CommandButton kMercenaryCommands[]{
+    kCommands[0], kCommands[1],
+    kCommands[2], kCommands[3], kCommands[4],
+    {L"防御", tactical::MenuAction::Commands, tactical::Kind::Defend, 6},
+    kCommands[5],
+};
+static_assert(std::size(kMercenaryCommands) == tactical::CommandMenuLayout::fullMercenaryRows);
+constexpr int kCommandElementCount = tactical::CommandMenuLayout::fullMercenaryRows;
 
 WindowElement& AddArea(WindowInstance& window, ElementId id, WindowElementCallback callback)
 {
@@ -157,10 +165,26 @@ bool CommandEnabled(session::ClientSession& session, const CommandButton& button
     return tactical::ActionAvailable(session, {button.kind});
 }
 
+const CommandButton& CommandFor(session::ClientSession& session, int index)
+{
+    const auto* actor = tactical::CommandUnit(session);
+    if (actor && actor->mercenary) {
+        const auto& state = *tactical::CommandSession(session)->Tactical().latest;
+        const bool extended = state.mercenaryActors;
+        if (!extended) {
+            constexpr int legacy[]{0, 1, 5};
+            return kMercenaryCommands[legacy[index]];
+        }
+        return kMercenaryCommands[index];
+    }
+    return kCommands[index];
+}
+
 void ActivateCommand(session::ClientSession& session, int index)
 {
-    if (index < 0 || index >= kCommandCount || !tactical::CommandFrameReady(session)) return;
-    const auto& button = kCommands[index];
+    if (!tactical::CommandFrameReady(session) || index < 0 ||
+        index >= tactical::CurrentCommandMenuLayout(session).rowCount) return;
+    const auto button = CommandFor(session, index);
     if (!CommandEnabled(session, button)) audio::PlaySe_52C450(session, 55, 320);
     else if (button.menu == tactical::MenuAction::Crafts || button.menu == tactical::MenuAction::Magic) {
         tactical::ToggleSkills(session, button.menu == tactical::MenuAction::Magic
@@ -173,10 +197,11 @@ void ActivateCommand(session::ClientSession& session, int index)
 std::int32_t CommandClick(WindowInstance& window, ElementId id, std::int32_t mouse)
 {
     auto& session = *window.ownerSession;
-    if (!tactical::CommandFrameReady(session) || id < kCommandFirst || id >= kCommandFirst + kCommandCount) return 0;
+    if (!tactical::CommandFrameReady(session) || id < kCommandFirst || id >= kCommandFirst + kCommandElementCount) return 0;
     auto& controls = *session.Tactical().controls;
     const int index = static_cast<int>(id - kCommandFirst);
-    const auto& button = kCommands[index];
+    if (index >= tactical::CurrentCommandMenuLayout(session).rowCount) return 0;
+    const auto button = CommandFor(session, index);
     if ((mouse & MouseFlag_Hover) != 0 && MouseSelects(session)) {
         controls.commandFocus = index;
         if (CommandEnabled(session, button) && button.kind != tactical::Kind::Skill && button.kind != tactical::Kind::Item)
@@ -196,9 +221,9 @@ std::int32_t CommandUpdate(WindowInstance& window, std::int32_t)
     const auto layout = tactical::CurrentCommandMenuLayout(session);
     window.width = layout.width;
     window.height = layout.height;
-    for (int index = 0; index < kCommandCount; ++index) {
+    for (int index = 0; index < kCommandElementCount; ++index) {
         const auto [x, y, w, h] = layout.ButtonRect(index, controls->commandsOnLeft);
-        SetArea(window, kCommandFirst + index, x, y, w, h);
+        SetArea(window, kCommandFirst + index, x, y, w, h, index < layout.rowCount);
     }
     return 1;
 }
@@ -211,13 +236,19 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
     const auto layout = tactical::CurrentCommandMenuLayout(session);
     constexpr auto atlas = L"effects/arcane-ui/command-float.png";
     constexpr render::PngRectangle panel{12, 0, 145, 208};
+    constexpr render::PngRectangle compactPanel{12, 0, 145, 104};
+    constexpr render::PngRectangle panelBottom{12, 200, 145, 208};
     constexpr render::PngRectangle pointer{150, 165, 169, 189};
     constexpr render::PngRectangle highlight{150, 125, 267, 154};
     const int panelX = window.x + (controls.commandsOnLeft ? 0 : layout.pointer);
     const int panelWidth = layout.width - layout.pointer;
-    const bool textured = render::DrawPngImage(atlas, &panel, panelX, window.y,
-        panelWidth, layout.height, 0xFFFFFFFFu, 221) >= 0;
+    const bool compact = layout.rowCount == tactical::CommandMenuLayout::mercenaryRows;
+    const int bodyHeight = compact ? layout.height - 8 : layout.height;
+    const bool textured = render::DrawPngImage(atlas, compact ? &compactPanel : &panel, panelX, window.y,
+        panelWidth, bodyHeight, 0xFFFFFFFFu, 221) >= 0;
     if (textured) {
+        if (compact) render::DrawPngImage(atlas, &panelBottom, panelX, window.y + bodyHeight,
+            panelWidth, 8, 0xFFFFFFFFu, 221);
         const render::PngImageStyle style{.flipX = controls.commandsOnLeft};
         const int pointerX = controls.commandsOnLeft ? window.x + layout.width - 19 : window.x;
         render::DrawPngImage(atlas, &pointer, pointerX, window.y + controls.commandPointerY - 12,
@@ -226,10 +257,10 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         nativeMenuSkin::Panel(panelX, window.y, panelWidth, layout.height, kBronze, kIvoryLight, 221);
     }
 
-    for (int i = 0; i < kCommandCount; ++i) {
+    for (int i = 0; i < layout.rowCount; ++i) {
         const auto* row = window.FindElementById(kCommandFirst + i);
         if (!row || !row->visible) continue;
-        const auto& command = kCommands[i];
+        const auto command = CommandFor(session, i);
         const bool enabled = CommandEnabled(session, command);
         const bool pressed = enabled && row->mouseState == WindowMouseState_Press;
         const bool focused = controls.commandFocus == i;
@@ -246,10 +277,13 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         DrawBadge(command.icon, x + 7 + int(pressed), center - layout.iconSize / 2, layout.iconSize, enabled);
         // 绿色选中，金色常态，按下与不可用使用原生灰色字图。
         const int state = !enabled || pressed ? 2 : focused ? 1 : 0;
-        const int sx = 150 + state * 64;
-        const render::PngRectangle source{sx, i * 20, sx + 64, (i + 1) * 20};
+        const bool defend = command.kind == tactical::Kind::Defend;
+        const int sx = (defend ? 0 : 150) + state * 64;
+        const int sy = defend ? 0 : i * 20;
+        const render::PngRectangle source{sx, sy, sx + 64, sy + 20};
         const int labelX = x + row->width - 78 + int(pressed);
-        if (!textured || render::DrawPngImage(atlas, &source, labelX, center - 10, 64, 20,
+        if (render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
+                &source, labelX, center - 10, 64, 20,
                 0xFFFFFFFFu, 223) < 0) {
             CenterText(labelX, center - 10, 64, 20, command.label, 12, true, 3, enabled ? kTitleInk : kMutedInk);
         }
@@ -291,7 +325,7 @@ std::wstring RowName(session::ClientSession& source, const tactical::Unit& actor
         return row.choice.key == 1 ? L"两仪化身 · 攻姿" : L"两仪化身 · 守姿";
     if (tactical::IsJobCraftTech(skill->tech))
         return L"专属 · " + std::wstring(tactical::JobCraftName(skill->tech));
-    if (row.group >= 0) {
+    if (row.group >= 0 && actor.id == actor.owner) {
         const auto& skills = source.WorldScene().playerSkills.skills;
         const auto it = std::ranges::find(skills, row.group, &world::SkillRuntimeRecord::skillId);
         if (it != skills.end() && !it->name.empty()) return it->name;
@@ -323,6 +357,7 @@ void SaveScroll(session::ClientSession& session)
     const auto& controls = *session.Tactical().controls;
     if (controls.skillGroup >= 0) return;
     auto& battle = source->Tactical();
+    if (actor->mercenary || actor->master >= 0) return;
     if (controls.skillMenu == tactical::SkillMenu::Magic && controls.magicSchool >= 0 && controls.magicSchool < 7) {
         const int subject = actor->id == actor->owner ? 0 : 1;
         battle.magicSchool[subject] = controls.magicSchool;
@@ -434,7 +469,8 @@ void SelectSchool(session::ClientSession& session, int school)
     SaveScroll(session);
     controls.magicSchool = school;
     const int subject = actor->id == actor->owner ? 0 : 1;
-    controls.skillScroll = source->Tactical().magicSkillScroll[subject][school];
+    controls.skillScroll = actor->mercenary || actor->master >= 0 ? 0
+        : source->Tactical().magicSkillScroll[subject][school];
     controls.skillFocus = controls.skillScroll;
     controls.skillDetailScroll = 0;
     controls.skillGroup = -1;
@@ -766,7 +802,7 @@ void OpenTacticalCommands(session::ClientSession& session, const tactical::Unit&
     window->update = CommandUpdate; window->draw = CommandDraw; window->release = ReleaseTacticalWindow;
     window->secondaryCount = 0;
     WindowRuntime_ClearElements(*window);
-    for (int index = 0; index < kCommandCount; ++index) AddArea(*window, kCommandFirst + index, CommandClick);
+    for (int index = 0; index < kCommandElementCount; ++index) AddArea(*window, kCommandFirst + index, CommandClick);
     CommandUpdate(*window, -1);
     WindowRuntime_UpdateElementOrder(*window);
 }
@@ -822,10 +858,12 @@ bool HandleTacticalMenuKey(session::ClientSession& session, int key)
         return true;
     }
     if (!controls.commands) return false;
+    const int rows = tactical::CurrentCommandMenuLayout(session).rowCount;
+    if (controls.commandFocus >= rows) controls.commandFocus = 0;
     if (key == 0x0D) ActivateCommand(session, controls.commandFocus);
     else if (key >= 0x25 && key <= 0x28) {
         const int step = (key == 0x25 || key == 0x26) ? -1 : 1;
-        controls.commandFocus = (controls.commandFocus + step + kCommandCount) % kCommandCount;
+        controls.commandFocus = (controls.commandFocus + step + rows) % rows;
     } else return false;
     return true;
 }

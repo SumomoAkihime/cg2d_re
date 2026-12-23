@@ -383,7 +383,8 @@ bool ValidDanceTargeting(const Targeting& value)
 
 bool SameSacrificeUnit(const Unit& before, const Unit& after)
 {
-    return before.enemy == after.enemy && before.owner == after.owner && before.name == after.name;
+    return before.enemy == after.enemy && before.mercenary == after.mercenary
+        && before.owner == after.owner && before.master == after.master && before.name == after.name;
 }
 
 template<class Targeting>
@@ -526,7 +527,7 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& uni
     skill.subSlot = InRange(Integer(node, "subSlot", -1), -1, world::kTechniqueSlotCount - 1);
     Require(skill.subSlot < 0 || skill.skillSlot >= 0);
     if (skill.skillSlot >= 0) {
-        Require(!unit.enemy && (unit.id == unit.owner
+        Require(!unit.enemy && (IsBattleCharacter(unit)
             ? skill.subSlot >= 0 && skill.effectCommand >= 0
             : skill.subSlot < 0 && skill.skillSlot < world::kPetTechniqueSlotCount));
     }
@@ -606,6 +607,13 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
             InRange(Integer(node,"magicDefense"),0,(std::numeric_limits<int>::max)())};
     }
     unit.enemy = Boolean(node, "enemy");
+    unit.mercenary = Boolean(node, "mercenary");
+    Require(!unit.mercenary || (!unit.enemy && unit.owner >= 0 && unit.owner != unit.id));
+    if (node["master"]) {
+        Require(capability >= kMercenaryCapability && !unit.enemy && !IsBattleCharacter(unit));
+        unit.master = InRange(Integer(node, "master"), 0, kBattleSlots - 1);
+        Require(unit.master != unit.id && unit.master != unit.owner);
+    }
     unit.darkness = InRange(Integer(node, "darkness", 0), 0, 10000);
     unit.pushImmune = Boolean(node, "pushImmune");
     unit.defending = Boolean(node, "defending");
@@ -1441,6 +1449,10 @@ Preview ReadPreview(const YAML::Node& node, const YAML::Node& areas)
 
 void ReadCommandOptions(const YAML::Node& root, Snapshot& snapshot)
 {
+    const auto* actor = FindUnit(snapshot, snapshot.active);
+    const bool mercenary = snapshot.mercenaryActors && actor && actor->mercenary;
+    const bool ownsOptions = actor && actor->owner == snapshot.owner && IsBattleCharacter(*actor) &&
+        (actor->id == snapshot.owner || mercenary);
     const auto page = root["bagPage"];
     if (page) {
         snapshot.bagPage = Decimal<int>(page);
@@ -1450,8 +1462,12 @@ void ReadCommandOptions(const YAML::Node& root, Snapshot& snapshot)
         snapshot.bagPages = Decimal<int>(pages);
         Require(snapshot.bagPage && *snapshot.bagPages > 0);
     }
+    if (mercenary && (root["items"] || root["pets"])) {
+        Require(!snapshot.bagPage || *snapshot.bagPage == 0);
+        Require(!snapshot.bagPages || *snapshot.bagPages == 1);
+    }
     if (root["items"]) {
-        Require(snapshot.active == snapshot.owner && snapshot.bagPage.has_value());
+        Require(ownsOptions && snapshot.bagPage.has_value());
         auto& items = snapshot.items.emplace();
         std::bitset<20> seen;
         for (const auto& entry : Sequence(root, "items", seen.size())) {
@@ -1463,12 +1479,15 @@ void ReadCommandOptions(const YAML::Node& root, Snapshot& snapshot)
             const int range = Integer(entry, "range");
             Require(range == (type == ItemKind::Bomb ? 3 : 2)
                 || (snapshot.professionCrafts2 && type == ItemKind::Recovery && range == 5));
-            items.push_back({slot, key, type, range,
+            auto& item = items.emplace_back(ItemOption{slot, key, type, range,
                 ReadItemDiameter(entry, type, snapshot.professionCrafts3 && range == 5), ReadTiming(entry)});
+            if (const auto name = entry["name"]) item.name = text::FromUtf8Wide(String(name));
+            item.graphic = InRange(Integer(entry, "graphic", 0), 0, (std::numeric_limits<int>::max)());
+            item.count = InRange(Integer(entry, "count", 0), 0, (std::numeric_limits<int>::max)());
         }
     }
     if (root["pets"]) {
-        Require(snapshot.active == snapshot.owner);
+        Require(ownsOptions);
         auto& pets = snapshot.pets.emplace();
         std::bitset<6> seen;
         for (const auto& entry : Sequence(root, "pets", seen.size())) {
@@ -1480,7 +1499,9 @@ void ReadCommandOptions(const YAML::Node& root, Snapshot& snapshot)
             const int cell = Integer(entry, "cell");
             Require(key != 0 && !seen.test(index) && (recall ? cell == -1 : CellValid(cell)));
             seen.set(index);
-            pets.push_back({slot, key, cell, ReadTiming(entry)});
+            auto& pet = pets.emplace_back(PetOption{slot, key, cell, ReadTiming(entry)});
+            if (const auto name = entry["name"]) pet.name = text::FromUtf8Wide(String(name));
+            pet.graphic = InRange(Integer(entry, "graphic", 0), 0, (std::numeric_limits<int>::max)());
         }
     }
 }
@@ -1656,6 +1677,8 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     Require(!snapshot.professionCrafts3 || (snapshot.professionCrafts2 && capability >= kProfessionCraftCapability3));
     snapshot.professionCrafts4 = Boolean(root, "professionCrafts4");
     Require(!snapshot.professionCrafts4 || (snapshot.professionCrafts3 && capability >= kProfessionCraftCapability4));
+    snapshot.mercenaryActors = Boolean(root, "mercenaryActors");
+    Require(!snapshot.mercenaryActors || capability >= kMercenaryCapability);
     snapshot.leftBattle = Boolean(root, "leftBattle");
     if (const auto ground = root["ground"]) {
         Require(ground.IsMap());
@@ -1704,6 +1727,11 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     for (const auto& unit : snapshot.units) {
         const auto player = FindUnit(snapshot, unit.owner);
         Require(unit.enemy ? unit.owner == -1 : player && !player->enemy && player->owner == player->id);
+        if (unit.mercenary && !snapshot.mercenaryActors) Require(unit.skills.empty());
+        if (unit.master >= 0) {
+            const auto* master = FindUnit(snapshot, unit.master);
+            Require(snapshot.mercenaryActors && master && master->mercenary && master->owner == unit.owner);
+        }
         if (unit.stance && unit.stance->command == 40) {
             const auto* target = FindUnit(snapshot, unit.stance->target);
             Require(target && target->hp > 0 && !target->escaped && target->enemy == unit.enemy);
@@ -1767,7 +1795,7 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     }
     if (root["resonancePreview"]) {
         const auto* caster = FindUnit(snapshot, snapshot.active);
-        Require(snapshot.professionCrafts4 && caster && CopyCharacter(*caster) && caster->id == snapshot.owner);
+        Require(snapshot.professionCrafts4 && caster && CopyCharacter(*caster) && caster->owner == snapshot.owner);
         const auto skill = std::ranges::find(caster->skills, kResonanceTech, &Skill::tech);
         Require(skill != caster->skills.end());
         for (const auto& pair : Sequence(root, "resonancePreview", kBattleSlots / 2)) {
@@ -1932,7 +1960,7 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
         if (effect.statusRecovery) {
             Require(actor && !actor->escaped);
         }
-        if (effect.item || effect.pet) Require(actor && !actor->enemy && actor->owner == actor->id);
+        if (effect.item || effect.pet) Require(actor && IsBattleCharacter(*actor));
         if (effect.item && effect.item->type == ItemKind::Recovery && effect.item->diameter == 3) {
             Require(snapshot.professionCrafts3);
             std::bitset<kBattleSlots> seen;
@@ -2017,7 +2045,7 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
         }
         if (effect.pet && effect.pet->added) {
             const auto* pet = FindUnit(snapshot, effect.pet->unit);
-            Require(pet && pet->owner == actor->id && pet->id != actor->id);
+            Require(pet && !pet->enemy && !IsBattleCharacter(*pet) && PetMaster(*pet) == actor->id);
         }
         if (effect.push) Require(FindUnit(snapshot, effect.push->unit) || removedByHit(effect.push->unit));
         for (const auto& push : effect.pushes) {
@@ -2043,34 +2071,34 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             const auto* previous = hasPrior ? FindUnit(*prior, id) : nullptr;
             const auto* identity = recipient ? recipient : ((!sacrifice && !selfDestruct && !effect.dance) || contiguous) ? previous : nullptr;
             Require(id != snapshot.owner && (!recipient || recipient->hp == 0)
-                && (identity ? !identity->enemy && SlotValid(identity->owner) && identity->owner != id : !contiguous));
-            if (ultimate && identity) Require(identity->owner == effect.contacts.front().unit);
+                && (identity ? !identity->enemy && !IsBattleCharacter(*identity) && SlotValid(PetMaster(*identity)) : !contiguous));
+            if (ultimate && identity) Require(PetMaster(*identity) == effect.contacts.front().unit);
             if (effect.dance && identity) {
-                const int ownerId = identity->owner;
+                const int ownerId = PetMaster(*identity);
                 const auto* oldOwner = contiguous ? FindUnit(*prior, ownerId) : nullptr;
                 const auto* currentOwner = FindUnit(snapshot, ownerId);
                 const bool focused = effect.dance->effect != 8;
                 Require((focused && ownerId == effect.dance->focus)
                     || std::ranges::find(effect.contacts, ownerId, &Contact::unit) != effect.contacts.end()
                     || (!focused && std::ranges::find(effect.contacts, id, &Contact::unit) != effect.contacts.end()));
-                Require(!currentOwner || (!currentOwner->enemy && currentOwner->id == currentOwner->owner));
+                Require(!currentOwner || IsBattleCharacter(*currentOwner));
                 if (contiguous) Require(previous && SameSacrificeUnit(*previous, *identity)
-                    && oldOwner && !oldOwner->enemy && oldOwner->id == oldOwner->owner
+                    && oldOwner && IsBattleCharacter(*oldOwner)
                     && (!currentOwner || SameSacrificeUnit(*oldOwner, *currentOwner)));
             }
             if (selfDestruct && identity) {
-                const int ownerId = identity->owner;
+                const int ownerId = PetMaster(*identity);
                 const bool affected = ownerId == effect.unit
                     || std::ranges::find(effect.contacts, ownerId, &Contact::unit) != effect.contacts.end();
                 Require(affected && (!contiguous || (previous && SameSacrificeUnit(*previous, *identity))));
                 const auto* ownerIdentity = contiguous ? FindUnit(*prior, ownerId) : FindUnit(snapshot, ownerId);
-                Require(!ownerIdentity || (!ownerIdentity->enemy && ownerIdentity->id == ownerIdentity->owner));
+                Require(!ownerIdentity || IsBattleCharacter(*ownerIdentity));
             }
             if (sacrifice) {
                 const auto* sourceIdentity = actor ? actor : contiguous ? previousActor : nullptr;
-                Require(!sourceIdentity || (!sourceIdentity->enemy && sourceIdentity->owner == effect.unit));
-                Require(!recipient || recipient->owner == effect.unit);
-                if (contiguous) Require(previous && !previous->enemy && previous->owner == effect.unit
+                Require(!sourceIdentity || (!sourceIdentity->enemy && PetMaster(*sourceIdentity) == effect.unit));
+                Require(!recipient || PetMaster(*recipient) == effect.unit);
+                if (contiguous) Require(previous && !previous->enemy && PetMaster(*previous) == effect.unit
                     && (!recipient || SameSacrificeUnit(*previous, *recipient)));
             }
         }
@@ -2193,8 +2221,10 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
         battle.inputReady.reset();
         battle.feedback.clear();
     }
-    if (newWave) battle.pendingBagPage.reset();
-    if (snapshot.bagPage && (!battle.pendingBagPage || snapshot.bagPage == battle.pendingBagPage)) {
+    const auto* active = FindUnit(snapshot, snapshot.active);
+    const bool mercenaryBag = snapshot.mercenaryActors && active && active->mercenary && active->owner == snapshot.owner;
+    if (newWave || mercenaryBag) battle.pendingBagPage.reset();
+    if (!mercenaryBag && snapshot.bagPage && (!battle.pendingBagPage || snapshot.bagPage == battle.pendingBagPage)) {
         session.UiFrame().native.business.bagCurrentPage = *snapshot.bagPage;
         battle.pendingBagPage.reset();
     }
@@ -2207,6 +2237,8 @@ std::wstring RejectMessage(std::string_view code)
 {
     if (code == "TURN_STALE") return L"行动时机已过，请等待下一次行动。";
     if (code == "ACTION_NOT_ALLOWED") return L"当前无法执行这项行动。";
+    if (code == "INSUFFICIENT_MP") return L"魔力不足，无法施放技能。";
+    if (code == "MERCENARY_CLIENT_REQUIRED") return L"队伍中有人需要更新客户端，才能带佣兵进入战棋。";
     if (code == "TEAM_NOT_READY") return L"队伍尚未满足参战条件。";
     if (code == "LEADER_REQUIRED") return L"请由队长发起挑战。";
     if (code == "ENEMY_SOURCE_MISSING") return L"敌方配置缺失，暂时无法挑战。";
@@ -2755,8 +2787,12 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
         break;
     }
     case Kind::Item: {
-        if (active->id != active->owner || !snapshot->items || battle.pendingBagPage ||
-            snapshot->bagPage != session.UiFrame().native.business.bagCurrentPage || !SlotValid(target)) return false;
+        if (!IsBattleCharacter(*active) || !snapshot->items || !SlotValid(target)) return false;
+        if (active->mercenary) {
+            if (!snapshot->mercenaryActors || snapshot->bagPage != 0) return false;
+        } else if (battle.pendingBagPage || snapshot->bagPage != session.UiFrame().native.business.bagCurrentPage) {
+            return false;
+        }
         const auto entry = std::ranges::find(*snapshot->items, tech, &ItemOption::slot);
         const auto* recipient = FindUnit(*snapshot, target);
         if (entry == snapshot->items->end() || entry->key != key || !recipient || recipient->hp <= 0 ||
@@ -2764,7 +2800,8 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
         break;
     }
     case Kind::Pet: {
-        if (active->id != active->owner || !snapshot->pets || target != -1) return false;
+        if (!IsBattleCharacter(*active) || (active->mercenary && !snapshot->mercenaryActors) ||
+            !snapshot->pets || target != -1) return false;
         const auto entry = std::ranges::find(*snapshot->pets, tech, &PetOption::slot);
         if (entry == snapshot->pets->end() || entry->key != key) return false;
         break;
@@ -2821,6 +2858,7 @@ bool SelectTacticalBagPage(session::ClientSession& presentation, int page)
     auto& battle = session.Tactical();
     auto& business = session.UiFrame().native.business;
     if (!battle.latest || battle.pendingBagPage) return false;
+    if (battle.latest->active != battle.latest->owner) return false;
     const int pages = battle.latest->bagPages.value_or(business.bagPageCount);
     if (page < 0 || page >= pages || battle.latest->bagPage == page) return false;
     const auto lease = battle.latest->lease;
@@ -2906,8 +2944,8 @@ void UpdateProtocol(session::ClientSession& session)
     const auto id = connection.Id();
     const auto binding = state.bindingEpoch;
     // 本项目服务端只要求先绑定版本 1，随后取已支持版本的最大值。保持 FIFO，
-    // 两个声明均成功入队且角色未切换后，才发送依赖高版本的只读请求。
-    for (const int version : {1, kProfessionCraftCapability4}) {
+    // 保留 51 的声明，旧服会忽略新增的 52。
+    for (const int version : {1, kProfessionCraftCapability4, kMercenaryCapability}) {
         if (state.capability >= version) continue;
         if (!ReadyWorld(session) ||
             SendCommand(connection, std::format("TcCap {} \n", version)) != network::SendResult::Queued ||
