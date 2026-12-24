@@ -601,6 +601,20 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
         }
     }
     const bool windowFocus = ui::HasGamepadWindowFocus(*target);
+    const bool panelConfirm = pressed(GamepadButton::South) && !cancel && !menu;
+    const bool mercenaryFilter = pressed(GamepadButton::North);
+    const int mercenaryPage = static_cast<int>(pressed(GamepadButton::RightShoulder))
+        - static_cast<int>(pressed(GamepadButton::LeftShoulder));
+    if (map && npc && windowFocus && !textEntry && !pointerHeld &&
+        (step.x || step.y || panelConfirm || cancel || mercenaryFilter || mercenaryPage) &&
+        ui::NavigateGamepadMercenaryPanel(*target, step.x, step.y, mercenaryPage,
+            mercenaryFilter, panelConfirm, cancel)) {
+        ReleaseControls();
+        gPad.confirmConsumed = south;
+        gPad.cancelConsumed = cancel;
+        gPad.previous = sample;
+        return;
+    }
     if (cancel && map && !npc && windowFocus && ui::CloseTopmostNonDefaultWindow(*target))
         gPad.cancelConsumed = true;
     std::optional<ui::GamepadWindowPoint> focus;

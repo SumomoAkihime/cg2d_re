@@ -6,6 +6,7 @@
 #include "WindowExtension.hpp"
 #include "WindowComponentHost.hpp"
 #include "WindowRuntimeInternal.hpp"
+#include "windows/MercenaryDialogLayout.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -49,7 +50,7 @@ bool HasControls(session::ClientSession& session, const WindowInstance& window) 
         });
 }
 
-const WindowInstance* FrontWindow(session::ClientSession& session)
+WindowInstance* FrontWindow(session::ClientSession& session)
 {
     const auto& native = detail::WindowRuntime_Windows(session);
     const int count = static_cast<int>(std::ranges::find(native, nullptr) - native.begin());
@@ -93,6 +94,13 @@ bool HasGamepadWindowFocus(session::ClientSession& session)
         if (extension && (extension->window.state & component_detail::WIN_STATE_ACTIVE)
             && HasControls(session, extension->window)) return true;
     return false;
+}
+
+bool NavigateGamepadMercenaryPanel(session::ClientSession& session, int horizontal, int vertical,
+    int pageStep, bool filter, bool confirm, bool back)
+{
+    auto* window = FrontWindow(session);
+    return window && detail::RouteMercenaryDialogGamepad(*window, horizontal, vertical, pageStep, filter, confirm, back);
 }
 
 std::optional<GamepadWindowPoint> FindGamepadWindowFocus(

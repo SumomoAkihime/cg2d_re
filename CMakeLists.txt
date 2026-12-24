@@ -288,6 +288,8 @@ set(cg2d_re_startup_sources
     src/ui/windows/WindowCrystalShop.cpp
     src/ui/windows/WindowCrystalTrade.cpp
     src/ui/windows/WindowDialog.cpp
+    src/ui/windows/MercenaryPanel.cpp
+    src/ui/windows/MercenaryDialogLayout.cpp
     src/ui/windows/WindowEmote.cpp
     src/ui/windows/WindowGather.cpp
     src/ui/windows/WindowGroupSelect.cpp

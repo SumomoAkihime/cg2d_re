@@ -2,11 +2,14 @@
 #include "cg/network/CgConnection.hpp"
 #include "cg/core/LegacyNoOp.hpp"
 #include "cg/core/m_log.hpp"
+#include "cg/platform/MainLoop.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/RendererResources.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
+#include "MercenaryDialogLayout.hpp"
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/WorldMapState.hpp"
@@ -41,6 +44,118 @@ enum class WindowDialogElementId : ElementId {
 };
 
 namespace detail {
+
+namespace {
+constexpr std::uint8_t kMercenaryRoster = 0x08u;
+constexpr std::uint8_t kMercenaryManagement = 0x10u;
+constexpr std::uint8_t kMercenaryGamepad = 0x20u;
+constexpr std::uint8_t kMercenaryBackPending = 0x40u;
+constexpr std::uint8_t kMercenaryCatalogue = 0x80u;
+}
+
+MercenaryDialogLayout ReadMercenaryDialogLayout(const WindowInstance& window) noexcept
+{
+    MercenaryDialogLayout layout;
+    if ((window.id != WindowId_Dialog && window.id != WindowId_DialogCreate) ||
+        !window.ownerSession || (window.state & 0x8000u)) return layout;
+    const auto& dialog = window.ownerSession->UiFrame().native.dialog;
+    const auto& npc = window.ownerSession->WorldScene().npcDialog;
+    const auto& message = dialog.message;
+    if (npc.type != 2 || dialog.reply.type != 2 || npc.request != dialog.reply.request ||
+        npc.target != dialog.reply.target || message.inputCount || !message.lines ||
+        message.firstSelectableLine != 1 || message.lineCount < 2 || message.lineCount > 9) return layout;
+    if (message.options & kMercenaryCatalogue) {
+        layout = ParseMercenaryCatalogue(dialog.lines.back().text, message.lineCount - 1);
+    } else {
+        if (message.options & kMercenaryRoster) layout.kind = MercenaryPanelKind::roster;
+        else if (message.options & kMercenaryManagement) layout.kind = MercenaryPanelKind::management;
+        else return layout;
+        layout.count = layout.choiceCount = message.lineCount - 1;
+    }
+    layout.title = message.lines[0].text;
+    for (int row = 0; row < layout.count; ++row) layout.labels[row] = message.lines[row + 1].text;
+    return layout;
+}
+
+static bool DismissMercenaryDialog(WindowInstance& window)
+{
+    if (ReadMercenaryDialogLayout(window).kind == MercenaryPanelKind::none) return false;
+    const auto* close = window.FindElementById(WindowDialogElementId::HandleButtons_2);
+    if (!close || !close->visible) return false;
+    const auto session = window.ownerSession;
+    auto& message = session->UiFrame().native.dialog.message;
+    if (!message.reply || !message.reply(*session, 2, -1, nullptr, 0)) return false;
+    window.state |= 0x8000u;
+    message.closeCallbackPending = 0;
+    return true;
+}
+
+static bool SubmitMercenaryChoice(WindowInstance& window, int row, int count);
+
+static bool ReturnFromMercenaryDialog(WindowInstance& window)
+{
+    const auto panel = ReadMercenaryDialogLayout(window);
+    if (panel.kind == MercenaryPanelKind::catalogue)
+        return SubmitMercenaryChoice(window, panel.backRow, panel.choiceCount);
+    if (panel.kind != MercenaryPanelKind::management)
+        return DismissMercenaryDialog(window);
+    auto& session = *window.ownerSession;
+    auto& npc = session.WorldScene().npcDialog;
+    auto& message = session.UiFrame().native.dialog.message;
+    auto& objects = session.WorldScene().objects;
+    const int slot = world::detail::FindWorldObjectSlot_444FA0(session, npc.target);
+    if (!objects || slot < 0 || static_cast<std::size_t>(slot) >= objects->size() ||
+        !session.TacticalProtocol().npcDialogueAvailable) return DismissMercenaryDialog(window);
+    const auto& actor = (*objects)[static_cast<std::size_t>(slot)];
+    if (!actor.used || !actor.action || actor.objectIndex != npc.target) return DismissMercenaryDialog(window);
+
+    const world::detail::NearbyNpc recruiter{npc.target, actor.coordinate0C.Peek(), actor.coordinate1C.Peek(), {}};
+    const int type = npc.type;
+    npc.type = -1;
+    const auto result = world::detail::RequestNpcDialogue(session, recruiter);
+    if (result != world::detail::FieldRequestResult::Queued) {
+        npc.type = type;
+        if (result == world::detail::FieldRequestResult::Throttled) message.options |= kMercenaryBackPending;
+        return false;
+    }
+    window.state |= 0x8000u;
+    message.closeCallbackPending = 0;
+    return true;
+}
+
+static bool SubmitMercenaryChoice(WindowInstance& window, int row, int count)
+{
+    if (row < 0 || row >= count) return false;
+    const auto panel = ReadMercenaryDialogLayout(window);
+    if (panel.kind == MercenaryPanelKind::roster && panel.structured &&
+        row < panel.count && panel.entries[row].state == 4) return false;
+    auto& message = window.ownerSession->UiFrame().native.dialog.message;
+    if ((message.options & kMercenaryBackPending) || !message.reply ||
+        !message.reply(*window.ownerSession, 0, row, nullptr, 0)) return false;
+    window.state |= 0x8000u;
+    message.closeCallbackPending = 0;
+    return true;
+}
+
+bool RouteMercenaryDialogGamepad(WindowInstance& window, int horizontal, int vertical,
+    int pageStep, bool filter, bool confirm, bool back)
+{
+    const auto panel = ReadMercenaryDialogLayout(window);
+    if (panel.kind == MercenaryPanelKind::none) return false;
+    auto& message = window.ownerSession->UiFrame().native.dialog.message;
+    message.options |= kMercenaryGamepad;
+    if (message.options & kMercenaryBackPending) return true;
+    const bool horizontalCards = panel.structured && panel.kind != MercenaryPanelKind::management;
+    const int step = horizontalCards ? horizontal : vertical;
+    if (back) (void)ReturnFromMercenaryDialog(window);
+    else if (confirm) (void)SubmitMercenaryChoice(window, message.selectedInput, panel.count);
+    else if (filter) (void)SubmitMercenaryChoice(window, panel.filterRow, panel.choiceCount);
+    else if (pageStep)
+        (void)SubmitMercenaryChoice(window, pageStep < 0 ? panel.previousRow : panel.nextRow, panel.choiceCount);
+    else if (step)
+        message.selectedInput = (message.selectedInput + (step > 0 ? 1 : panel.count - 1)) % panel.count;
+    return true;
+}
 
 // 回调与内部函数前置声明。
 
@@ -300,8 +415,18 @@ static std::int32_t WindowDialog_Update(WindowInstance& callbackWindow, const st
         if (auto* const handleTextSelectionElement3 = window->FindElementById(WindowDialogElementId::HandleTextSelection); handleTextSelectionElement3) handleTextSelectionElement3->width = window->width;
         window = currentWindow;
         if (auto* const handleTextSelectionElement4 = window->FindElementById(WindowDialogElementId::HandleTextSelection); handleTextSelectionElement4) handleTextSelectionElement4->height = window->height;
+        if (ReadMercenaryDialogLayout(callbackWindow).kind != MercenaryPanelKind::none) {
+            if (auto* const close = window->FindElementById(WindowDialogElementId::HandleButtons_2)) {
+                const auto rect = MercenaryPanelCloseRect(window->width);
+                close->x = rect.x;
+                close->y = rect.y;
+                close->width = rect.width;
+                close->height = rect.height;
+            }
+        }
         const std::int32_t count = std::bit_cast<std::int8_t>(dialog.message.inputCount);
-        dialog.message.selectedInput = -1;
+        // The mercenary panel has no input fields and uses the dialog cursor as its selected row.
+        dialog.message.selectedInput = ReadMercenaryDialogLayout(callbackWindow).kind == MercenaryPanelKind::none ? -1 : 0;
         if (count > 0) {
             dialog.message.inputTexts.clear();
             try { dialog.message.inputTexts.resize(static_cast<std::size_t>(count)); }
@@ -364,6 +489,12 @@ static std::int32_t WindowDialog_Update(WindowInstance& callbackWindow, const st
     dialog.message.hoveredButton = 0;
     dialog.message.hoveredRow = -1;
     dialog.message.events = MouseFlag_None;
+    if ((dialog.message.options & kMercenaryBackPending) &&
+        platform::ReadTickCount64() > callbackWindow.ownerSession->WorldScene().lastCursorFacingRequestTick + 500u) {
+        dialog.message.options &= ~kMercenaryBackPending;
+        if (ReadMercenaryDialogLayout(callbackWindow).kind == MercenaryPanelKind::management)
+            (void)ReturnFromMercenaryDialog(callbackWindow);
+    }
     return 1;
 }
 
@@ -416,6 +547,37 @@ static std::int32_t WindowDialog_Draw(WindowInstance& callbackWindow, const std:
             window = currentWindow;
             dialog.message.closeCallbackPending = 0;
         }
+    }
+    const auto mercenary = ReadMercenaryDialogLayout(callbackWindow);
+    if (mercenary.kind != MercenaryPanelKind::none) {
+        const auto primary = MercenaryPanelPrimaryRect(mercenary.kind, window->width, window->height);
+        const auto back = MercenaryPanelBackRect(mercenary.kind, window->width, window->height);
+        const auto hovered = [&](const MercenaryPanelRect& rect) {
+            return HitTestMouseRect_5049A0(*window->ownerSession,
+                window->x + rect.x, window->y + rect.y, window->x + rect.x + rect.width,
+                window->y + rect.y + rect.height, -1) != 0;
+        };
+        MercenaryPanelInteraction input;
+        input.selectedRow = dialog.message.selectedInput;
+        input.hoveredRow = dialog.message.hoveredRow - dialog.message.firstSelectableLine;
+        input.primaryHovered = hovered(primary);
+        input.backHovered = hovered(back);
+        input.primaryPressed = input.primaryHovered && (dialog.message.events & MouseFlag_LHoldPhysical) != 0;
+        input.backPressed = (dialog.message.options & kMercenaryBackPending) ||
+            (input.backHovered && (dialog.message.events & MouseFlag_LHoldPhysical) != 0);
+        input.gamepad = (dialog.message.options & kMercenaryGamepad) != 0;
+        const auto hold = (dialog.message.events & MouseFlag_LHoldPhysical) != 0;
+        input.filterHovered = mercenary.filterRow >= 0 && hovered(MercenaryPanelFilterRect(mercenary.kind, window->width, window->height));
+        input.previousHovered = mercenary.previousRow >= 0 && hovered(MercenaryPanelPreviousRect(mercenary.kind, window->width, window->height));
+        input.nextHovered = mercenary.nextRow >= 0 && hovered(MercenaryPanelNextRect(mercenary.kind, window->width, window->height));
+        input.filterPressed = input.filterHovered && hold;
+        input.previousPressed = input.previousHovered && hold;
+        input.nextPressed = input.nextHovered && hold;
+        const bool horizontalCards = mercenary.structured && mercenary.kind != MercenaryPanelKind::management;
+        const auto catalogue = horizontalCards ? mercenary.Catalogue() : MercenaryCatalogueLayout{};
+        DrawMercenaryPanel(callbackWindow, mercenary.kind, mercenary.title, mercenary.Rows(),
+            input, horizontalCards ? &catalogue : nullptr);
+        return 1;
     }
     for (std::int32_t row = 0; row < dialog.message.lineCount; ++row) {
         const std::wstring& text = dialog.message.lines[row].text;
@@ -540,7 +702,7 @@ static std::int32_t WindowDialog_HandleButtons(WindowInstance& callbackWindow, c
         if ((state & MouseFlag_LDownEvent) != 0) {
             if (dialog.message.reply != nullptr) {
                 const std::int32_t selected = dialog.message.selectedInput;
-                if (selected >= 0) {
+                if (selected >= 0 && dialog.message.inputCount != 0) {
                     dialog.message.inputTexts[selected] = input::ContextText(dialog.input);
                 }
                 const std::uint8_t count = dialog.message.inputCount;
@@ -574,6 +736,51 @@ static std::int32_t WindowDialog_HandleTextSelection(WindowInstance& callbackWin
     if (!currentWindow) return 0;
     std::int32_t inputCount = std::bit_cast<std::int8_t>(dialog.message.inputCount);
     dialog.message.events = state;
+    const auto mercenary = ReadMercenaryDialogLayout(callbackWindow);
+    if (mercenary.kind != MercenaryPanelKind::none) {
+        const auto hit = [&](const MercenaryPanelRect& rect) {
+            const auto x = currentWindow->x + rect.x;
+            const auto y = currentWindow->y + rect.y;
+            return rect.width > 0 && rect.height > 0 && HitTestMouseRect_5049A0(
+                *callbackWindow.ownerSession, x, y, x + rect.width, y + rect.height, -1) != 0;
+        };
+        if ((state & MouseFlag_LDownEvent) != 0) {
+            if (hit(MercenaryPanelPrimaryRect(mercenary.kind, currentWindow->width, currentWindow->height))) {
+                dialog.message.options &= ~kMercenaryGamepad;
+                (void)SubmitMercenaryChoice(callbackWindow, dialog.message.selectedInput, mercenary.count);
+                return 1;
+            }
+            if (hit(MercenaryPanelBackRect(mercenary.kind, currentWindow->width, currentWindow->height))) {
+                (void)ReturnFromMercenaryDialog(callbackWindow);
+                return 1;
+            }
+            const int width = currentWindow->width, height = currentWindow->height;
+            for (const auto& [controlRow, rect] : {
+                    std::pair{mercenary.filterRow, MercenaryPanelFilterRect(mercenary.kind, width, height)},
+                    std::pair{mercenary.previousRow, MercenaryPanelPreviousRect(mercenary.kind, width, height)},
+                    std::pair{mercenary.nextRow, MercenaryPanelNextRect(mercenary.kind, width, height)}}) {
+                if (controlRow >= 0 && hit(rect)) {
+                    (void)SubmitMercenaryChoice(callbackWindow,controlRow,mercenary.choiceCount);
+                    return 1;
+                }
+            }
+        }
+        for (int row = 0; row < mercenary.count; ++row) {
+            const auto rect = MercenaryPanelRowRect(mercenary.kind,
+                currentWindow->width, currentWindow->height, row, mercenary.count);
+            if (!hit(rect)) continue;
+            dialog.message.hoveredRow = row + dialog.message.firstSelectableLine;
+            if ((state & (MouseFlag_LDownEvent | MouseFlag_LDblClickEvent)) != 0) {
+                dialog.message.selectedInput = row;
+                dialog.message.options &= ~kMercenaryGamepad;
+                if ((state & MouseFlag_LDblClickEvent) != 0)
+                    (void)SubmitMercenaryChoice(callbackWindow,row,mercenary.count);
+                return 1;
+            }
+            break;
+        }
+        return 0;
+    }
     WindowInstance* window = currentWindow;
     const auto inputX = static_cast<std::int16_t>(window->x + 24);
     const auto inputWidth = static_cast<std::int16_t>(window->width - 48);
@@ -1090,7 +1297,46 @@ static cg::yobi::YobiAction* WindowDialog_OpenText(
     if (type == 2) {
         lineHeight = 20;
         dialog.reply.firstLine = network::ParseDelimitedInteger_52CFA0(text, '\n', 1);
-        text = const_cast<char*>(std::strchr(text, '\n')) + 1;
+        if (char* const delimiter = std::strchr(text, '\n')) text = delimiter + 1;
+        if ((dialog.reply.firstLine == 1 || dialog.reply.firstLine == 2) && buttons == 2) {
+            const auto decoded = cg::text::FromGbkWide(text);
+            std::wstring_view body(decoded);
+            std::array<std::wstring_view, 10> parts{};
+            std::size_t count = 0;
+            while (!body.empty() && count < parts.size()) {
+                const auto next = body.find(L'\n');
+                auto part = body.substr(0, next);
+                if (!part.empty() && part.back() == L'\r') part.remove_suffix(1);
+                parts[count++] = part;
+                body = next == body.npos ? std::wstring_view{} : body.substr(next + 1);
+            }
+            const auto headerLines = static_cast<std::size_t>(dialog.reply.firstLine);
+            if (body.empty() && count > headerLines && count - headerLines <= 8) {
+                const auto choiceCount = count - headerLines;
+                const auto catalogue = headerLines == 2 ?
+                    ParseMercenaryCatalogue(parts[1], static_cast<int>(choiceCount)) : MercenaryDialogLayout{};
+                const auto panel = headerLines == 2 ? catalogue.kind :
+                    ClassifyMercenaryPanel(parts[0], {parts.data() + 1, choiceCount});
+                if (panel != MercenaryPanelKind::none) {
+                    const bool horizontalCards = catalogue.structured && panel != MercenaryPanelKind::management;
+                    const int panelWidth = horizontalCards ?
+                        std::clamp(render::GetRendererLogicalWidth() - 24, 600, kMercenaryCatalogueWidth) :
+                        kMercenaryPanelWidth;
+                    const int panelHeight = horizontalCards ? kMercenaryCatalogueHeight :
+                        panel == MercenaryPanelKind::roster ? kMercenaryRosterHeight : kMercenaryManagementHeight;
+                    dialog.lines[0].text = parts[0];
+                    if (catalogue.structured) dialog.lines.back().text = parts[1];
+                    for (std::size_t row = 0; row < choiceCount; ++row)
+                        dialog.lines[row + 1].text = parts[row + headerLines];
+                    return WindowDialog_Open(session, (640 - panelWidth) / 2, (480 - panelHeight) / 2,
+                        panelWidth, panelHeight, imageNo, buttons, dialog.lines.data(),
+                        static_cast<int>(choiceCount + 1), lineHeight, 1, 0, nullptr, 0, 2,
+                        catalogue.structured ? kMercenaryCatalogue :
+                            panel == MercenaryPanelKind::roster ? kMercenaryRoster : kMercenaryManagement,
+                        &WindowDialog_Reply, nullptr, 1, 0);
+                }
+            }
+        }
     }
     const std::int32_t columns = cg::yobi::CalculateDialogTextColumns_49C5C0(static_cast<std::int16_t>(width));
     const std::int32_t lines = cg::yobi::CalculateDialogVisibleLines_49C5E0(
