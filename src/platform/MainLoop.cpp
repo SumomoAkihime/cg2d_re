@@ -3,6 +3,7 @@
 #include "cg/platform/AutomationInput.hpp"
 #include "cg/platform/GamepadInput.hpp"
 #include "cg/ui/GamepadTextEntry.hpp"
+#include "cg/ui/GamepadNpcMenu.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "../scene/login/LoginStateDependencies.hpp"
@@ -220,7 +221,10 @@ static void AdvanceSessionFrame(session::ClientSession& session, const bool capt
     UpdateAudioAndSkipMciClose_52CD30(session, -1);
     world::Update(session);
     script::UpdateLuaScene(session);
-    if (isCurrent) ui::DrawGamepadTextEntry(session);
+    if (isCurrent) {
+        ui::DrawGamepadNpcMenu(session);
+        ui::DrawGamepadTextEntry(session);
+    }
     if (isCurrent && wasMapScene && session.WorldScene().sceneType != 9) {
         world::detail::InvalidateMapPrefetch();
     }

@@ -7,6 +7,7 @@
 #include "cg/platform/MainLoop.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/text/Encoding.hpp"
+#include "cg/ui/GamepadNpcMenu.hpp"
 #include "cg/world/PetTechniqueRecord.hpp"
 #include "cg/world/PlayerSlots.hpp"
 
@@ -2474,7 +2475,8 @@ std::string_view ProtocolHeader(std::string_view line) noexcept
 {
     const auto header = line.substr(0, line.find_first_of(std::string_view(" \r\n\0", 4)));
     if (header == "TcState" || header == "TcStatePart" || header == "TcReject" || header == "TcEnd"
-        || header == "TcPassive" || header == "TcRes" || header == "ArWear" || header == "ArState" || header == "ArStatePart") return header;
+        || header == "TcPassive" || header == "TcRes" || header == "TcNpcV" || header == "TcNpcL"
+        || header == "ArWear" || header == "ArState" || header == "ArStatePart") return header;
     return {};
 }
 
@@ -2494,6 +2496,19 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
     auto& session = connection.Owner();
     auto& battle = session.Tactical();
     auto& state = session.TacticalProtocol();
+    if (header == "TcNpcV" || header == "TcNpcL") {
+        if (!ConnectedWorld(session) || !WorldSession(session) || !state.npcDialogueProbeSent
+            || line.size() <= separator + 3 || line.size() > 8192 || line[separator] != ' '
+            || !line.ends_with(" \n")) return true;
+        const auto payload = line.substr(separator + 1, line.size() - separator - 3);
+        if (!ValidToken(payload, true)) return true;
+        if (header == "TcNpcV") {
+            state.npcDialogueAvailable = payload == "1";
+        } else if (state.npcDialogueAvailable) {
+            ui::ReceiveGamepadNpcChoices(session, payload);
+        }
+        return true;
+    }
     if (header == "TcPassive") {
         if (!WorldSession(session) || session.WorldScene().logoutToTownPending != 0) return true;
         using Recovery = ProtocolState::Recovery;
@@ -2951,6 +2966,12 @@ void UpdateProtocol(session::ClientSession& session)
             SendCommand(connection, std::format("TcCap {} \n", version)) != network::SendResult::Queued ||
             connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = version;
+    }
+    // 独立探测地图 NPC 选择，旧服忽略 53，战棋规则版本维持原有协商。
+    if (!state.npcDialogueProbeSent) {
+        if (SendCommand(connection, "TcCap 53 \n") != network::SendResult::Queued
+            || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.npcDialogueProbeSent = true;
     }
     const auto& stats = state.statusResistances;
     if (!session.Tactical().Active() && (!stats.request || stats.dirty || stats.pending))

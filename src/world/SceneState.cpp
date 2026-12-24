@@ -5503,6 +5503,41 @@ static FieldRequestResult FieldSendResult(network::SendResult result)
     }
 }
 
+FieldRequestResult RequestNearbyNpcChoices(session::ClientSession& session, const std::uint32_t token)
+{
+    if (!token || !session.TacticalProtocol().npcDialogueAvailable || !FieldCommandReady(session))
+        return FieldRequestResult::Unavailable;
+    const auto& position = *session.WorldScene().map.crypt;
+    const auto packet = std::format("TcNpcQ {}|{}|{} \n", token, position.playerX.Peek(), position.playerY.Peek());
+    return FieldSendResult(session.Connection().SendPacket(packet.data(), static_cast<std::uint32_t>(packet.size())));
+}
+
+FieldRequestResult RequestNpcDialogue(session::ClientSession& session, const NearbyNpc& npc)
+{
+    if (npc.objectIndex < 0 || !session.TacticalProtocol().npcDialogueAvailable || !FieldCommandReady(session))
+        return FieldRequestResult::Unavailable;
+    auto& scene = session.WorldScene();
+    const int x = scene.map.crypt->playerX.Peek(), y = scene.map.crypt->playerY.Peek();
+    const auto dx = static_cast<std::int64_t>(npc.x) - x, dy = static_cast<std::int64_t>(npc.y) - y;
+    if (dx < -1 || dx > 1 || dy < -1 || dy > 1) return FieldRequestResult::NoNpc;
+    if (scene.lastCursorFacingRequestTick + 500u >= platform::ReadTickCount64())
+        return FieldRequestResult::Throttled;
+
+    const int direction = dx == 0 && dy == 0 ? scene.player->action->direction
+        : static_cast<int>(GetEightWayMapDirection_46CDF0(static_cast<float>(dx), static_cast<float>(dy)));
+    if (direction < 0 || direction >= static_cast<int>(gDirectionDeltas55D9DC.size()))
+        return FieldRequestResult::Unavailable;
+    const wchar_t encoded = static_cast<wchar_t>(EncodeMovementDirectionByte_46BD20(direction, 1) & 0xFFu);
+    const auto fourth = std::bit_cast<std::int32_t>(scene.movementPathFourth);
+    const auto queued = session.Connection().SendPlayerMovementPath(x, y, std::wstring_view(&encoded, 1),
+        fourth, npc.objectIndex);
+    if (queued == network::SendResult::Queued) {
+        static_cast<void>(SetPlayerFacingDirection_51A040(session, direction));
+        scene.lastCursorFacingRequestTick = platform::ReadTickCount64();
+    }
+    return FieldSendResult(queued);
+}
+
 FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y)
 {
     if (!FieldCommandReady(session)) return FieldRequestResult::Unavailable;

@@ -115,6 +115,15 @@ enum class FieldRequestResult { Queued, Applied, Unavailable, Blocked, Throttled
 FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y);
 FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc);
 
+struct NearbyNpc {
+    std::int32_t objectIndex;
+    std::int32_t x;
+    std::int32_t y;
+    std::wstring name;
+};
+FieldRequestResult RequestNearbyNpcChoices(session::ClientSession& session, std::uint32_t token);
+FieldRequestResult RequestNpcDialogue(session::ClientSession& session, const NearbyNpc& npc);
+
 // 原四个地图绘制源计数，仍由 SceneState 持有并由 46BD40 逐项清零。
 extern std::uint32_t gPrimaryMapGraphicCount_9FB934; // 原全局：0x009FB934。
 extern std::uint32_t gMapObjectGraphicCount_9FB928; // 原全局：0x009FB928。
