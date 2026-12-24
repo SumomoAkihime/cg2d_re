@@ -10,6 +10,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalBattleView.hpp"
+#include "cg/ui/GamepadNpcMenu.hpp"
 #include "cg/ui/GamepadTextEntry.hpp"
 #include "cg/ui/GamepadWindowFocus.hpp"
 #include "../ui/WindowRuntimeState.hpp"
@@ -113,6 +114,7 @@ void ReleaseInputs() noexcept
     }
     ReleaseControls();
     gPad = {};
+    ui::CloseGamepadNpcMenu();
     ui::CloseGamepadTextEntry();
 }
 
@@ -477,6 +479,21 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const bool battle = target->Tactical().Active();
     const auto& scene = target->WorldScene();
     const bool map = scene.sceneType == 9 && !battle;
+    if (ui::GamepadNpcMenuActive()) {
+        const auto step = NavigationStep(Movement(sample), now);
+        ui::UpdateGamepadNpcMenu(*target, step.y ? step.y : step.x, pressed(GamepadButton::South),
+            !map || scene.npcDialog.type != -1 || TextEntryActive(*target)
+            || ui::HasGamepadWindowFocus(*target) || ReadSessionMouseHeldButtons(*target) != 0
+            || pressed(GamepadButton::East) || pressed(GamepadButton::North) || pressed(GamepadButton::Start)
+            || pressed(GamepadButton::Back));
+        ReleaseControls();
+        if (!ui::GamepadNpcMenuActive()) {
+            gPad.repeatDirection = -1;
+            gPad.waitingForNeutral = !Neutral(sample);
+        }
+        gPad.previous = sample;
+        return;
+    }
     if (HandleBottomBarShortcuts(*target, sample, map)
         || HandleBottomBarSelection(*target, sample, map, now)
         || HandleBattleShortcuts(*target, sample, now)) return;
@@ -484,6 +501,13 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const auto move = Movement(sample);
     const int fieldDirection = move.Direction();
     const bool interact = map && pressed(GamepadButton::North);
+    if (interact && !npc && target->TacticalProtocol().npcDialogueAvailable
+        && !TextEntryActive(*target) && !ui::GamepadTextEntryActive() && !ui::HasGamepadWindowFocus(*target)
+        && !gPad.leftDown && !gPad.rightDown && ReadSessionMouseHeldButtons(*target) == 0) {
+        if (ui::OpenGamepadNpcMenu(*target)) gPad.repeatDirection = -1;
+        gPad.previous = sample;
+        return;
+    }
     // The held direction picks which NPC to face without queuing a step after Y.
     if (interact && fieldDirection >= 0) gPad.npcDirectionHeld = true;
     if (!map || fieldDirection < 0) gPad.npcDirectionHeld = false;

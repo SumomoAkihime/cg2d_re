@@ -1809,7 +1809,7 @@ SendResult CgConnection::SendCraftDuration(const std::int32_t value)
 SendResult CgConnection::SendPlayerMovementPath(const std::int32_t first,
     const std::int32_t second,
     const std::wstring_view text,
-    const std::int32_t fourth)
+    const std::int32_t fourth, const std::int32_t npcTarget)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
@@ -1847,6 +1847,14 @@ SendResult CgConnection::SendPlayerMovementPath(const std::int32_t first,
         reinterpret_cast<char*>(impl_->sendMessageBuffer),
         reinterpret_cast<const char*>(fourthToken),
         fourthCapacity));
+
+    if (npcTarget >= 0) {
+        const auto capacity = std::bit_cast<std::int32_t>(impl_->workspaceCapacity);
+        const auto* token = impl_->FormatProtocolIntegerToken_517120(npcTarget);
+        static_cast<void>(AppendProtocolText_5170D0(
+            reinterpret_cast<char*>(impl_->sendMessageBuffer),
+            reinterpret_cast<const char*>(token), capacity));
+    }
 
     return impl_->SendProtocolBuffer_517480(
         impl_->contextId,

@@ -147,7 +147,7 @@ public:
     SendResult SendPlayerMovementPath(const std::int32_t first,
         const std::int32_t second,
         const std::wstring_view text,
-        const std::int32_t fourth);
+        const std::int32_t fourth, std::int32_t npcTarget = -1);
     SendResult SendMapTransitionRequest(const std::int32_t first,
         const std::int32_t second,
         const std::int32_t third,

@@ -63,6 +63,8 @@ struct ProtocolState {
 
     std::uint64_t bindingEpoch = 0; // 断线或解除当前角色绑定后作废旧的本地指令路由。
     int capability = 0;
+    bool npcDialogueProbeSent = false;
+    bool npcDialogueAvailable = false;
     bool acknowledgeExit = false;
     SnapshotParts parts;
     SnapshotParts arcaneParts;

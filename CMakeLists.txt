@@ -198,6 +198,7 @@ set(cg2d_re_startup_sources
     src/platform/GamepadInput.cpp
     src/ui/GamepadWindowFocus.cpp
     src/ui/GamepadTextEntry.cpp
+    src/ui/GamepadNpcMenu.cpp
     src/platform/imeImpl.cpp
     src/platform/ClientShutdown.cpp
     src/platform/MainLoop.cpp
