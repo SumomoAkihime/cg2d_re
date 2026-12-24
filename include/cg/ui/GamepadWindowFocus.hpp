@@ -19,6 +19,8 @@ std::optional<GamepadWindowPoint> FindGamepadWindowFocus(
     int dx, int dy, int pageStep);
 
 bool HasGamepadWindowFocus(session::ClientSession& session);
+bool NavigateGamepadMercenaryPanel(session::ClientSession& session, int horizontal, int vertical,
+    int pageStep, bool filter, bool confirm, bool back);
 
 struct WindowInstance;
 namespace detail {

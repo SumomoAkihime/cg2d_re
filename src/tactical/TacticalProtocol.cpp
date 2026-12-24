@@ -2475,7 +2475,7 @@ std::string_view ProtocolHeader(std::string_view line) noexcept
 {
     const auto header = line.substr(0, line.find_first_of(std::string_view(" \r\n\0", 4)));
     if (header == "TcState" || header == "TcStatePart" || header == "TcReject" || header == "TcEnd"
-        || header == "TcPassive" || header == "TcRes" || header == "TcNpcV" || header == "TcNpcL"
+        || header == "TcPassive" || header == "TcRes" || header == "TcNpcV" || header == "TcNpcL" || header == "TcMercV"
         || header == "ArWear" || header == "ArState" || header == "ArStatePart") return header;
     return {};
 }
@@ -2496,6 +2496,7 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
     auto& session = connection.Owner();
     auto& battle = session.Tactical();
     auto& state = session.TacticalProtocol();
+    if (header == "TcMercV") return true; // The server gates the catalogue payload on this probe.
     if (header == "TcNpcV" || header == "TcNpcL") {
         if (!ConnectedWorld(session) || !WorldSession(session) || !state.npcDialogueProbeSent
             || line.size() <= separator + 3 || line.size() > 8192 || line[separator] != ' '
@@ -2967,9 +2968,10 @@ void UpdateProtocol(session::ClientSession& session)
             connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = version;
     }
-    // 独立探测地图 NPC 选择，旧服忽略 53，战棋规则版本维持原有协商。
+    // 地图 NPC 选择与佣兵名录分别探测，战棋规则版本维持原有协商。
     if (!state.npcDialogueProbeSent) {
         if (SendCommand(connection, "TcCap 53 \n") != network::SendResult::Queued
+            || SendCommand(connection, "TcCap 54 \n") != network::SendResult::Queued
             || connection.Id() != id || state.bindingEpoch != binding) return;
         state.npcDialogueProbeSent = true;
     }
