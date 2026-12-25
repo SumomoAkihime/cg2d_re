@@ -447,9 +447,11 @@ std::int32_t SetBattleRider_4222B0(
             const std::int32_t mapped = world::ResolveRidingCharacterImage_51C0D0(imageNo);
             YobiAction* const rider = NewBattleRider_4221F0(action, mapped);
             payload->rider13C8 = rider;
-            rider->phase = BattleRiderSyncMode_FollowParent;
-            payload->rider13C8->field58 = 0;
-            payload->rider13C8->characterAction = CharacterAnimation_Stand;
+            if (rider != nullptr) {
+                rider->phase = BattleRiderSyncMode_FollowParent;
+                rider->field58 = 0;
+                rider->characterAction = CharacterAnimation_Stand;
+            }
         }
         if (payload->rider13C8 != nullptr) {
             const std::int32_t mapped = world::ResolveRidingCharacterImage_51C0D0(imageNo);

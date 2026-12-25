@@ -202,6 +202,15 @@ struct YobiAction {
     std::int32_t mapOffsetX = 0; // 原 +314/+318；46CF60 写 .cut 偏移，46DD90 在 FrameMove 后读取。
     std::int32_t mapOffsetY = 0; // 原成员偏移：+0x318。
     std::wstring text31C; // 原 +31C；51A090 第四文本的独立槽。
+    // 当前已显示帧的来源。frameIndex 已推进到下一帧，同步挂件还可能借用主动作的进度。
+    struct DisplaySource {
+        enum Kind { None, Map, Anime, Direct } kind = None;
+        std::uint32_t number = 0;
+        std::uint32_t frame = 0;
+        std::uint32_t count = 0;
+        std::uint16_t direction = 0;
+        std::uint16_t action = 0;
+    } displaySource;
 
 private:
     // 原41EB10：仅克隆入口可用，按原顺序赋值字段，不复制独立载荷内容。

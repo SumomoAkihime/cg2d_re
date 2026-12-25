@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <bitset>
 
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,21 @@ extern std::wstring& gBinPath;
 inline constexpr std::size_t BinLoaderMaxGroups = 32;
 inline constexpr std::size_t AutoMapColorCapacity = 800000;
 extern std::size_t gBinLoaderGroupCount;
+
+// 同一次启动内每个配置槽的路径不变，比较非空命中槽即可判断六类有效路径是否变化。
+using BinSelection = std::bitset<BinLoaderMaxGroups>;
+struct BinPaths {
+    wchar_t* graphic[BinLoaderMaxGroups];
+    wchar_t* graphicInfo[BinLoaderMaxGroups];
+    wchar_t* anime[BinLoaderMaxGroups];
+    wchar_t* animeInfo[BinLoaderMaxGroups];
+    wchar_t* coordinate[BinLoaderMaxGroups];
+    wchar_t* coordinateInfo[BinLoaderMaxGroups];
+};
+BinSelection SelectBins(int width, int height);
+BinSelection ActiveBins() noexcept;
+BinPaths PathsForBins(BinSelection selection) noexcept;
+void PublishBins(BinSelection selection) noexcept;
 
 // 字符串由ResourcePaths拥有，配置解析完成后绑定，加载期间不再移动字符串。
 extern wchar_t* gGraphicPaths[BinLoaderMaxGroups]; // 原全局：0x0062D108。

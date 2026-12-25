@@ -1,4 +1,5 @@
 #include "cg/resource/GraphicInfo.hpp"
+#include "BinReload.hpp"
 
 #include "cg/resource/GraphicRead.hpp"
 #include "cg/resource/RuntimeGraphic.hpp"
@@ -92,9 +93,21 @@ void GraphicInfoTable::Clear() noexcept
 std::int32_t GraphicInit_459960(
     const wchar_t* const* graphicPaths, const wchar_t* const* graphicInfoPaths)
 {
-    CloseGraphicFiles();
-    gGraphicInfo.Clear();
-    gMaxGraphicCount = 0;
+    return LoadGraphicTables(graphicPaths, graphicInfoPaths, nullptr);
+}
+
+int LoadGraphicTables(const wchar_t* const* graphicPaths, const wchar_t* const* graphicInfoPaths,
+    BinReload* const pending)
+{
+    if (!pending) CloseGraphicFiles();
+    auto& table = pending ? pending->graphics : gGraphicInfo;
+    auto& graphicCount = pending ? pending->graphicCount : gMaxGraphicCount;
+    auto& bases = pending ? pending->bases : gGraphicStartIndices;
+    auto& files = pending ? pending->graphicFiles : gGraphicFiles;
+    auto& mapTable = pending ? pending->mapIndices : gGraphicMapNoIndex;
+    auto& mapCapacity = pending ? pending->mapCapacity : gGraphicMapNoCapacity;
+    table.Clear();
+    graphicCount = 0;
     std::array<BinInput*, BinLoaderMaxGroups> infoFiles {};
     std::array<std::size_t, BinLoaderMaxGroups> infoCounts {};
     const auto closeInfoFiles = [&infoFiles] {
@@ -105,17 +118,17 @@ std::int32_t GraphicInit_459960(
             }
         }
     };
-    const auto fail = [&closeInfoFiles](const std::int32_t error) {
+    const auto fail = [&](const std::int32_t error) {
         closeInfoFiles();
-        CloseGraphicFiles();
-        gGraphicInfo.Clear();
-        gMaxGraphicCount = 0;
+        if (!pending) CloseGraphicFiles();
+        table.Clear();
+        graphicCount = 0;
         return error;
     };
 
     try {
         if (RuntimePackMounted()) {
-            return LoadRuntimeGraphics() ? 0 : fail(3);
+            return !pending && LoadRuntimeGraphics() ? 0 : fail(3);
         }
         std::uint64_t totalRecords = 0;
         for (std::size_t slot = 0; slot < gBinLoaderGroupCount; ++slot) {
@@ -124,19 +137,22 @@ std::int32_t GraphicInit_459960(
             }
             infoFiles[slot] = OpenBin(graphicInfoPaths[slot]);
             if (infoFiles[slot] == nullptr) {
-                if (!BinPackStamp().empty()) {
-                    return fail(3);
-                }
+                // 启动时已按可选缺档略过的同一组，重载其他组时继续沿用该结果。
+                if (pending && ActiveBins()[slot] && !gGraphicFiles[slot]) continue;
+                if (pending || !BinPackStamp().empty()) return fail(3);
                 platform::ShowWideMessage(
                     L"图形索引文件开启失败：" + std::wstring(graphicInfoPaths[slot]),
                     L"资源加载", 0);
                 continue;
             }
-            gGraphicFiles[slot] = OpenBin(graphicPaths[slot]);
-            if (gGraphicFiles[slot] == nullptr) {
-                if (!BinPackStamp().empty()) {
-                    return fail(3);
+            files[slot] = OpenBin(graphicPaths[slot]);
+            if (files[slot] == nullptr) {
+                if (pending && ActiveBins()[slot] && !gGraphicFiles[slot]) {
+                    CloseBin(infoFiles[slot]);
+                    infoFiles[slot] = nullptr;
+                    continue;
                 }
+                if (pending || !BinPackStamp().empty()) return fail(3);
                 platform::ShowWideMessage(
                     L"图形文件开启失败：" + std::wstring(graphicPaths[slot]),
                     L"资源加载", 0);
@@ -157,14 +173,14 @@ std::int32_t GraphicInit_459960(
         // 参考固定+10预留不足以承接32组间隙；每个配置槽均保留原组间+1。
         std::uint64_t requiredCount = totalRecords
             + std::max<std::size_t>(10, gBinLoaderGroupCount);
-        std::memset(gGraphicStartIndices, 0, sizeof(gGraphicStartIndices));
+        std::memset(bases, 0, sizeof(bases));
         std::vector<GraphicInfo> records;
         records.reserve(static_cast<std::size_t>(totalRecords));
         std::vector<GraphicInfoRecord> diskRecords;
         std::vector<std::int32_t> mapIndices(1, 0);
         std::uint32_t base = 0;
         for (std::size_t slot = 0; slot < gBinLoaderGroupCount; ++slot) {
-            gGraphicStartIndices[slot] = static_cast<std::int32_t>(base);
+            bases[slot] = static_cast<std::int32_t>(base);
             std::uint32_t count = 0;
             if (infoFiles[slot] != nullptr) {
                 diskRecords.resize(infoCounts[slot]);
@@ -205,16 +221,16 @@ std::int32_t GraphicInit_459960(
             }
             base += count + 1;
         }
-        gGraphicInfo.Assign(std::move(records), static_cast<std::size_t>(requiredCount));
+        table.Assign(std::move(records), static_cast<std::size_t>(requiredCount));
         const std::size_t indexBytes = mapIndices.size() * sizeof(std::int32_t);
-        gGraphicMapNoIndex = static_cast<std::int32_t*>(std::malloc(indexBytes));
-        if (gGraphicMapNoIndex == nullptr) {
+        mapTable = static_cast<std::int32_t*>(std::malloc(indexBytes));
+        if (mapTable == nullptr) {
             return fail(-1);
         }
-        std::memcpy(gGraphicMapNoIndex, mapIndices.data(), indexBytes);
-        gGraphicMapNoCapacity = static_cast<std::int32_t>(mapIndices.size());
+        std::memcpy(mapTable, mapIndices.data(), indexBytes);
+        mapCapacity = static_cast<std::int32_t>(mapIndices.size());
         closeInfoFiles();
-        gMaxGraphicCount = static_cast<std::int32_t>(requiredCount);
+        graphicCount = static_cast<std::int32_t>(requiredCount);
         return 0;
     } catch (const std::bad_alloc&) {
         return fail(-1);

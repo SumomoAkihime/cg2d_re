@@ -138,7 +138,7 @@ void UpdateBattleAction106_40DF50(YobiAction* action); // BIE01：完整动作10
 // 原函数：0x0040DF70。
 YobiAction* UpdateBattleAction107_40DF70(YobiAction* action); // BIE01：完整动作107调用MarkDeath并返回真实T*；物理释放沿scheduler。
 // 原函数：0x0040DF80。
-void UpdateBattleAction108_40DF80(YobiAction* action); // BIE01：入口事件持样/逐效果do，13 BYTE与临时HP复制读序；免疫只按完整flags。
+void UpdateBattleAction108_40DF80(YobiAction* action); // TECH_AxeBomber 首个命中帧逐条结算，每个受击者只启动一次动作队列。
 // 原函数：0x0040E560。
 void UpdateBattleAction110_40E560(YobiAction* action); // BKE01：旧FF0/1038蓄力及两侧HP零逐项复制；五BYTE与真实事件循环/旧FD0收尾。
 // 原函数：0x0040E970。

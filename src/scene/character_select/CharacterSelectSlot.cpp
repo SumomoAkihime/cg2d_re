@@ -3,6 +3,7 @@
 #include "cg/network/CgConnection.hpp"
 #include "CharacterSelectSceneState.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
+#include "cg/scene/character_select/CharacterAppearance.hpp"
 #include "cg/text/Encoding.hpp"
 
 #include "CharacterSelectSceneDependencies.hpp"
@@ -160,9 +161,12 @@ std::int32_t ProcessCharacterSlot_461B30(
             cg::yobi::AdvanceYobiAnimationFrame_517880(actionForFrameMove, 100, 0, 0);
         }
     } else {
-        cg::ui::DrawUiControl_45EFD0(connection.Owner(), &uiRecords[0], 5, 0, 0, mode);
-        if ((cg::ui::QueryUiControlInputState_45F100(connection.Owner(), &uiRecords[0]) & 1) != 0) {
-            result = 0;
+        const auto& catalog = GetCharacterCatalog();
+        if (!catalog.configured || catalog.FirstPage(connection.PukVersion()) >= 0) {
+            cg::ui::DrawUiControl_45EFD0(connection.Owner(), &uiRecords[0], 5, 0, 0, mode);
+            if ((cg::ui::QueryUiControlInputState_45F100(connection.Owner(), &uiRecords[0]) & 1) != 0) {
+                result = 0;
+            }
         }
         style = mode + 1;
     }

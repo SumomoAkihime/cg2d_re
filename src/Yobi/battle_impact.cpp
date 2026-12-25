@@ -1079,10 +1079,20 @@ void UpdateBattleCarryingEffect_4219D0(YobiAction* const action)
 {
     bool carry = false;
     auto* const payload = action->payload.battleActor;
-    if (action->phase == BattleImpactPhase_WaitForTargetIdle) {
-        YobiAction* const currentTarget = action->ownerSession->WorldScene().battle.allEntries[
-            payload->effects1C[payload->effectRunningC9C].position];
+    const auto& record = payload->effects1C[payload->effectRunningC9C];
+    // 闪避和重生保护命中后只剩风的尾迹。其余情况只有本次事件等待中的目标可被带动。
+    if (action->frameEvent == 0 || (record.flags & (BattleResultFlag_Avoidance | BattleResultFlag_RebirthGuard)) == 0) {
+        YobiAction* const currentTarget = action->ownerSession->WorldScene().battle.allEntries[record.position];
+        if (currentTarget == nullptr || currentTarget->payload.battleActor->caster1070 != payload->caster1070
+            || currentTarget->payload.battleActor->busyFD8 == 0) {
+            static_cast<void>(MarkDeath(action));
+            return;
+        }
         if (currentTarget->phase != BattleAction_Idle) {
+            // 首次仍等目标待机（含施法者自身）。飞行开始后，回位或退场接管坐标即停止携带。
+            if (action->phase != BattleImpactPhase_WaitForTargetIdle) {
+                static_cast<void>(MarkDeath(action));
+            }
             return;
         }
     }

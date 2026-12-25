@@ -44,6 +44,7 @@ YobiAction& YobiAction::operator=(const YobiAction& source)
     this->cacheIndex = source.cacheIndex;
     this->deathFlag = source.deathFlag;
     this->graphicIndex = source.graphicIndex;
+    this->displaySource = source.displaySource;
     this->flags = source.flags;
     this->counter28 = source.counter28;
     std::memcpy(&this->numberWindowCallback2C, &source.numberWindowCallback2C, sizeof(source.numberWindowCallback2C));

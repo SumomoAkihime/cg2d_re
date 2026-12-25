@@ -374,7 +374,12 @@ public:
         if (found != glyphs_.end()) { return &found->second; }
         const SIZE logical = MeasureGlyphSize(character, fontId);
         const SIZE size {Pixel(logical.cx), Pixel(logical.cy)};
-        Gdiplus::Bitmap bitmap(size.cx, size.cy, PixelFormat32bppARGB);
+        // 放大后的窄字格容易丢失细笔画。仅在生成半角字形时超采样，图集与布局仍用原尺寸。
+        const bool supersample = dpi_ > USER_DEFAULT_SCREEN_DPI
+            && character.front() >= L'!' && character.front() <= L'~';
+        const int samples = supersample ? 2 : 1;
+        const Gdiplus::Rect source(0, 0, size.cx * samples, size.cy * samples);
+        Gdiplus::Bitmap bitmap(source.Width, source.Height, PixelFormat32bppARGB);
         if (bitmap.GetLastStatus() != Gdiplus::Ok) { return nullptr; }
         bool rendered;
         {
@@ -390,9 +395,11 @@ public:
                 graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintSingleBitPerPixelGridFit);
             } else {
                 // 在栅格化之前缩放字体轮廓，系统字体与私有字体共用原来的度量。
-                const auto scale = static_cast<Gdiplus::REAL>(dpi_) / USER_DEFAULT_SCREEN_DPI;
+                const auto scale = static_cast<Gdiplus::REAL>(dpi_) * samples / USER_DEFAULT_SCREEN_DPI;
+                const auto hint = supersample ? Gdiplus::TextRenderingHintAntiAlias
+                    : Gdiplus::TextRenderingHintAntiAliasGridFit;
                 if (graphics.ScaleTransform(scale, scale) != Gdiplus::Ok
-                    || graphics.SetTextRenderingHint(Gdiplus::TextRenderingHintAntiAliasGridFit) != Gdiplus::Ok) {
+                    || graphics.SetTextRenderingHint(hint) != Gdiplus::Ok) {
                     return nullptr;
                 }
             }
@@ -434,7 +441,6 @@ public:
         const std::int32_t y = newRow ? atlas->y + atlas->rowHeight : atlas->y;
         if (x + size.cx + 2 > atlas->width || y + size.cy + 2 > atlas->height) { return nullptr; }
         Gdiplus::BitmapData pixels {};
-        const Gdiplus::Rect source(0, 0, size.cx, size.cy);
         if (bitmap.LockBits(&source, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &pixels) != Gdiplus::Ok) {
             return nullptr;
         }
@@ -444,10 +450,14 @@ public:
             return nullptr;
         }
         for (std::int32_t row = 0; row < size.cy; ++row) {
-            const auto* input = static_cast<const std::uint8_t*>(pixels.Scan0) + row * pixels.Stride;
+            const auto* input = static_cast<const std::uint8_t*>(pixels.Scan0) + row * samples * pixels.Stride;
             auto* destination = static_cast<std::uint8_t*>(output->pixels)
                 + (y + row) * output->pitch + x * sizeof(std::uint32_t);
-            std::memcpy(destination, input, static_cast<std::size_t>(size.cx) * sizeof(std::uint32_t));
+            if (supersample) {
+                DownsampleGlyphRow(input, input + pixels.Stride, destination, size.cx);
+            } else {
+                std::memcpy(destination, input, static_cast<std::size_t>(size.cx) * sizeof(std::uint32_t));
+            }
         }
         SDL_UnlockSurface(output);
         MarkTextureSurfaceModified(atlas->surface.Get(), {x, y, x + size.cx, y + size.cy});
@@ -460,6 +470,21 @@ public:
     }
 
 private:
+    // 字形按白色直通 Alpha 上传。只平均 2×2 的覆盖率，避免透明黑参与调色使边缘发暗。
+    static void DownsampleGlyphRow(const std::uint8_t* top, const std::uint8_t* bottom,
+        std::uint8_t* destination, const int width) noexcept
+    {
+        for (int column = 0; column < width; ++column) {
+            const std::uint32_t sum = top[3] + top[7] + bottom[3] + bottom[7];
+            const std::uint32_t alpha = (sum + 2U) / 4U;
+            const std::uint32_t pixel = alpha == 0 ? 0U : (alpha << 24U) | 0x00FFFFFFU;
+            std::memcpy(destination, &pixel, sizeof(pixel));
+            top += 2 * sizeof(pixel);
+            bottom += 2 * sizeof(pixel);
+            destination += sizeof(pixel);
+        }
+    }
+
     static constexpr std::int16_t kAtlasSize = 512;
     struct Atlas {
         TextureSurfaceBinding surface;

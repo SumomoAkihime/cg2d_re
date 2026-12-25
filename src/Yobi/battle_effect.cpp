@@ -658,6 +658,7 @@ YobiAction* NewBattleEffect_41CD00(
                 action->motionMagnitude54 = static_cast<float>(speed);
                 payload->castSkill103C = sourcePayload->castSkill103C;
                 payload->castSkillLevel1044 = sourcePayload->castSkillLevel1044;
+                payload->caster1070 = sourcePayload->caster1070; // 突风只推进本次战斗事件排定的目标动作。
                 payload->skillMeta = sourcePayload->skillMeta; // E01／41DD50。
                 action->origin_x_offset40 = 320.0F;
                 action->origin_y_offset44 = 260.0F;
@@ -904,6 +905,10 @@ YobiAction* NewBattleEffect_41CD00(
                 action->imageNo = 110474;
                 const bool hasDevice = render::HasLegacy3DDevice_44B610() != 0;
                 action->flags |= hasDevice ? YobiActionFlag_ForceAlpha80 : YobiActionFlag_SkipDrawWhenParityZero;
+                // 角色首帧尚未就绪时沿用上面的角色坐标，仍须挂接特效并通知动作 162 结束。
+                if (source->graphicIndex < 0 || source->graphicIndex >= resource::gMaxGraphicCount) {
+                    break;
+                }
                 const std::int32_t halfWidth = render::ReadGraphicDxWidth(source->graphicIndex) / 2;
                 const std::int32_t randomX = platform::RandomRange_46FAF0(0, halfWidth);
                 const std::int32_t quarterWidth = render::ReadGraphicDxWidth(source->graphicIndex) / 4;
@@ -982,9 +987,9 @@ YobiAction* NewBattleEffect_41CD00(
     return action;
 }
 
-// BSTL01：会话内共用相位先推进/15和0反向；X外Y内100格，每格fresh相位，返回末结果。
+// BSTL01：会话共用相位在15和0反向。按列铺满窗口，每格重读相位。
 // 原函数：0x0041E890。
-std::int32_t DrawBattleTiledEffect_41E890(session::ClientSession& session, const std::int32_t type,
+void DrawBattleTiledEffect_41E890(session::ClientSession& session, const std::int32_t type,
     const std::uint8_t layer)
 {
     if (session.Yobi().battleTiledEffectReverse == 0) {
@@ -1001,15 +1006,12 @@ std::int32_t DrawBattleTiledEffect_41E890(session::ClientSession& session, const
         }
     }
     const std::int32_t row = type * 16;
-    // 零尺寸窗口没有绘制入队，沿DrawGraphic的空入队返回值。
-    std::int32_t result = -2;
     for (std::int32_t x = 0; x < platform::gWindowWidth; x += 64) {
         for (std::int32_t y = 0; y < platform::gWindowHeight; y += 48) {
             const std::int32_t image = kBattleTiledEffectImages553A74[row + session.Yobi().battleTiledEffectPhase];
-            result = cg::render::DrawGraphic(x + 32, y + 24, layer, image, 0, nullptr);
+            static_cast<void>(cg::render::DrawGraphic(x + 32, y + 24, layer, image, 0, nullptr));
         }
     }
-    return result;
 }
 
 // 原函数：0x0041E920。
@@ -1030,8 +1032,8 @@ void UpdateBattleTiledEffect_41E920(YobiAction* const action)
             action->value1D4 = 0;
         }
     }
-    for (std::int32_t x = 0; x < 640; x += 64) {
-        for (std::int32_t y = 0; y < 480; y += 48) {
+    for (std::int32_t x = 0; x < platform::gWindowWidth; x += 64) {
+        for (std::int32_t y = 0; y < platform::gWindowHeight; y += 48) {
             const std::int32_t type = action->phase;
             const std::int32_t phase = action->field58;
             const std::int32_t image = kBattleTiledEffectImages553A74[type * 16 + phase];
@@ -1879,6 +1881,10 @@ void UpdateBattleOneShotEffect_419FA0(YobiAction* const action)
 YobiAction* NewBattleRandomEffect_419FC0(
     YobiAction* const parent, const std::int32_t imageNo, const std::int32_t direction)
 {
+    // 尚未发布首帧时 graphicIndex 为 -1，不能把它交给按无符号页号取宽度的缓存。
+    if (parent == nullptr || parent->graphicIndex < 0 || parent->graphicIndex >= resource::gMaxGraphicCount) {
+        return nullptr;
+    }
     YobiAction* const action = NewYobiAction_404AE0(*parent->ownerSession, 2, 0);
     if (action == nullptr) {
         return nullptr;
@@ -1934,30 +1940,36 @@ YobiAction* NewBattleScreenEffect_41A0D0(
     return action;
 }
 
-// BRAE01：固定两载荷；首段创建后再取目标S8类型，依次发布三个BYTE。
+// BRAE01：首段未能创建也要独立处理受击方的变身特效。
 // 原函数：0x004208F0。
 void NewBattleRebirthEffects_4208F0(YobiAction* const source, YobiAction* const target)
 {
-    if (source == nullptr || target == nullptr) {
+    if (source == nullptr || target == nullptr
+        || source->payloadKind != YobiPayloadKind::BattleActor || target->payloadKind != YobiPayloadKind::BattleActor
+        || source->payload.battleActor == nullptr || target->payload.battleActor == nullptr) {
         return;
     }
     const auto* const sourcePayload = static_cast<const BattleActorPayload*>(source->payload.battleActor);
     const auto* const targetPayload = static_cast<const BattleActorPayload*>(target->payload.battleActor);
-    constexpr std::array<std::int32_t, 8> images {
-        0x1AF5F, 0x1AF6B, 0x1AF77, 0x1AF83, 0x1AF5E, 0x1AF6A, 0x1AF76, 0x1AF82};
+    constexpr std::array<std::int32_t, 4> attackImages {110431, 110443, 110455, 110467};
+    constexpr std::array<std::int32_t, 4> hitImages {110430, 110442, 110454, 110466};
     const std::int8_t sourceType = sourcePayload->rebirthEffectType1080;
     if (sourceType != 0) {
-        YobiAction* const effect = NewBattleRandomEffect_419FC0(target, images[sourceType - 1], 0);
-        reinterpret_cast<unsigned char*>(&effect->drawMode.color)[3] = 0x96;
-        effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-        effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+        YobiAction* const effect = NewBattleRandomEffect_419FC0(target, attackImages[sourceType - 1], 0);
+        if (effect != nullptr) {
+            reinterpret_cast<unsigned char*>(&effect->drawMode.color)[3] = 0x96;
+            effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+            effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+        }
     }
     const std::int8_t targetType = targetPayload->rebirthEffectType1080;
     if (targetType != 0) {
-        YobiAction* const effect = NewBattleRandomEffect_419FC0(target, images[targetType + 3], 0);
-        reinterpret_cast<unsigned char*>(&effect->drawMode.color)[3] = 0x96;
-        effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-        effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+        YobiAction* const effect = NewBattleRandomEffect_419FC0(target, hitImages[targetType - 1], 0);
+        if (effect != nullptr) {
+            reinterpret_cast<unsigned char*>(&effect->drawMode.color)[3] = 0x96;
+            effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+            effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+        }
     }
 }
 
@@ -1965,6 +1977,11 @@ void NewBattleRebirthEffects_4208F0(YobiAction* const source, YobiAction* const 
 // 原函数：0x004209C0。
 std::uint8_t NewBattleAttributeEffects_4209C0(YobiAction* const source, YobiAction* const target)
 {
+    if (source == nullptr || target == nullptr
+        || source->payloadKind != YobiPayloadKind::BattleActor || target->payloadKind != YobiPayloadKind::BattleActor
+        || source->payload.battleActor == nullptr || target->payload.battleActor == nullptr) {
+        return 0;
+    }
     const auto* const sourcePayload = static_cast<const BattleActorPayload*>(source->payload.battleActor);
     if ((static_cast<std::uint8_t>(sourcePayload->stateFE0) & BattleRuntimeStateFlag_AttributeEffectsEligible) == 0) {
         return 0;
@@ -1983,9 +2000,6 @@ std::uint8_t NewBattleAttributeEffects_4209C0(YobiAction* const source, YobiActi
         return 0;
     }
     if ((flags & BattleAttributeEffectPolicyFlag_InTypes5And6) == 0 && (battleType == 5 || battleType == 6)) {
-        return 0;
-    }
-    if (source == nullptr || target == nullptr || sourcePayload == nullptr || targetPayload == nullptr) {
         return 0;
     }
     std::array<std::int32_t, 4> sourceAttributes {};
@@ -2770,8 +2784,8 @@ YobiAction* NewBattleScreenEffect_421610(YobiAction* const source, const std::in
 void UpdateBattleScreenEmitter_4216B0(YobiAction* const action)
 {
     if ((static_cast<std::uint8_t>(action->phase) & 7u) == 0) {
-        const std::int32_t y = platform::Rand16() % 480;
-        const std::int32_t x = platform::Rand16() % 640;
+        const std::int32_t y = platform::Rand16() % platform::gWindowHeight;
+        const std::int32_t x = platform::Rand16() % platform::gWindowWidth;
         static_cast<void>(NewBattleScreenEffect_421610(action, x, y));
     }
     const std::int32_t phase = action->phase - 1;

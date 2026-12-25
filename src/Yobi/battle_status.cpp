@@ -535,10 +535,9 @@ void UpdateBattleAction163_4113A0(YobiAction* const action)
             imageNo = kRebirthPersistentImages4113EB[payload->rebirthEffectType1080 - 1][3];
             if (imageNo != 0) {
                 YobiAction* const effect = NewBattleOffsetFollowEffect_419CF0(action, 0, -2, imageNo);
-                YobiAction* const third = payload->rebirthAuxiliaryEffects1074[1];
                 payload->rebirthAuxiliaryEffects1074[2] = effect;
-                // 原411562按第三槽判定，不改为检查本次创建结果。
-                if (third != nullptr) {
+                // 第四层独立分配，按本次返回值判断。
+                if (effect != nullptr) {
                     SetYobiActionMixFlagsOverrideMask(effect, render::GraphicMixFlag_OriginalPalette);
                     SetYobiActionMixFlagsOverrideValue(payload->rebirthAuxiliaryEffects1074[2], render::GraphicMixFlag_OriginalPalette);
                 }

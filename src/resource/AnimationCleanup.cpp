@@ -199,6 +199,16 @@ std::int32_t CloseFlaggedAnimationFilesAndClearCache_45BF20()
     return ReleaseAllAnimationCacheSlotResources_45B740();
 }
 
+void ReleaseAnimationSlotsForReload() noexcept
+{
+    static_cast<void>(ReleaseAllAnimationSlotResources_45B630());
+    static_cast<void>(ReleaseAllAnimationCacheSlotResources_45B740());
+    detail::gFileCloseFlags9A29D0.fill(0);
+    detail::gLoadedAnimationCount_9A4A68 = 0;
+    detail::gLoadedAnimationAccountedBytes_9A4A6C = 0;
+    InitializeAnimationSlotList_45B5D0();
+}
+
 void ShutdownAnimationResources()
 {
     CloseAnimationFiles();

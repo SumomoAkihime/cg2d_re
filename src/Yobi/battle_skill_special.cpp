@@ -2070,7 +2070,7 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
     payload->packetSubState58 = BattleMSkillPhase_WaitForTurnReady;
 }
 
-// 原42FDCF..430162，SKL400保留异位置两次动作0及正常255/空目标的不同出口。
+// 原42FDCF..430162，SKL400保留异位置两次动作0；已退场的目标仍消费完整记录。
 [[maybe_unused]] void ProcessBattleMSkill400(
     YobiAction* const scene, BattleScenePayload* const payload, const std::int32_t fpUsed)
 {
@@ -2128,11 +2128,11 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
             AppendBattleEffect_439400(scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], {255, 0, 0, 0});
             break;
         }
-        if (scene->ownerSession->WorldScene().battle.allEntries[parsedTargetPosition] == nullptr) {
-            FinishBattleEvent_43B6C0(scene);
-            break;
-        }
         const std::uint32_t resultFlags = static_cast<std::uint32_t>(TakeBattleMInteger_438F70(scene));
+        if (scene->ownerSession->WorldScene().battle.allEntries[parsedTargetPosition] == nullptr) {
+            // 提前结束会重置已排好的动作，并让同组下一条消息从本次突风中间开始读。
+            continue;
+        }
         const std::int32_t effectTargetPosition = scene->ownerSession->WorldScene().battle.mTargetPosition;
         scene->ownerSession->WorldScene().battle.mResultFlags = resultFlags;
         const std::int32_t effectCasterPosition = scene->ownerSession->WorldScene().battle.mCasterPosition;
@@ -2919,17 +2919,12 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_Wait30Ticks);
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetObjectFlag2AndPlay);
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SpawnMeleeAttackCopies);
-    } else if (initialSkill == 111) {
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_PlayBeginRunFacingEffectTarget);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_MoveTowardTargetOrFormation);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_PlayEndRunAndRestoreFacing);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_EnableFlash);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_AttackAllTargetsOnFrameEvent);
     } else if (initialSkill == BattleSkill_ThrowItem && scene->ownerSession->WorldScene().battle.mSkillLevelIndex == 90) {
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SpawnArcAttackCopies);
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetIdlePose);
     }
     std::array<char, 29> ignoredName;
+    std::uint32_t axeTargets = 0;
     std::int32_t firstImage = 0;
     std::int32_t secondImage = 0;
     std::array<std::int32_t, 2> firstImages {};
@@ -2942,7 +2937,7 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
         if (targetUnavailable) {
             break;
         }
-        if (scene->ownerSession->WorldScene().battle.allEntries[parsedTargetPosition] == nullptr) {
+        if (initialSkill != BattleSkill_AxeBomber && scene->ownerSession->WorldScene().battle.allEntries[parsedTargetPosition] == nullptr) {
             FinishBattleEvent_43B6C0(scene);
             break;
         }
@@ -2957,6 +2952,20 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
         if ((scene->ownerSession->WorldScene().battle.mResultFlags & BattleResultFlag_HasAuxiliaryGraphics) != 0) {
             TakeBattleMAuxGraphics_43BF30(
                 scene, BattleMAuxGraphicsReadMode_ReadObjectFields, &firstImage, &secondImage, firstImages.data(), secondImages.data(), values.data());
+        }
+        bool repeatedTarget = false;
+        if (initialSkill == BattleSkill_AxeBomber) {
+            auto& battle = scene->ownerSession->WorldScene().battle;
+            // 原目标仍在报文中，护卫阵位紧跟可选附图。读完整条再判断实际承伤者是否在场。
+            if ((battle.mResultFlags & BattleResultFlag_Bodyguard) != 0) {
+                battle.mTargetPosition = GetBattlePosition_4237E0(TakeBattleMInteger_438F70(scene));
+            }
+            if (battle.allEntries[battle.mTargetPosition] == nullptr) {
+                continue;
+            }
+            const std::uint32_t targetBit = 1u << battle.mTargetPosition;
+            repeatedTarget = (axeTargets & targetBit) != 0;
+            axeTargets |= targetBit;
         }
         const std::int32_t effectFirstImage = firstImage;
         const std::uint32_t effectFlags = scene->ownerSession->WorldScene().battle.mResultFlags;
@@ -2980,7 +2989,13 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
         YobiAction* const auxCaster = scene->ownerSession->WorldScene().battle.allEntries[auxCasterPosition];
         AppendBattleAuxEffects_43BC10(
             auxCaster, auxTargetPosition, auxFlags, auxFirstImage, auxSecondImage, auxImage);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mTargetPosition], BattleAction_Idle);
+        // 动作108在同一帧结算所有记录。护卫也可能是直接目标，后续反应不能再次等待命中。
+        YobiAction* const recipient = scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mTargetPosition];
+        if (!repeatedTarget) {
+            AppendBattleCast_4392A0(scene, recipient, BattleAction_Idle);
+        } else if ((effectFlags & BattleResultMask_AvoidanceOrFlashDodge) != 0) {
+            AppendBattleCast_4392A0(scene, recipient, BattleAction_DodgeAndWaitAttacker);
+        }
         if (scene->ownerSession->WorldScene().battle.mSkill == BattleSkill_ThrowItem && scene->ownerSession->WorldScene().battle.mSkillLevelIndex < 90) {
             AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SpawnArcAttackCopies);
             AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_AdvanceEffectAndCast);
@@ -3025,11 +3040,17 @@ static void ProcessBattleMSkill98StatusTargets(YobiAction* const scene, BattleSc
         }
     }
     const std::int32_t finalSkill = scene->ownerSession->WorldScene().battle.mSkill;
-    if (finalSkill == 111) {
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_DisableFlash);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_PlayBeginRunFacingEffectTarget);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_ReturnToFormation);
-        AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_PlayEndRunAndRestoreFacing);
+    // 冲刺和群攻都依赖首个有效目标，空列表只保留起手动作。
+    if (finalSkill == BattleSkill_AxeBomber && axeTargets != 0) {
+        AppendBattleCast_4392A0(scene, caster, BattleAction_PlayBeginRunFacingEffectTarget);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_MoveTowardTargetOrFormation);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_PlayEndRunAndRestoreFacing);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_EnableFlash);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_AttackAllTargetsOnFrameEvent);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_DisableFlash);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_PlayBeginRunFacingEffectTarget);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_ReturnToFormation);
+        AppendBattleCast_4392A0(scene, caster, BattleAction_PlayEndRunAndRestoreFacing);
     } else if (finalSkill == BattleSkill_ThrowItem) {
         AppendBattleCast_4392A0(scene, scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition], BattleAction_SetIdlePose);
     }

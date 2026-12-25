@@ -1186,11 +1186,11 @@ void UpdateBattleAction98_40D1D0(YobiAction* const action)
             break;
         }
         if (type >= 0) {
-            static_cast<void>(DrawBattleTiledEffect_41E890(*action->ownerSession, type));
+            DrawBattleTiledEffect_41E890(*action->ownerSession, type);
         }
         const std::int32_t currentSkill = payload->castSkill103C;
         if (currentSkill == BattleSkill_Death || currentSkill == 2055 || currentSkill == 2056 || currentSkill == 2057) {
-            static_cast<void>(DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_SharedRow5));
+            DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_SharedRow5);
         }
     }
 }
@@ -1548,7 +1548,7 @@ YobiAction* UpdateBattleAction107_40DF70(YobiAction* const action)
     return MarkDeath(action);
 }
 
-// BIE01：入口事件持样/逐效果do，13 BYTE与临时HP复制读序；免疫只按完整flags。
+// BIE01：入口事件持样，13 BYTE与临时HP复制读序；免疫只按完整flags。
 // 原函数：0x0040DF80。
 void UpdateBattleAction108_40DF80(YobiAction* const action)
 {
@@ -1557,12 +1557,23 @@ void UpdateBattleAction108_40DF80(YobiAction* const action)
     action->characterAction = CharacterAnimation_Attack;
     action->framePlayingRate = 200;
     if (event >= 10000 && event < 20000) {
-        do {
+        // 首个命中帧结算整组。动画再次发布命中事件时，游标已经指向结束标记。
+        std::uint32_t startedTargets = 0;
+        while (payload->effects1C[payload->effectRunningC9C].position != -1) {
             const std::int32_t initialIndex = payload->effectRunningC9C;
             const BattleEntryEffectRecord& initial = payload->effects1C[initialIndex];
             const std::int32_t position = initial.position;
+            const std::uint32_t targetBit = 1u << position;
+            const bool firstHit = (startedTargets & targetBit) == 0;
+            startedTargets |= targetBit;
             YobiAction* const target = action->ownerSession->WorldScene().battle.allEntries[position];
             auto* const targetPayload = target->payload.battleActor;
+            // 同一护卫可连续承伤，各条数值照常结算，只有首次命中需要启动受击队列。
+            const auto startReaction = [firstHit, target] {
+                if (firstHit) {
+                    AdvanceBattleCastState_439340(target);
+                }
+            };
             const std::uint32_t initialFlags = initial.flags;
             std::int32_t imageNo;
             if ((static_cast<std::uint8_t>(initialFlags) & BattleResultFlag_Guard) != 0) {
@@ -1584,11 +1595,15 @@ void UpdateBattleAction108_40DF80(YobiAction* const action)
             const std::int32_t hitIndex = payload->effectRunningC9C;
             const std::uint32_t hitFlags = payload->effects1C[hitIndex].flags;
             if ((static_cast<std::uint8_t>(hitFlags) & BattleResultFlag_Avoidance) != 0) {
-                target->phase = BattleAction_DodgeAndWaitAttacker;
+                if (firstHit) {
+                    target->phase = BattleAction_DodgeAndWaitAttacker;
+                }
             } else if ((static_cast<std::uint8_t>(hitFlags >> 8) & BattleResultByte1Flag_FlashDodge) != 0) {
                 targetPayload->flash1004 = 1;
                 static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 210, action->x));
-                target->phase = BattleAction_DodgeAndWaitAttacker;
+                if (firstHit) {
+                    target->phase = BattleAction_DodgeAndWaitAttacker;
+                }
             } else {
                 if ((static_cast<std::uint8_t>(hitFlags >> 8) & BattleResultByte1Mask_PhysicalReaction) == 0 && payload->effects1C[hitIndex].position3 != 0) {
                     if ((static_cast<std::uint8_t>(hitFlags) & BattleResultFlag_Critical) != 0) {
@@ -1625,9 +1640,9 @@ void UpdateBattleAction108_40DF80(YobiAction* const action)
                 const std::uint32_t flags = payload->effects1C[payload->effectRunningC9C].flags;
                 bool showAttributes = false;
                 if ((static_cast<std::uint8_t>(flags >> 8) & BattleResultByte1Flag_NullifyPhysical) != 0) {
-                    AdvanceBattleCastState_439340(target);
+                    startReaction();
                 } else if ((static_cast<std::uint8_t>(flags >> 8) & BattleResultByte1Flag_AbsorbPhysical) != 0) {
-                    AdvanceBattleCastState_439340(target);
+                    startReaction();
                     const std::int32_t healIndex = payload->effectRunningC9C;
                     if ((payload->effects1C[healIndex].flags & BattleResultFlag_RebirthGuard) != 0) {
                         static_cast<void>(NewBattleFloatingIcon_41F4C0(
@@ -1651,7 +1666,7 @@ void UpdateBattleAction108_40DF80(YobiAction* const action)
                         showAttributes = true;
                     }
                 } else if ((static_cast<std::uint8_t>(flags >> 8) & BattleResultByte1Flag_ReflectPhysical) != 0) {
-                    AdvanceBattleCastState_439340(target);
+                    startReaction();
                 } else {
                     if ((flags & BattleResultFlag_WakeUp) != 0) {
                         static_cast<void>(MarkDeath(targetPayload->buffEffectAction_1054));
@@ -1659,7 +1674,7 @@ void UpdateBattleAction108_40DF80(YobiAction* const action)
                         targetPayload->buffEffectAction_1054 = nullptr;
                         targetPayload->flagsFDC = state;
                     }
-                    AdvanceBattleCastState_439340(target);
+                    startReaction();
                     const std::int32_t displayIndex = payload->effectRunningC9C;
                     const std::uint32_t displayFlags = payload->effects1C[displayIndex].flags;
                     if ((displayFlags & BattleResultFlag_RebirthGuard) != 0) {
@@ -1685,7 +1700,8 @@ void UpdateBattleAction108_40DF80(YobiAction* const action)
                 && payload->effects1C[tailIndex].position3 != 0) {
                 payload->valueFD0 = 14 * static_cast<std::int32_t>(((targetPayload->flagsFDC & BattleActorFlag_Dead) != 0) + 1u);
             }
-        } while (AdvanceBattleEffect_439470(action) != 1);
+            AdvanceBattleEffect_439470(action);
+        }
         action->motionMagnitude54 = 8.0F;
         action->framePlayingRate = 100;
         payload->valueFF0 = 0;
@@ -1733,8 +1749,10 @@ void UpdateBattleAction110_40E560(YobiAction* const action)
                             const std::int32_t imageNo = platform::RandomRange_46FAF0(0, 2) + 110001;
                             YobiAction* const effect = NewBattleRandomEffect_419FC0(target, imageNo, 0);
                             NewBattleRebirthEffects_4208F0(action, target);
-                            effect->scaleX = 2.0F;
-                            effect->scaleY = 2.0F;
+                            if (effect != nullptr) {
+                                effect->scaleX = 2.0F;
+                                effect->scaleY = 2.0F;
+                            }
                             static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 132, action->x));
                             std::optional<platform::LegacyCryptInt> temporary;
                             temporary.emplace(static_cast<std::int32_t>(0));
@@ -1756,8 +1774,10 @@ void UpdateBattleAction110_40E560(YobiAction* const action)
                             const std::int32_t imageNo = platform::RandomRange_46FAF0(0, 2) + 110001;
                             YobiAction* const effect = NewBattleRandomEffect_419FC0(action, imageNo, 0);
                             NewBattleRebirthEffects_4208F0(action, target);
-                            effect->scaleX = 2.0F;
-                            effect->scaleY = 2.0F;
+                            if (effect != nullptr) {
+                                effect->scaleX = 2.0F;
+                                effect->scaleY = 2.0F;
+                            }
                             static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 132, action->x));
                             std::optional<platform::LegacyCryptInt> temporary;
                             temporary.emplace(static_cast<std::int32_t>(0));
@@ -1961,11 +1981,13 @@ void UpdateBattleAction114_40F0A0(YobiAction* const action)
                 }
             }
             YobiAction* const effect = NewBattleRandomEffect_419FC0(action, namedImage, 0);
-            const double step = 0.1F;
-            effect->scaleX = static_cast<float>(
-                static_cast<double>(payload->castSkillLevel1044 / 10) + effect->scaleX + step);
-            effect->scaleY = static_cast<float>(
-                static_cast<double>(payload->castSkillLevel1044 / 10) + effect->scaleY + step);
+            if (effect != nullptr) {
+                const double step = 0.1F;
+                effect->scaleX = static_cast<float>(
+                    static_cast<double>(payload->castSkillLevel1044 / 10) + effect->scaleX + step);
+                effect->scaleY = static_cast<float>(
+                    static_cast<double>(payload->castSkillLevel1044 / 10) + effect->scaleY + step);
+            }
         }
         const BattleEntryEffectRecord& paired = payload->effects1C[payload->effectRunningC9C];
         const std::int32_t pairPosition = paired.position;
@@ -2403,11 +2425,11 @@ void UpdateBattleAction139_410000(YobiAction* const action)
             break;
         }
         if (type >= 0) {
-            static_cast<void>(DrawBattleTiledEffect_41E890(*action->ownerSession, type));
+            DrawBattleTiledEffect_41E890(*action->ownerSession, type);
         }
         const std::int32_t currentSkill = payload->castSkill103C;
         if (currentSkill == BattleSkill_Death || currentSkill == 2055 || currentSkill == 2056 || currentSkill == 2057) {
-            static_cast<void>(DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_SharedRow5));
+            DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_SharedRow5);
         }
     }
 }
@@ -3244,10 +3266,12 @@ void UpdateBattleAction212_413110(YobiAction* const action)
     auto* const payload = action->payload.battleActor;
     YobiAction* const effect = NewBattleRandomEffect_419FC0(
         action, payload->effects1C[payload->effectRunningC9C].position, 0);
-    const std::int32_t xOffset = payload->effects1C[payload->effectRunningC9C].position3;
-    effect->x += xOffset;
-    const std::int32_t yOffset = payload->effects1C[payload->effectRunningC9C].position4;
-    effect->y += yOffset;
+    if (effect != nullptr) {
+        const std::int32_t xOffset = payload->effects1C[payload->effectRunningC9C].position3;
+        effect->x += xOffset;
+        const std::int32_t yOffset = payload->effects1C[payload->effectRunningC9C].position4;
+        effect->y += yOffset;
+    }
     const std::uint8_t playFlags =
         *reinterpret_cast<const std::uint8_t*>(&payload->flagsFDC);
     if ((playFlags & BattleActorSleepOrStoneMask) == 0) {
@@ -3365,13 +3389,18 @@ void UpdateBattleAction215_4133D0(YobiAction* const action)
 void UpdateBattleAction216_413400(YobiAction* const action)
 {
     auto* const payload = action->payload.battleActor;
+    const bool wind = payload->castSkill103C == BattleSkill_MonWind;
     action->characterAction = CharacterAnimation_Cast;
     if (payload->effectPlaybackState1024 == BattleEffectPlayback_Idle) {
         action->battleCastEffect10 = NewBattleEffect_41CD00(action, 0, {.yValue = 0}, BattleEffectType_SpellCasting, 0, 1);
         payload->valueFF0 = 0;
     }
     const std::int32_t event = action->frameEvent;
-    if (event >= 10000 && event < 20000) {
+    const bool triggered = event >= 10000 && event < 20000;
+    // 有触发帧仍先发招再播放。突风动画缺触发帧时，终帧接手尚未派发的目标。
+    bool stopped = !triggered
+        && PlayFrame_517DA0(action, AnimationPlayback_StopAtEnd) == AnimationFrameResult_StoppedOrUnavailable;
+    if (triggered || (wind && stopped)) {
         YobiAction* const effect = action->battleCastEffect10;
         if (effect != nullptr) {
             static_cast<void>(MarkDeath(effect));
@@ -3381,23 +3410,45 @@ void UpdateBattleAction216_413400(YobiAction* const action)
                 if (position == 255) {
                     break;
                 }
-                static_cast<void>(SeedBattleRandom_4065A0(action, position + payload->battlePosition18));
-                if (payload->castSkill103C == BattleSkill_MonWind) {
-                    static_cast<void>(NewBattleEffect_41CD00(action, 0, {.yValue = 0}, BattleEffectType_SkillImpact, 0, 0));
+                if (wind) {
+                    YobiAction* const target = action->ownerSession->WorldScene().battle.allEntries[position];
+                    if (target == nullptr || target->payload.battleActor->caster1070 != payload->caster1070
+                        || target->payload.battleActor->busyFD8 == 0) {
+                        static_cast<void>(AdvanceBattleEffect_439470(action));
+                        continue;
+                    }
                 }
+                static_cast<void>(SeedBattleRandom_4065A0(action, position + payload->battlePosition18));
+                YobiAction* const carrying = wind
+                    ? NewBattleEffect_41CD00(action, 0, {.yValue = 0}, BattleEffectType_SkillImpact, 0, 0)
+                    : nullptr;
                 const std::int32_t currentIndex = payload->effectRunningC9C;
                 const std::int32_t ownPosition = payload->battlePosition18;
                 const std::int32_t currentPosition = payload->effects1C[currentIndex].position;
                 if (ownPosition != currentPosition) {
-                    AdvanceBattleCastState_439340(action->ownerSession->WorldScene().battle.allEntries[currentPosition]);
+                    YobiAction* const target = action->ownerSession->WorldScene().battle.allEntries[currentPosition];
+                    AdvanceBattleCastState_439340(target);
+                    if (wind && carrying == nullptr) {
+                        // 异位目标的第二次待机由风出界释放。创建失败时直接接续调速及回位／退场。
+                        AdvanceBattleCastState_439340(target);
+                    }
+                } else if (wind && carrying == nullptr) {
+                    // 自身仍在施法，保留收势，用可自行推进的站立动作替换其后的等待。
+                    const std::int32_t wait = payload->castPlayIndexFC4 + 2;
+                    if (wait <= payload->castListIndexFC8 && payload->castListCA4[wait] == BattleAction_Idle) {
+                        payload->castListCA4[wait] = BattleAction_SetIdlePose;
+                    }
                 }
                 static_cast<void>(AdvanceBattleEffect_439470(action));
             }
             static_cast<void>(AdvanceBattleEffect_439470(action));
         }
-        action->frameEvent = 0;
     }
-    if (PlayFrame_517DA0(action, AnimationPlayback_StopAtEnd) == AnimationFrameResult_StoppedOrUnavailable) {
+    if (triggered) {
+        action->frameEvent = 0;
+        stopped = PlayFrame_517DA0(action, AnimationPlayback_StopAtEnd) == AnimationFrameResult_StoppedOrUnavailable;
+    }
+    if (stopped) {
         YobiAction* const effect = action->battleCastEffect10;
         if (effect != nullptr) {
             static_cast<void>(MarkDeath(effect));
@@ -3409,9 +3460,9 @@ void UpdateBattleAction216_413400(YobiAction* const action)
     if (action->battleCastEffect10 != nullptr) {
         const std::int32_t skill = payload->castSkill103C;
         if (skill == BattleSkill_MonWind) {
-            static_cast<void>(DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_Wind));
+            DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_Wind);
         } else if (skill == BattleSkill_Acid) {
-            static_cast<void>(DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_Water));
+            DrawBattleTiledEffect_41E890(*action->ownerSession, BattleTiledEffect_Water);
         }
     }
 }

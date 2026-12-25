@@ -1,5 +1,6 @@
 #include <format>
 #include "cg/resource/GraphicRead.hpp"
+#include "BinReload.hpp"
 
 #include "cg/resource/GraphicDecode.hpp"
 #include "cg/resource/GraphicInfo.hpp"
@@ -237,8 +238,20 @@ static IndependentPaletteRecord* FindAnimationPalette(const std::int16_t index)
 // 成功才复制图档像素尾部的BGR；不带色表的RD／PNG不能作为候选。
 // 读取复用全局解码区，即便失败也使旧当前图号失效，避免渲染误用缓存。
 static bool ReadAnimationPaletteSource(
-    const std::uint32_t mapNo, IndependentPaletteRecord& palette)
+    const std::uint32_t mapNo, IndependentPaletteRecord& palette, BinReload* pending)
 {
+    if (pending) {
+        if (!mapNo || mapNo >= static_cast<std::uint32_t>(pending->mapCapacity)) return false;
+        const int seq = pending->mapIndices[mapNo];
+        const auto* info = pending->graphics.Find(seq);
+        std::uint32_t width, height, length;
+        if (!info || (!seq && info->mapNo != static_cast<int>(mapNo))
+            || !pending->ReadPixels(*info, width, height, length)
+            || !length || length > sizeof(palette.sourceBgr) || length % 3) return false;
+        std::memset(palette.sourceBgr, 0, sizeof(palette.sourceBgr));
+        std::memcpy(palette.sourceBgr, pending->pixels.data() + static_cast<std::size_t>(width) * height, length);
+        return true;
+    }
     if (mapNo == 0 || gGraphicMapNoIndex == nullptr
         || mapNo >= static_cast<std::uint32_t>(gGraphicMapNoCapacity)) {
         return false;
@@ -292,11 +305,11 @@ static void RefreshAnimationPaletteColors(IndependentPaletteRecord& palette)
     palette.paletteVersion = static_cast<std::int16_t>(render::gPaletteFrameVersion);
 }
 
-std::int16_t ResolveAnimationPalette(
+static std::int16_t ResolvePaletteIn(BinReload* pending,
     const std::int16_t paletteIndex, const std::uint32_t animeNo)
 {
-    auto& cache = GetAnimationPaletteCache();
-    if (!cache.boundRecords.empty()) {
+    auto& cache = pending ? *pending->paletteCache : GetAnimationPaletteCache();
+    if (!pending && !cache.boundRecords.empty()) {
         const auto bound = RuntimeBoundPaletteIndex(animeNo, paletteIndex);
         if (bound != 0) {
             return bound;
@@ -310,7 +323,7 @@ std::int16_t ResolveAnimationPalette(
         if (available == cache.originalAvailability.end()) {
             IndependentPaletteRecord source;
             const bool found = ReadAnimationPaletteSource(
-                static_cast<std::uint32_t>((*gIndependentPaletteQueue)[paletteIndex]), source);
+                static_cast<std::uint32_t>((*gIndependentPaletteQueue)[paletteIndex]), source, pending);
             available = cache.originalAvailability.emplace(paletteIndex, found).first;
         }
         if (available->second) {
@@ -323,7 +336,7 @@ std::int16_t ResolveAnimationPalette(
     }
 
     IndependentPaletteRecord source;
-    if (!ReadAnimationPaletteSource(animeNo, source)) {
+    if (!ReadAnimationPaletteSource(animeNo, source, pending)) {
         cache.animeIndices.emplace(animeNo, 0);
         return unresolvedIndex;
     }
@@ -342,6 +355,21 @@ std::int16_t ResolveAnimationPalette(
     cache.records.push_back(std::move(record));
     cache.animeIndices.emplace(animeNo, result);
     return result;
+}
+
+std::int16_t ResolveAnimationPalette(const std::int16_t paletteIndex, const std::uint32_t animeNo)
+{
+    return ResolvePaletteIn(nullptr, paletteIndex, animeNo);
+}
+
+void BinReload::PreparePaletteCache()
+{
+    if (!paletteCache) paletteCache = std::make_shared<AnimationPaletteCache>();
+}
+
+std::int16_t BinReload::ResolvePalette(const std::int16_t index, const std::uint32_t animeNo)
+{
+    return ResolvePaletteIn(this, index, animeNo);
 }
 
 // 原 522900；唯一 caller 弃返回，保留文件、共享头、跨次索引和入队副作用。
@@ -796,24 +824,23 @@ int ReadGraphicDataByIndex(
 std::int32_t GetGraphicAutoMapColor_451D80(
     const std::int32_t index, const render::PaletteEntry* const palette)
 {
-    std::uint32_t red = 0;
-    std::uint32_t green = 0;
-    std::uint32_t blue = 0;
-    std::uint32_t count = 0;
     const std::int32_t loaded = ReadGraphicDataByIndex(
         index, &gGraphicDataPtr, &gCurrentGraphicWidth, &gCurrentGraphicHeight, nullptr);
     if (loaded == 0) {
         gGraphicDataBuffer = -1;
         return loaded;
     }
-    const std::int32_t height = std::bit_cast<std::int32_t>(gCurrentGraphicHeight);
     gGraphicDataBuffer = index;
-    if (height <= 0) {
-        return 0;
-    }
+    return AverageMapColor(gGraphicDataPtr, gCurrentGraphicWidth, gCurrentGraphicHeight, palette);
+}
 
-    const std::uint8_t* row = gGraphicDataPtr;
-    std::int32_t width = std::bit_cast<std::int32_t>(gCurrentGraphicWidth);
+std::int32_t AverageMapColor(const std::uint8_t* row, const std::int32_t width,
+    const std::int32_t height, const render::PaletteEntry* const palette)
+{
+    std::uint32_t red = 0;
+    std::uint32_t green = 0;
+    std::uint32_t blue = 0;
+    std::uint32_t count = 0;
     for (std::int32_t rowIndex = 0; rowIndex < height; ++rowIndex) {
         std::int32_t column = 0;
         while (column < width) {
@@ -826,7 +853,6 @@ std::int32_t GetGraphicAutoMapColor_451D80(
                 ++count;
                 blue = accumulatedBlue;
             }
-            width = std::bit_cast<std::int32_t>(gCurrentGraphicWidth);
             ++column;
         }
         row += width;
@@ -841,6 +867,19 @@ std::int32_t GetGraphicAutoMapColor_451D80(
     const std::uint32_t averageRed = static_cast<std::uint8_t>(red / count);
     const std::uint32_t color = (blueGreen << 8) | averageRed;
     return render::FindNearestPaletteColor_451E90(color, palette, 256);
+}
+
+// 固定池与 DBF 队列不依赖组号。换档只撤销已解码内容，保留索引和分配。
+void RefreshBinPalettes(BinReload& pending) noexcept
+{
+    for (int i = 0; i < gIndependentPaletteCount; ++i) {
+        gIndependentPaletteIndex[i].loaded = 0;
+    }
+    std::swap(GetAnimationPaletteCache(), *pending.paletteCache);
+    InvalidateIndependentPaletteColors();
+    gGraphicDataBuffer = -1;
+    gGraphicDataPtr = nullptr;
+    gCurrentGraphicWidth = gCurrentGraphicHeight = gCurrentGraphicPaletteSize = 0;
 }
 
 // 原函数：0x0045A6C0。

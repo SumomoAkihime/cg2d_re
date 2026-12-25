@@ -713,6 +713,7 @@ enum BattleSkillDispatchId : std::int32_t {
     BattleSkill_Summon = 93, // 召唤；TECH_Summon。
     BattleSkill_AttackAll = 106, // 分身；TECH_AttackAll，保留技术函数名。
     BattleSkill_DetectEnemy = 107, // 看穿；TECH_DetectEnemy，技术107xx／100；所属107的11201另属UltimateAttack。
+    BattleSkill_AxeBomber = 111, // TECH_AxeBomber，技术号11100～11199。
     BattleSkill_ThrowItem = 2002, // 投掷／精准投掷；TECH_ThrowItem。
     BattleSkill_BlastWave = 2005, // 追月／鸿雁追月；TECH_BlastWave。
 };
@@ -733,7 +734,7 @@ inline constexpr std::int32_t ResolveBattleMessageSkill(
 }
 
 // BSI01未命名项仍保留原数字：不能仅凭共享处理入口或图像推导同一业务。
-// YMN16已补证72、81～88、93、106、107、2002、2005；108～111、113、117仍缺本编号域名称证据。
+// YMN16已补证72、81～88、93、106、107、2002、2005；108～110、113、117仍缺本编号域名称证据。
 // 2050～2052、2058～2067、2089～2095、3002～3016：仅确认独立技能／图号，未提供业务名。
 // 2055～2057、2068～2079、3001、3019、3037、3038、4002：已有分支不足以确定名称。
 // 4004仍是攻击分组的排他上界。cg2g 高技术号报文另按上方 4004～4006 映射分派，未据此推定技能名称。

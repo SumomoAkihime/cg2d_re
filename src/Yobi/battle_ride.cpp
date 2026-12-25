@@ -566,6 +566,7 @@ void UpdateBattleAction227_415940(YobiAction* const action)
         carrier->second04 = nullptr;
         YobiAction* animationTarget = action->ownerSession->WorldScene().battle.allEntries[second];
         animationTarget->graphicIndex = action->graphicIndex;
+        animationTarget->displaySource = action->displaySource;
         animationTarget = action->ownerSession->WorldScene().battle.allEntries[second];
         animationTarget->framePlayingRate = action->framePlayingRate;
         animationTarget = action->ownerSession->WorldScene().battle.allEntries[second];

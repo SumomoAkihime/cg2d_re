@@ -256,12 +256,23 @@ bool CreateCpuBackSurface() noexcept
     return gCpuBackSurface != nullptr;
 }
 
+// 首帧呈现前仍由此处持有旧画布，失败回退不再次分配。
+static std::unique_ptr<CpuBackStorage> gPreviousBack;
+static TextureSurface* gPreviousAutoMap = nullptr;
+static TextureSurface* gPreviousTemp = nullptr;
+
+bool CanResizeRenderer() noexcept
+{
+    return gRenderer && gCpuBackSurface && !gPreviousBack && !gCpuBackSurface->textDc
+        && (gCpuBackSurface->blitSurface->flags & SDL_SURFACE_LOCKED) == 0;
+}
+
 bool ResizeRendererFrameResources(const int width, const int height) noexcept
 {
-    if (width <= 0 || height <= 0 || width > 32767 || height > 32767
-        || !gRenderer || !gCpuBackSurface
-        || gCpuBackSurface->textDc != nullptr
-        || (gCpuBackSurface->blitSurface->flags & SDL_SURFACE_LOCKED) != 0) return false;
+    if (!CanResizeRenderer()) return false;
+    if (width == GetRendererLogicalWidth() && height == GetRendererLogicalHeight()) {
+        return ResizeRendererPresenter(width, height);
+    }
     auto back = CreateBackStorage(width, height);
     if (!back) return false;
     using SurfaceOwner = std::unique_ptr<TextureSurface, decltype(&ReleaseTextureSurface)>;
@@ -271,13 +282,31 @@ bool ResizeRendererFrameResources(const int width, const int height) noexcept
         static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 0, 0x4000), ReleaseTextureSurface);
     if (!autoMap || !temp || !ResizeRendererPresenter(width, height)) return false;
 
-    // SDL 设备和资产 owner 均未改变；设备借用先指向新 Back，再释放旧 Back。
+    // 原设备保留，先重定向借用再交换所有权。
     RebindLegacyTextureBack(GetRendererTextureDevice(), back->blitSurface.get());
     gCpuBackSurface.swap(back);
-    autoMap.reset(std::exchange(gCpuAutoMapSurface, autoMap.release()));
-    temp.reset(std::exchange(gCpuTempSurface, temp.release()));
+    gPreviousBack = std::move(back);
+    gPreviousAutoMap = std::exchange(gCpuAutoMapSurface, autoMap.release());
+    gPreviousTemp = std::exchange(gCpuTempSurface, temp.release());
     SetRendererLogicalSize(width, height);
     return true;
+}
+
+void FinishRendererResize(const bool commit) noexcept
+{
+    FinishPresenterResize(commit);
+    if (!gPreviousBack) return;
+    if (!commit) {
+        gCpuBackSurface.swap(gPreviousBack);
+        std::swap(gCpuAutoMapSurface, gPreviousAutoMap);
+        std::swap(gCpuTempSurface, gPreviousTemp);
+        auto* const back = gCpuBackSurface->blitSurface.get();
+        RebindLegacyTextureBack(GetRendererTextureDevice(), back);
+        SetRendererLogicalSize(back->w, back->h);
+    }
+    gPreviousBack.reset();
+    ReleaseTextureSurface(std::exchange(gPreviousAutoMap, nullptr));
+    ReleaseTextureSurface(std::exchange(gPreviousTemp, nullptr));
 }
 
 // 原函数：0x00452840。
@@ -303,9 +332,9 @@ std::int32_t DrawMapEffects32_452840(session::ClientSession& session)
     const world::MapEffectRecord* record = session.WorldScene().mapEffects.active;
     while (record != nullptr) {
         const std::int32_t x = record->x;
-        if (x >= 0 && x < 636) {
+        if (x >= 0 && x < back->w - 4) {
             const std::int32_t y = record->y;
-            if (y >= 0 && y < 468) {
+            if (y >= 0 && y < back->h - 12) {
                 std::uint32_t* const point = pixels + y * pitch + x;
                 const std::uint16_t kind = record->kind;
                 switch (kind) {
@@ -348,6 +377,9 @@ std::int32_t DrawMapEffects32_452840(session::ClientSession& session)
                     break;
                 }
                 case 3:
+                    if (record->variant <= 1 && (x == 0 || y == 0)) {
+                        break; // 两种中心图案还会向左、向上写一像素。
+                    }
                     switch (record->variant) {
                     case 0:
                         point[-pitch - 1] = gPaletteAutoMap[8];
@@ -426,10 +458,10 @@ std::int32_t DrawMapEffects32_452840(session::ClientSession& session)
                             if (width > 0) {
                                 do {
                                     const std::int32_t localX = record->value20 + column;
-                                    if (localX >= 0 && localX < GetCpuSurfaceWidth()) {
+                                    if (localX >= 0 && localX < back->w - x) {
                                         const std::int32_t localY = record->value24 + row;
-                                        if (localY >= 0 && localY < GetCpuSurfaceHeight()) {
-                                            // 原目标基址已带记录原点；门禁只检查局部坐标。
+                                        if (localY >= 0 && localY < back->h - y) {
+                                            // point 已含记录原点，按原点右下方的剩余尺寸裁剪。
                                             point[localY * pitch + localX] = color;
                                         }
                                     }

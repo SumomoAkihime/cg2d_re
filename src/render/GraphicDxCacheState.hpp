@@ -201,6 +201,7 @@ void LoadTextureFromBuffer32_450400(
 
 // 原 Destroy@44C408–44C435：按动态实际 count 释放并清非空节点面。
 void ReleaseTextureNodeSurfaces_44C408() noexcept;
+void ClearBinTextureCaches() noexcept;
 
 // 原 44CD80：按完整 surface 地址、图号、S16 调色板和键矩形复用/生成变换面。
 // 两种矩形均为四项 S32；原函数直接把 sourceRectangle 的 right/bottom 当循环宽高。

@@ -116,6 +116,10 @@ static bool ApplyYobiAnimeFrame(
     }
     action->drawMode.mixFlags &= ~cg::render::GraphicMixFlag_FlipMask;
     action->graphicIndex = static_cast<std::int32_t>(graphicFrame->graphicIndex);
+    action->displaySource = {YobiAction::DisplaySource::Anime,
+        resource::animation::gAnimateRecords9A4A58[animeIndex].animeNo + 100000u,
+        action->frameIndex, selected->frameCount, static_cast<std::uint16_t>(selected->direction),
+        static_cast<std::uint16_t>(selected->action)};
     // AF406：4.06@470759按图号共享完整动作属性，不能从mixFlags低字节反推。
     if ((resource::animation::gAnimateRecords9A4A58[animeIndex].flag & AnimeResourceFlag_PublishActionFlags) != 0) {
         if (!render::SetGraphicAnimeActionFlags(graphicFrame->graphicIndex, selected->revert)) {
@@ -262,6 +266,7 @@ std::int32_t PlayFrame_517DA0(
     }
     if (imageNo <= 999) {
         action->graphicIndex = 0;
+        action->displaySource = {};
         return AnimationFrameResult_Continue;
     }
     if (imageNo < 100000) {
@@ -276,6 +281,7 @@ std::int32_t PlayFrame_517DA0(
         action->graphicOffsetX = staticOffsetX;
         const std::int32_t direction = action->direction;
         action->graphicIndex = staticGraphicIndex;
+        action->displaySource = {YobiAction::DisplaySource::Map, static_cast<std::uint32_t>(imageNo)};
         action->graphicOffsetY = staticOffsetY;
         action->frameRemain = 0x7FFFFFFF;
         const std::int16_t paletteIndex = 0;
@@ -383,6 +389,7 @@ std::int32_t AdvanceYobiAnimationFrame_517880(
     }
     if (imageNo <= 999) {
         action->graphicIndex = 0;
+        action->displaySource = {};
         return AnimationFrameResult_Continue;
     }
     if (imageNo < 100000 || imageNo >= 200000) {
@@ -397,6 +404,7 @@ std::int32_t AdvanceYobiAnimationFrame_517880(
         action->graphicOffsetY = staticOffsetY;
         const std::uint8_t flipStaticByte = static_cast<std::uint8_t>(flipStatic);
         action->graphicIndex = staticGraphicIndex;
+        action->displaySource = {YobiAction::DisplaySource::Map, static_cast<std::uint32_t>(imageNo)};
         action->graphicOffsetX = staticOffsetX;
         action->frameRemain = 0x7FFFFFFF;
         const std::int16_t paletteIndex = 0;

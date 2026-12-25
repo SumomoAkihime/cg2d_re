@@ -1,4 +1,5 @@
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
+#include "cg/scene/character_select/CharacterAppearance.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/session/ClientSession.hpp"
 
@@ -489,9 +490,21 @@ void ProcessCharacterPreview_460D00(network::CgConnection& connection, std::uint
     const std::int32_t converted = detail::ConvertEarlierCharacterGraphicToModern_51BFF0(
         detail::ConvertClassicCharacterGraphicToCompact_51BB80(record.graphicNo));
 
-    const std::int32_t oldPreviewState =
-        record.previewState;
-    if (oldPreviewState < 0) {
+    const auto& catalog = GetCharacterCatalog();
+    const int position = catalog.configured && record.graphicNo != 33100 && record.graphicNo != 33101
+        ? FindCharacterPosition(converted - converted % 100) : -1;
+    const int variant = (converted % 100) / 25;
+    const auto* appearance = position >= 0 && catalog.entries[position].base[0] != 0
+        ? &catalog.entries[position] : nullptr;
+    if (position >= 14) {
+        // 第三页两个独立头像组为 270000、270100，不能按连续头像编号推算格子。
+        record.previewState = position >= 28 ? 3 : 2;
+    } else if (position >= 0 && record.previewState < 0) {
+        // 仅初次缺少版本时查列表第 18 项。玩家手动选择的 0/1 必须保留到登录。
+        const int classic = appearance ? appearance->Motion(true, variant) : kState0Graphics[position] + 6 * variant;
+        const int modern = appearance ? appearance->Motion(false, variant) : kState1Graphics[position] + 6 * variant;
+        record.previewState = record.value1C == classic && record.value1C != modern ? 0 : 1;
+    } else if (record.previewState < 0) {
         record.previewState = converted >= 240000 && converted < 241400 ? 1 : 2;
     } else {
         if (converted >= 241400) {
@@ -505,8 +518,6 @@ void ProcessCharacterPreview_460D00(network::CgConnection& connection, std::uint
 
     const std::int32_t previewState =
         record.previewState;
-    const std::array<std::int32_t, kPreviewGraphicCount>& graphics =
-        SelectGraphicTable(previewState);
 
     cg::yobi::YobiAction* const action = cg::yobi::NewYobiAction_404AE0(
         connection.Owner(), std::uint8_t{2},
@@ -516,21 +527,22 @@ void ProcessCharacterPreview_460D00(network::CgConnection& connection, std::uint
         return;
     }
 
-    const std::int32_t graphicIndex = SelectGraphicIndex(converted);
     const std::int32_t normalizedGraphic =
         record.graphicNo;
     if (normalizedGraphic == 33100) {
         cg::yobi::SetYobiActionField2A8(action, 100900);
     } else if (normalizedGraphic == 33101) {
         cg::yobi::SetYobiActionField2A8(action, 100901);
+    } else if (appearance != nullptr) {
+        cg::yobi::SetYobiActionField2A8(action, appearance->Motion(previewState == 0, variant));
     } else {
+        const auto& graphics = SelectGraphicTable(previewState);
+        const int graphicIndex = position >= 0 ? position % 14 : SelectGraphicIndex(converted);
         cg::yobi::SetYobiActionField2A8(
             action,
             graphics[static_cast<std::size_t>(graphicIndex)]);
-        const std::int32_t remainder = converted % 100;
         cg::yobi::YobiAction* const actionForVariant =
             actions[slotIndex];
-        const std::int32_t variant = remainder / 25;
         const std::int32_t baseGraphic =
             cg::yobi::GetYobiActionField2A8(actionForVariant);
         cg::yobi::SetYobiActionField2A8(

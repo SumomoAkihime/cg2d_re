@@ -67,6 +67,7 @@
 #include <ctime>
 #include <algorithm>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <direct.h>
@@ -824,20 +825,43 @@ static void ClearMapEffectAction(cg::yobi::YobiAction* const action)
     }
 }
 
+// 下落速度沿原像素步长，屏外漂移距离与飞行时间一起随高度变化。
+static FallingParticleSource MakeParticleSource(const std::int32_t left, const std::int32_t right)
+{
+    const auto margin = [](const std::int32_t pixels) {
+        return (pixels * platform::gWindowHeight + 240) / 480;
+    };
+    const std::int32_t span = platform::gWindowWidth + margin(left) + margin(right);
+    FallingParticleSource source {640 + left + right, span, margin(left)};
+    source.capacityScale = static_cast<double>(span) * platform::gWindowHeight / (source.baseSpan * 480);
+    return source;
+}
+
 // 原函数：0x0046E2A0。
 MapEffectRecord* InitializeMapEffectPool_46E2A0(session::ClientSession& session)
 {
-    session.WorldScene().mapEffects.free = &session.WorldScene().mapEffects.records[0];
-    session.WorldScene().mapEffects.records[0].prev = nullptr;
-    for (std::size_t index = 0; index + 1 < session.WorldScene().mapEffects.records.size(); ++index) {
-        MapEffectRecord* const current = &session.WorldScene().mapEffects.records[index];
-        MapEffectRecord* const next = &session.WorldScene().mapEffects.records[index + 1];
+    auto& effects = session.WorldScene().mapEffects;
+    effects.streak = MakeParticleSource(200, 0);
+    effects.cluster = MakeParticleSource(200, 100);
+    effects.flutter = MakeParticleSource(100, 500);
+    effects.directionalRemainders = {};
+    effects.directionalCapacityScale = (platform::gWindowWidth + 400.0)
+        * (platform::gWindowHeight + 400.0) / (1040 * 880);
+    const double scale = (std::max)({effects.streak.capacityScale, effects.cluster.capacityScale,
+        effects.flutter.capacityScale, effects.directionalCapacityScale});
+    effects.active = nullptr;
+    effects.free = nullptr;
+    effects.records.resize(static_cast<std::size_t>(std::ceil(MapEffectRuntimeState::baseCapacity * scale)));
+    effects.free = effects.records.data();
+    effects.free->prev = nullptr;
+    for (std::size_t index = 0; index + 1 < effects.records.size(); ++index) {
+        MapEffectRecord* const current = &effects.records[index];
+        MapEffectRecord* const next = &effects.records[index + 1];
         current->next = next;
         next->prev = current;
     }
-    MapEffectRecord* const last = &session.WorldScene().mapEffects.records.back();
+    MapEffectRecord* const last = &effects.records.back();
     last->next = nullptr;
-    session.WorldScene().mapEffects.active = nullptr;
 
     session.WorldScene().mapEffects.scene.valueC8A73E = 0;
     session.WorldScene().mapEffects.scene.valueC8A742 = 0;
@@ -859,9 +883,18 @@ MapEffectRecord* InitializeMapEffectPool_46E2A0(session::ClientSession& session)
 // 原函数：0x0046E340。
 MapEffectRecord* AcquireMapEffectRecord_46E340(session::ClientSession& session)
 {
-    MapEffectRecord* const record = session.WorldScene().mapEffects.free;
+    const auto& effects = session.WorldScene().mapEffects;
+    MapEffectRecord* const record = effects.free;
     if (record == nullptr) {
         return record;
+    }
+    // 各效果的屏外余量不同。折回同一基准池，混合天气仍共用原来的 500 项。
+    const double occupied = effects.scene.valueC8A742 / effects.streak.capacityScale
+        + effects.scene.valueC8A748 / effects.cluster.capacityScale
+        + effects.scene.valueC8A750 / effects.flutter.capacityScale
+        + effects.scene.valueC8A756 / effects.directionalCapacityScale;
+    if (occupied >= MapEffectRuntimeState::baseCapacity) {
+        return nullptr;
     }
 
     MapEffectRecord* const nextFree = record->next;
@@ -984,6 +1017,12 @@ static void ApplyMapEffectDirection(session::ClientSession& session, MapEffectRe
     }
 }
 
+static std::int32_t SampleParticleOffset(const std::int32_t span, const std::int32_t baseSpan)
+{
+    // 原跨度沿用同一取模序列。跨度变化后避免 15 位随机数的余段集中在入射边前部。
+    return span == baseSpan ? platform::Rand16() % span : platform::RandomRange_46FAF0(0, span - 1);
+}
+
 static MapEffectRecord* CreateMapEffectKind1AtZero(session::ClientSession& session)
 {
     MapEffectRecord* const record = AcquireMapEffectRecord_46E340(session);
@@ -991,9 +1030,10 @@ static MapEffectRecord* CreateMapEffectKind1AtZero(session::ClientSession& sessi
         return nullptr;
     }
     record->kind = 1;
-    const std::int32_t randomX = platform::Rand16();
+    const auto& source = session.WorldScene().mapEffects.streak;
+    const std::int32_t randomX = SampleParticleOffset(source.span, source.baseSpan);
     record->y = 0;
-    record->x = randomX % 840 - 200;
+    record->x = randomX - source.left;
     const std::int32_t randomSpeed = platform::Rand16();
     record->value0C = 9;
     record->value08 = randomSpeed % 2 + 2;
@@ -1020,9 +1060,10 @@ static MapEffectRecord* CreateMapEffectKind2AtZero(session::ClientSession& sessi
         return nullptr;
     }
     record->kind = 2;
-    const std::int32_t randomX = platform::Rand16();
+    const auto& source = session.WorldScene().mapEffects.cluster;
+    const std::int32_t randomX = SampleParticleOffset(source.span, source.baseSpan);
     record->y = 0;
-    record->x = randomX % 940 - 200;
+    record->x = randomX - source.left;
     record->variant = static_cast<std::uint16_t>(platform::Rand16() % 2);
     const std::int32_t direction = platform::Rand16() % 2;
     if (direction == 0) {
@@ -1054,9 +1095,10 @@ static void CreateMapEffectKind4(session::ClientSession& session)
         return;
     }
     record->kind = 4;
-    const std::int32_t randomX = platform::Rand16();
+    const auto& source = session.WorldScene().mapEffects.flutter;
+    const std::int32_t randomX = SampleParticleOffset(source.span, source.baseSpan);
     record->y = 0;
-    record->x = randomX % 1240 - 100;
+    record->x = randomX - source.left;
     record->variant = static_cast<std::uint16_t>(platform::Rand16() % 4);
     record->remaining = 4;
     const std::int32_t direction = platform::Rand16() % 2;
@@ -1088,7 +1130,8 @@ void UpdateMapStreakParticles_46E4E0(session::ClientSession& session)
         if (selectedLow >= 3) {
             const std::int32_t attempts = std::bit_cast<std::int16_t>(
                 static_cast<std::uint16_t>(selected * 4u - 8u));
-            for (std::int32_t index = 0; index < attempts; ++index) {
+            const auto count = session.WorldScene().mapEffects.streak.Take(attempts);
+            for (std::int32_t index = 0; index < count; ++index) {
                 CreateMapEffectKind1(session);
             }
         } else {
@@ -1098,7 +1141,13 @@ void UpdateMapStreakParticles_46E4E0(session::ClientSession& session)
             const std::uint64_t deadline = session.WorldScene().mapEffects.tickC8A734
                 + static_cast<std::uint64_t>(static_cast<std::int64_t>(interval));
             if (deadline < now) {
-                CreateMapEffectKind1(session);
+                const auto count = session.WorldScene().mapEffects.streak.Take(1);
+                if (count == 0) {
+                    session.WorldScene().mapEffects.tickC8A734 = now;
+                }
+                for (std::int32_t index = 0; index < count; ++index) {
+                    CreateMapEffectKind1(session);
+                }
             }
         }
     }
@@ -1148,7 +1197,8 @@ void UpdateMapClusterParticles_46E6C0(session::ClientSession& session)
         if (selectedLow >= 3) {
             const std::int32_t attempts = std::bit_cast<std::int16_t>(
                 static_cast<std::uint16_t>(2u * selected - 4u));
-            for (std::int32_t index = 0; index < attempts; ++index) {
+            const auto count = session.WorldScene().mapEffects.cluster.Take(attempts);
+            for (std::int32_t index = 0; index < count; ++index) {
                 CreateMapEffectKind2(session);
             }
         } else {
@@ -1158,7 +1208,13 @@ void UpdateMapClusterParticles_46E6C0(session::ClientSession& session)
             const std::uint64_t deadline = session.WorldScene().mapEffects.tickC82250
                 + static_cast<std::uint64_t>(static_cast<std::int64_t>(interval));
             if (deadline < now) {
-                CreateMapEffectKind2(session);
+                const auto count = session.WorldScene().mapEffects.cluster.Take(1);
+                if (count == 0) {
+                    session.WorldScene().mapEffects.tickC82250 = now;
+                }
+                for (std::int32_t index = 0; index < count; ++index) {
+                    CreateMapEffectKind2(session);
+                }
             }
         }
     }
@@ -1174,8 +1230,8 @@ void UpdateMapClusterParticles_46E6C0(session::ClientSession& session)
             record->y = oldY + velocityY;
             ApplyMapEffectDirection(session, *record);
             const std::int32_t finalX = record->x;
-            if (finalX >= 740
-                || record->y >= 480) {
+            if (finalX >= session.WorldScene().mapEffects.cluster.RightEdge()
+                || record->y >= platform::gWindowHeight) {
                 MapEffectRecord* const next = record->next;
                 ReleaseMapEffectRecord_46E390(session, record);
                 --session.WorldScene().mapEffects.scene.valueC8A748;
@@ -1204,20 +1260,17 @@ std::int32_t __cdecl AdvanceMapClusterParticlesCycles_46E940(
     std::int32_t streak = 0;
     do {
         if (selectedLow != 0) {
-            if (selectedLow >= 3) {
-                const std::int32_t attempts = std::bit_cast<std::int16_t>(
-                    static_cast<std::uint16_t>(2u * selected - 4u));
-                for (std::int32_t index = 0; index < attempts; ++index) {
-                    if (CreateMapEffectKind2AtZero(session) != nullptr) {
-                        streak = 0;
-                        ++session.WorldScene().mapEffects.scene.valueC8A748;
-                    }
-                }
-            } else {
-                const std::int32_t threshold = std::bit_cast<std::int16_t>(
-                    static_cast<std::uint16_t>(2u * (2u - selected)));
-                if (streak >= threshold
-                    && CreateMapEffectKind2AtZero(session) != nullptr) {
+            const std::int16_t threshold = std::bit_cast<std::int16_t>(
+                static_cast<std::uint16_t>(2u * (2u - selected)));
+            const std::int32_t attempts = selectedLow >= 3
+                ? std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(2u * selected - 4u))
+                : (streak >= threshold ? 1 : 0);
+            const auto count = session.WorldScene().mapEffects.cluster.Take(attempts);
+            if (attempts > 0 && count == 0) {
+                streak = 0;
+            }
+            for (std::int32_t index = 0; index < count; ++index) {
+                if (CreateMapEffectKind2AtZero(session) != nullptr) {
                     streak = 0;
                     ++session.WorldScene().mapEffects.scene.valueC8A748;
                 }
@@ -1235,8 +1288,8 @@ std::int32_t __cdecl AdvanceMapClusterParticlesCycles_46E940(
                 record->y = oldY + velocityY;
                 ApplyMapEffectDirection(session, *record);
                 const std::int32_t finalX = record->x;
-                if (finalX >= 740
-                    || record->y >= 480) {
+                if (finalX >= session.WorldScene().mapEffects.cluster.RightEdge()
+                    || record->y >= platform::gWindowHeight) {
                     MapEffectRecord* const next = record->next;
                     ReleaseMapEffectRecord_46E390(session, record);
                     --session.WorldScene().mapEffects.scene.valueC8A748;
@@ -1267,19 +1320,14 @@ std::int32_t __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
     const std::int16_t selectedLow = std::bit_cast<std::int16_t>(selected);
     do {
         if (selectedLow != 0) {
-            if (selectedLow >= 3) {
-                const std::int32_t attempts = std::bit_cast<std::int16_t>(
-                    static_cast<std::uint16_t>(4u * selected - 8u));
-                for (std::int32_t index = 0; index < attempts; ++index) {
-                    if (CreateMapEffectKind1AtZero(session) != nullptr) {
-                        ++session.WorldScene().mapEffects.scene.valueC8A742;
-                    }
-                }
-            } else {
-                const std::int16_t threshold = std::bit_cast<std::int16_t>(
-                    static_cast<std::uint16_t>(2u * (2u - selected)));
-                if (threshold <= 0
-                    && CreateMapEffectKind1AtZero(session) != nullptr) {
+            const std::int16_t threshold = std::bit_cast<std::int16_t>(
+                static_cast<std::uint16_t>(2u * (2u - selected)));
+            const std::int32_t attempts = selectedLow >= 3
+                ? std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(4u * selected - 8u))
+                : (threshold <= 0 ? 1 : 0);
+            const auto count = session.WorldScene().mapEffects.streak.Take(attempts);
+            for (std::int32_t index = 0; index < count; ++index) {
+                if (CreateMapEffectKind1AtZero(session) != nullptr) {
                     ++session.WorldScene().mapEffects.scene.valueC8A742;
                 }
             }
@@ -1296,8 +1344,8 @@ std::int32_t __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
                 record->y = oldY + velocityY;
                 ApplyMapEffectDirection(session, *record);
                 const std::int32_t finalX = record->x;
-                if (finalX >= 640
-                    || record->y >= 480) {
+                if (finalX >= platform::gWindowWidth
+                    || record->y >= platform::gWindowHeight) {
                     MapEffectRecord* const next = record->next;
                     ReleaseMapEffectRecord_46E390(session, record);
                     --session.WorldScene().mapEffects.scene.valueC8A742;
@@ -1316,8 +1364,10 @@ std::int32_t __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
 std::int32_t __cdecl AdvanceMapParticleCycles_46E4C0(
     session::ClientSession& session, const std::int32_t cycles)
 {
-    static_cast<void>(AdvanceMapStreakParticlesCycles_46EBB0(session, cycles));
-    return AdvanceMapClusterParticlesCycles_46E940(session, cycles);
+    // 进图预推进保持相同的垂直覆盖比例，非正轮数保留原返回值。
+    const std::int32_t steps = cycles > 0 ? (cycles * platform::gWindowHeight + 479) / 480 : cycles;
+    static_cast<void>(AdvanceMapStreakParticlesCycles_46EBB0(session, steps));
+    return AdvanceMapClusterParticlesCycles_46E940(session, steps);
 }
 
 // 原函数：0x0046ED50。
@@ -1338,7 +1388,8 @@ void UpdateMapFlutterParticles_46ED50(session::ClientSession& session)
         if (selectedLow >= 3) {
             const std::int32_t attempts = std::bit_cast<std::int16_t>(
                 static_cast<std::uint16_t>(2u * selected - 4u));
-            for (std::int32_t index = 0; index < attempts; ++index) {
+            const auto count = session.WorldScene().mapEffects.flutter.Take(attempts);
+            for (std::int32_t index = 0; index < count; ++index) {
                 CreateMapEffectKind4(session);
             }
         } else {
@@ -1348,7 +1399,13 @@ void UpdateMapFlutterParticles_46ED50(session::ClientSession& session)
             const std::uint64_t deadline = session.WorldScene().mapEffects.tickC8A730
                 + static_cast<std::uint64_t>(static_cast<std::int64_t>(interval));
             if (deadline < now) {
-                CreateMapEffectKind4(session);
+                const auto count = session.WorldScene().mapEffects.flutter.Take(1);
+                if (count == 0) {
+                    session.WorldScene().mapEffects.tickC8A730 = now;
+                }
+                for (std::int32_t index = 0; index < count; ++index) {
+                    CreateMapEffectKind4(session);
+                }
             }
         }
     }
@@ -1377,7 +1434,7 @@ void UpdateMapFlutterParticles_46ED50(session::ClientSession& session)
                 record->remaining = remaining - 1u;
             }
             ApplyMapEffectDirection(session, *record);
-            if (record->y >= 480) {
+            if (record->y >= platform::gWindowHeight) {
                 MapEffectRecord* const next = record->next;
                 ReleaseMapEffectRecord_46E390(session, record);
                 --session.WorldScene().mapEffects.scene.valueC8A750;
@@ -1465,6 +1522,16 @@ void ClearDirectionalMapEffects_46F160(session::ClientSession& session)
     }
 }
 
+// 定向图形按原图像尺寸从屏外进入。纯水平只走侧边，斜向同时使用两条边。
+static std::int32_t DirectionalEntrySpan(const std::int32_t horizontalSign,
+    const std::int32_t verticalSign, const std::int32_t width, const std::int32_t height)
+{
+    if (verticalSign == 0) {
+        return height + 400;
+    }
+    return width + 400 + (horizontalSign != 0 ? height + 400 : 0);
+}
+
 // 原函数：0x0046F090。
 MapEffectRecord* CreateDirectionalMapEffect_46F090(
     session::ClientSession& session,
@@ -1478,27 +1545,29 @@ MapEffectRecord* CreateDirectionalMapEffect_46F090(
     }
 
     record->kind = static_cast<std::uint16_t>(kind);
-    const std::int32_t offset = verticalSign != 0
-        ? phase % (horizontalSign != 0 ? 1920 : 1040)
-        : phase % 880 + 1040;
+    const std::int32_t width = platform::gWindowWidth;
+    const std::int32_t height = platform::gWindowHeight;
+    const std::int32_t topSpan = width + 400;
+    const std::int32_t offset = phase % DirectionalEntrySpan(horizontalSign, verticalSign, width, height)
+        + (verticalSign == 0 ? topSpan : 0);
 
     std::int32_t x = -400;
     std::int32_t y = -400;
     record->x = x;
     record->y = y;
-    if (offset >= 1040) {
-        y = offset - 1440;
+    if (offset >= topSpan) {
+        y = offset - topSpan - 400;
         record->y = y;
     } else {
         x = offset - 400;
         record->x = x;
     }
     if (horizontalSign < 0) {
-        x = 240 - record->x;
+        x = width - 400 - record->x;
         record->x = x;
     }
     if (verticalSign < 0) {
-        y = 80 - record->y;
+        y = height - 400 - record->y;
         record->y = y;
     }
     const std::int32_t currentX = record->x;
@@ -1601,15 +1670,24 @@ void UpdateDirectionalMapEffects_46F1D0(session::ClientSession& session)
         if (divisor == 0) {
             divisor = 1;
         }
-        if (platform::Rand16() % divisor != 0) {
-            return;
+        const auto span = DirectionalEntrySpan(motion.horizontalSign, motion.verticalSign,
+            platform::gWindowWidth, platform::gWindowHeight);
+        const auto baseSpan = DirectionalEntrySpan(motion.horizontalSign, motion.verticalSign, 640, 480);
+        auto& remainder = session.WorldScene().mapEffects.directionalRemainders[kind - 6];
+        remainder += static_cast<double>(span) / baseSpan;
+        const auto attempts = static_cast<std::int32_t>(remainder);
+        remainder -= attempts;
+        for (std::int32_t index = 0; index < attempts; ++index) {
+            if (platform::Rand16() % divisor != 0) {
+                continue;
+            }
+            const std::int32_t graphicIndex = platform::Rand16() % 3;
+            const std::int32_t recordSpeed =
+                platform::Rand16() % 1000 + minimumSpeed;
+            const std::int32_t phase = SampleParticleOffset(span, baseSpan);
+            CreateDirectionalMapEffect_46F090(session, kind, motion.horizontalSign, motion.verticalSign,
+                phase, recordSpeed, graphicIndex);
         }
-        const std::int32_t graphicIndex = platform::Rand16() % 3;
-        const std::int32_t recordSpeed =
-            platform::Rand16() % 1000 + minimumSpeed;
-        const std::int32_t phase = platform::Rand16();
-        CreateDirectionalMapEffect_46F090(session, kind, motion.horizontalSign, motion.verticalSign,
-            phase, recordSpeed, graphicIndex);
     };
     spawn(6, session.WorldScene().mapEffects.scene.valueC8A752, 1000);
     spawn(7, session.WorldScene().mapEffects.scene.valueC8A754, 500);
@@ -1638,7 +1716,7 @@ void UpdateDirectionalMapEffects_46F1D0(session::ClientSession& session)
             const std::int32_t y = fixedY >> 16;
             record->x = x;
             record->y = y;
-            if (x < -400 || x > 640 || y < -400 || y > 480) {
+            if (x < -400 || x > platform::gWindowWidth || y < -400 || y > platform::gWindowHeight) {
                 if (record->kind == 8) {
                     cg::yobi::MarkDeath(session.WorldScene().mapEffects.scene.actionC8A764);
                     session.WorldScene().mapEffects.scene.actionC8A764 = nullptr;
@@ -1701,8 +1779,8 @@ std::int32_t DrawObservationTravelBackground_440FF0(session::ClientSession& sess
     UpdateDirectionalMapEffects_46F1D0(session);
 
     std::int32_t result = 0;
-    for (std::int32_t y = 0; y < 480; y += 48) {
-        for (std::int32_t x = 0; x < 640; x += 64) {
+    for (std::int32_t y = 0; y < platform::gWindowHeight; y += 48) {
+        for (std::int32_t x = 0; x < platform::gWindowWidth; x += 64) {
             result = render::DrawGraphic3_520970(
                 x, y, 0, 14648, 0, 1, 0, &descriptor);
         }
@@ -2414,7 +2492,7 @@ std::int32_t __cdecl ReadMapCacheRectangle_468C40(session::ClientSession& sessio
     const std::int32_t xStart, const std::int32_t yStart,
     const std::int32_t xEnd, const std::int32_t yEnd,
     std::uint16_t* const tile, std::uint16_t* const obj,
-    std::uint16_t* const hit, const std::size_t capacity)
+    std::uint16_t* const hit, const std::size_t capacity, const bool layoutOnly)
 {
     const auto columns = static_cast<std::int64_t>(xEnd) - xStart;
     const auto rows = static_cast<std::int64_t>(yEnd) - yStart;
@@ -2423,7 +2501,8 @@ std::int32_t __cdecl ReadMapCacheRectangle_468C40(session::ClientSession& sessio
     std::FILE* const file =
         _wfopen(path.c_str(), kMapReadMode);
     if (file == nullptr) {
-        ::PostQuitMessage(0);
+        // 切换档位仍持有旧视野，允许调用者撤销本次重排。
+        if (!layoutOnly) ::PostQuitMessage(0);
         return -1;
     }
 
@@ -2443,6 +2522,10 @@ std::int32_t __cdecl ReadMapCacheRectangle_468C40(session::ClientSession& sessio
     static_cast<std::uint32_t>(std::fread(&fileWidth, 4, 1, file));
     static_cast<std::uint32_t>(std::fread(&fileHeight, 4, 1, file));
 
+    if (layoutOnly && (std::feof(file) || std::ferror(file))) {
+        std::fclose(file);
+        return -1;
+    }
     const std::int32_t destinationWidth = xEnd - xStart;
     const std::int32_t sourceX = std::max(xStart, 0);
     const std::int32_t destinationX = std::max(-xStart, 0);
@@ -2460,12 +2543,16 @@ std::int32_t __cdecl ReadMapCacheRectangle_468C40(session::ClientSession& sessio
                 const std::int32_t fileRow =
                     20 + plane * planeBytes
                     + 2 * ((sourceY + row) * fileWidth + sourceX);
-                ::_fseeki64(file, static_cast<std::int64_t>(static_cast<std::uint32_t>(fileRow)), SEEK_SET);
+                const int seek = ::_fseeki64(file, static_cast<std::int64_t>(static_cast<std::uint32_t>(fileRow)), SEEK_SET);
                 const std::int32_t destinationRow =
                     destinationStart + row * destinationWidth;
-                static_cast<std::uint32_t>(std::fread(
+                const auto read = std::fread(
                     planes[plane] + destinationRow,
-                    static_cast<std::uint32_t>(2 * copyWidth), 1, file));
+                    static_cast<std::uint32_t>(2 * copyWidth), 1, file);
+                if (layoutOnly && (seek != 0 || (copyWidth > 0 && read != 1))) {
+                    std::fclose(file);
+                    return -1;
+                }
             }
         }
     }
@@ -2743,23 +2830,26 @@ std::int32_t __cdecl LoadAutoMapColorData_46DC90(session::ClientSession& session
 }
 
 // 原 [0x468200,0x46828D)：四次独立读取玩家坐标，裁剪后发布两个跨度。
-std::uint16_t __cdecl UpdatePlayerMapWindow_468200(session::ClientSession& session)
+std::uint16_t __cdecl UpdatePlayerMapWindow_468200(session::ClientSession& session, const bool layoutOnly)
 {
+    const auto coordinate = [layoutOnly](platform::LegacyCryptInt& value) {
+        return layoutOnly ? value.Peek() : static_cast<std::int32_t>(value);
+    };
     // 64×48 的菱形地砖。屏幕角点在地图坐标上的距离为半宽/64 + 半高/48。
     const auto radius = (3LL * platform::gWindowWidth + 4LL * platform::gWindowHeight + 383) / 384;
     const int padding = static_cast<int>(std::clamp<long long>(radius + 2 - 20, 0, kMaxMapViewportPadding));
     session.WorldScene().map.xStart = std::bit_cast<std::int16_t>(
         static_cast<std::uint16_t>(
-            (session.WorldScene().map.crypt->playerX - 30 - padding)));
+            (coordinate(session.WorldScene().map.crypt->playerX) - 30 - padding)));
     session.WorldScene().map.yStart = std::bit_cast<std::int16_t>(
         static_cast<std::uint16_t>(
-            (session.WorldScene().map.crypt->playerY - 20 - padding)));
+            (coordinate(session.WorldScene().map.crypt->playerY) - 20 - padding)));
     session.WorldScene().map.xEnd = std::bit_cast<std::int16_t>(
         static_cast<std::uint16_t>(
-            (session.WorldScene().map.crypt->playerX + 21 + padding)));
+            (coordinate(session.WorldScene().map.crypt->playerX) + 21 + padding)));
     session.WorldScene().map.yEnd = std::bit_cast<std::int16_t>(
         static_cast<std::uint16_t>(
-            (session.WorldScene().map.crypt->playerY + 31 + padding)));
+            (coordinate(session.WorldScene().map.crypt->playerY) + 31 + padding)));
 
     ClipMapRectangleToBounds_468290(session, &session.WorldScene().map.xStart, &session.WorldScene().map.yStart, &session.WorldScene().map.xEnd, &session.WorldScene().map.yEnd);
     const std::uint16_t xEnd = static_cast<std::uint16_t>(session.WorldScene().map.xEnd);
@@ -9781,25 +9871,29 @@ void HandlePlayerTitlesReply_50A300(cg::network::CgConnection& connection, const
         return;
     }
     char text[256];
-    std::int32_t field = 2;
-    for (TitleRecord& record : connection.Owner().WorldScene().playerTitles) {
-        network::ExtractDelimitedField_52CED0(payload, '|', field - 1, 255, text);
+    auto& scene = connection.Owner().WorldScene();
+    // 每槽三字段，逐槽前移以免反复扫描整包。短包到尾后，缺失的ID仍按空槽处理。
+    const char* slot = payload;
+    for (TitleRecord& record : scene.playerTitles) {
+        network::ExtractDelimitedField_52CED0(slot, '|', 1, 255, text);
         input::UnescapeLegacyTextAndNotify_52D2F0(text);
-        const std::int32_t id = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
+        const std::int32_t id = network::ParseDelimitedInteger_52CFA0(slot, '|', 2);
         if (id >= 0) {
             record.id = id;
             record.text = cg::text::FromGbkWide(text);
-            record.value = network::ParseDelimitedInteger_52CFA0(payload, '|', field + 1);
+            record.value = network::ParseDelimitedInteger_52CFA0(slot, '|', 3);
         } else {
             record.id = -1;
             record.text.clear();
             record.value = -1;
         }
-        field += 3;
+        for (int field = 0; field < 3 && slot != nullptr; ++field) {
+            slot = network::FindNextDelimitedField_52CEA0(slot, '|');
+        }
     }
     detail::CopyTitleRecords_5198A0(
-        connection.Owner().WorldScene().sortedPlayerTitles.data(), connection.Owner().WorldScene().playerTitles.data(), 64);
-    detail::SortTitleRecords_5198D0(connection.Owner().WorldScene().sortedPlayerTitles.data(), 64);
+        scene.sortedPlayerTitles.data(), scene.playerTitles.data(), kPlayerTitleCapacity);
+    detail::SortTitleRecords_5198D0(scene.sortedPlayerTitles.data(), kPlayerTitleCapacity);
 }
 
 // 原函数：0x00519840。
@@ -9808,7 +9902,7 @@ std::int32_t FindTitleIndexById(session::ClientSession& session, const std::int3
     if (id < 0) {
         return -1;
     }
-    for (std::int32_t index = 0; index < 64; ++index) {
+    for (std::int32_t index = 0; index < kPlayerTitleCapacity; ++index) {
         if (session.WorldScene().playerTitles[index].id == id) {
             return index;
         }
@@ -9843,9 +9937,7 @@ void CenterBattleLayoutToWindow(session::ClientSession& session)
         point[2] += deltaX;
         point[3] += deltaY;
     }
-    // Existing battle actors may be mid-animation when resolution changes.
-    // Shift their live and target coordinates with the formation so the next
-    // update continues from the new centered layout instead of snapping back.
+    // 运行中的战斗角色及移动目标跟随阵位平移，不重置播放进度。
     for (auto* action : session.WorldScene().battle.entries) {
         if (!action || action->payloadKind != cg::yobi::YobiPayloadKind::BattleActor
             || !action->payload.battleActor) continue;

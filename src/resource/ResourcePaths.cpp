@@ -6,8 +6,10 @@
 #include "cg/render/Font.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/platform/Startup.hpp"
+#include "cg/platform/WindowResolution.hpp"
 #include "cg/platform/LegacyWindow.hpp"
 #include "cg/scene/login/LoginScene.hpp"
+#include "cg/scene/character_select/CharacterAppearance.hpp"
 #include "cg/text/Encoding.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 
@@ -25,11 +27,97 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
+#include <unordered_set>
+#include <vector>
 #include <cstring>
 #include <cstdio> // 原CRT：0x0053B1D0、0x0053B2F1、0x0053BCCD、0x0053C680；直接沿MSVC文件流。 // 原格式化／扫描接口：0x0053B304；直接沿MSVC CRT。
 
 #include "cg/core/m_log.hpp"
 #include "cg/core/vm.h"
+
+namespace cg::character_select {
+
+static CharacterCatalog gCharacterCatalog;
+
+const CharacterCatalog& GetCharacterCatalog()
+{
+    return gCharacterCatalog;
+}
+
+static CharacterCatalog ReadCharacters(const YAML::Node& config)
+{
+    CharacterCatalog catalog;
+    std::unordered_set<std::int32_t> motions;
+    for (const auto& section : config) {
+        if (!section.first.IsScalar() || section.first.Scalar() != "Characters") continue;
+        if (catalog.configured || !section.second.IsSequence()) {
+            throw YAML::RepresentationException(section.first.Mark(), "Characters 必须是唯一的列表");
+        }
+        catalog.configured = true;
+        for (const YAML::Node& row : section.second) {
+            if (!row.IsMap()) throw YAML::RepresentationException(row.Mark(), "Characters 条目必须是映射");
+            const auto name = row["Name"];
+            const std::string label = name.IsDefined() && name.IsScalar() ? "Characters " + name.Scalar() : "Characters";
+            std::unordered_set<std::string> keys;
+            for (const auto& field : row) {
+                const auto& key = field.first.Scalar();
+                if (!keys.insert(key).second || (key != "Name" && key != "Face" && key != "Base"
+                    && key != "ClassicBase" && key != "Creatable")) {
+                    throw YAML::RepresentationException(field.first.Mark(), label + " 字段重复或未知 " + key);
+                }
+            }
+            if (name.IsDefined() && !name.IsScalar()) {
+                throw YAML::RepresentationException(name.Mark(), "Characters Name 必须是标量");
+            }
+            const auto readNumber = [&](const YAML::Node& node, const std::string& field) {
+                std::int32_t value = 0;
+                if (node.IsDefined() && node.IsScalar()) {
+                    const auto& number = node.Scalar();
+                    const char* end = number.data() + number.size();
+                    const auto result = std::from_chars(number.data(), end, value);
+                    if (result.ec == std::errc{} && result.ptr == end && value > 0) return value;
+                }
+                throw YAML::RepresentationException(node.IsDefined() ? node.Mark() : row.Mark(),
+                    label + " " + field + " 必须是十进制正整数");
+            };
+            const auto face = row["Face"];
+            const int position = FindCharacterPosition(readNumber(face, "Face"));
+            if (position < 0 || catalog.entries[position].base[0] != 0) {
+                throw YAML::RepresentationException(face.Mark(), label + " 未知或重复的 Face " + face.Scalar());
+            }
+            auto& entry = catalog.entries[position];
+            const auto readGroup = [&](const std::string& key, auto& group) {
+                const auto values = row[key];
+                if (!values.IsDefined() || !values.IsSequence() || values.size() != group.size()) {
+                    throw YAML::RepresentationException(values.IsDefined() ? values.Mark() : row.Mark(),
+                        label + " " + key + " 必须填写四个配色图号");
+                }
+                for (std::size_t i = 0; i < group.size(); ++i) {
+                    group[i] = readNumber(values[i], key);
+                    if (!motions.insert(group[i]).second) {
+                        throw YAML::RepresentationException(values[i].Mark(),
+                            label + " " + key + " 动作号重复 " + std::to_string(group[i]));
+                    }
+                }
+            };
+            readGroup("Base", entry.base);
+            if (position < 14) {
+                readGroup("ClassicBase", entry.classicBase);
+            } else if (row["ClassicBase"].IsDefined()) {
+                throw YAML::RepresentationException(row["ClassicBase"].Mark(), label + " 仅第一页允许 ClassicBase");
+            }
+            if (const auto enabled = row["Creatable"]; enabled.IsDefined()) {
+                if (!enabled.IsScalar() || !YAML::convert<bool>::decode(enabled, entry.creatable)) {
+                    throw YAML::RepresentationException(enabled.Mark(), label + " Creatable 必须是布尔值");
+                }
+            }
+        }
+    }
+    return catalog;
+}
+
+} // namespace cg::character_select
 
 namespace cg::resource {
 
@@ -37,8 +125,9 @@ namespace cg::resource {
 std::uint8_t gAutoMapColors927F48[AutoMapColorCapacity] {}; // 原全局：0x00927F48。
 std::size_t gBinLoaderGroupCount = 0;
 
-// BLM01：六类路径的唯一拥有者，不再受旧256字节拼接槽限制。
+// 一份完整配置供所有档位共用，活动路径只借用稳定字符串。
 struct BinSet {
+    std::string filter;
     std::wstring graphic;
     std::wstring graphicInfo;
     std::wstring anime;
@@ -47,6 +136,7 @@ struct BinSet {
     std::wstring coordinateInfo;
 };
 static std::array<BinSet, BinLoaderMaxGroups> gBinSets;
+static BinSelection gActiveBins;
 
 static std::optional<bool> MatchesBinSetWindowFilter(
     std::string_view expression, const std::int32_t width, const std::int32_t height)
@@ -245,6 +335,90 @@ wchar_t* gAnimeInfoPaths[BinLoaderMaxGroups] {}; // 原全局：0x0062D150。
 wchar_t* gCoordinatePaths[BinLoaderMaxGroups] {}; // 原全局：0x0062B5C0。
 wchar_t* gCoordinateInfoPaths[BinLoaderMaxGroups] {}; // 原全局：0x0062D12C。
 
+BinSelection SelectBins(const int width, const int height)
+{
+    BinSelection result {};
+    for (std::size_t slot = 0; slot < gBinLoaderGroupCount; ++slot) {
+        const auto& set = gBinSets[slot];
+        const auto match = MatchesBinSetWindowFilter(set.filter, width, height);
+        if (!match) {
+            throw std::runtime_error("BinLoader group " + std::to_string(slot + 1) + ": invalid Filter expression.");
+        }
+        if (*match && (!set.graphic.empty() || !set.graphicInfo.empty() || !set.anime.empty()
+            || !set.animeInfo.empty() || !set.coordinate.empty() || !set.coordinateInfo.empty())) {
+            result.set(slot);
+        }
+    }
+    return result;
+}
+
+BinSelection ActiveBins() noexcept { return gActiveBins; }
+
+BinPaths PathsForBins(const BinSelection selection) noexcept
+{
+    static BinSet empty;
+    BinPaths paths {};
+    for (std::size_t slot = 0; slot < BinLoaderMaxGroups; ++slot) {
+        BinSet& set = selection[slot] ? gBinSets[slot] : empty;
+        paths.graphic[slot] = set.graphic.data();
+        paths.graphicInfo[slot] = set.graphicInfo.data();
+        paths.anime[slot] = set.anime.data();
+        paths.animeInfo[slot] = set.animeInfo.data();
+        paths.coordinate[slot] = set.coordinate.data();
+        paths.coordinateInfo[slot] = set.coordinateInfo.data();
+    }
+    return paths;
+}
+
+void PublishBins(const BinSelection selection) noexcept
+{
+    const auto paths = PathsForBins(selection);
+    for (std::size_t slot = 0; slot < BinLoaderMaxGroups; ++slot) {
+        gGraphicPaths[slot] = paths.graphic[slot];
+        gGraphicInfoPaths[slot] = paths.graphicInfo[slot];
+        gAnimePaths[slot] = paths.anime[slot];
+        gAnimeInfoPaths[slot] = paths.animeInfo[slot];
+        gCoordinatePaths[slot] = paths.coordinate[slot];
+        gCoordinateInfoPaths[slot] = paths.coordinateInfo[slot];
+    }
+    gActiveBins = selection;
+}
+
+static std::vector<platform::WindowResolution> ReadResolutions(const YAML::Node& config)
+{
+    const auto entries = config["Resolution"];
+    if (!entries.IsDefined()) {
+        const auto scaling = config["DpiScaling"];
+        const bool followMonitor = !scaling.IsDefined() || scaling.as<bool>();
+        // 旧战棋配置只有 DpiScaling，保留六档并兼容上游 /sz:4 的 1080p。
+        const int dpi = followMonitor ? 0 : 96;
+        return {{L"640*480", 640, 480, dpi}, {L"800*600", 800, 600, dpi},
+            {L"960*720", 960, 720, dpi}, {L"1280*720", 1280, 720, dpi},
+            {L"1920*1080", 1920, 1080, dpi}, {L"1280*960", 1280, 960, dpi}};
+    }
+    if (!entries.IsSequence() || entries.size() == 0) {
+        throw std::runtime_error("Resolution requires a non-empty list.");
+    }
+    std::vector<platform::WindowResolution> result;
+    result.reserve(entries.size());
+    for (std::size_t i = 0; i < entries.size(); ++i) {
+        const YAML::Node entry = entries[i];
+        const int width = entry["Width"].as<int>();
+        const int height = entry["Height"].as<int>();
+        if (width <= 0 || height <= 0 || width > INT16_MAX || height > INT16_MAX) {
+            throw std::runtime_error("Resolution[" + std::to_string(i) + "]: invalid Width or Height.");
+        }
+        const auto dpiNode = entry["DPI"];
+        const int dpi = !dpiNode.IsDefined() || dpiNode.IsNull() ? 0 : dpiNode.as<int>();
+        const auto label = entry["Name"];
+        auto name = !label.IsDefined() || label.IsNull()
+            ? std::wstring{} : text::FromUtf8Wide(label.as<std::string>());
+        if (name.empty()) name = std::to_wstring(width) + L"*" + std::to_wstring(height);
+        result.push_back({std::move(name), width, height, dpi > 0 ? dpi : 0});
+    }
+    return result;
+}
+
 // 原函数：0x00456050。
 int BuildResourcePaths()
 {
@@ -258,14 +432,14 @@ int BuildResourcePaths()
         if (BinPackStamp().empty()) {
             config = YAML::LoadFile("cgmsv.yml");
         }
-        // 压缩包校验原 cgmsv.yml 的完整摘要，独立文件不改动图档配置。只允许外置配置覆盖显示与登录设置。
+        // 压缩包校验原 cgmsv.yml 的完整摘要，独立文件不改动图档配置。外置设置不参与图档摘要。
         if (std::filesystem::exists("cgmsv-display.yml")) {
             const auto external = YAML::LoadFile("cgmsv-display.yml");
-            for (const auto* key : {"DpiScaling", "Anime4K", "ServerGroups", "Fonts", "EffectHook"})
+            for (const auto* key : {"DpiScaling", "Resolution", "Anime4K", "ServerGroups", "Fonts", "EffectHook", "Characters"})
                 if (external[key].IsDefined()) config[key] = external[key];
         }
-        const YAML::Node dpiScaling = config["DpiScaling"];
-        platform::gDpiScaling = !dpiScaling.IsDefined() || dpiScaling.as<bool>();
+        const auto characters = character_select::ReadCharacters(config);
+        platform::InitializeWindowResolutions(ReadResolutions(config));
         const YAML::Node anime4K = config["Anime4K"];
         platform::gAnime4K = !anime4K.IsDefined() || anime4K.as<bool>();
         const YAML::Node sets = config["BinLoader"];
@@ -277,27 +451,13 @@ int BuildResourcePaths()
             set = {};
             if (slot < sets.size()) {
                 const YAML::Node entry = sets[slot];
-                bool enabled = true;
                 if (const YAML::Node filter = entry["Filter"]; filter.IsDefined() && !filter.IsNull()) {
-                    const auto matches = filter.IsScalar()
-                        ? MatchesBinSetWindowFilter(filter.Scalar(), platform::gWindowWidth, platform::gWindowHeight)
-                        : std::nullopt;
-                    if (!matches.has_value()) {
+                    if (!filter.IsScalar()) {
                         throw std::runtime_error("BinLoader group " + std::to_string(slot + 1)
                             + ": invalid Filter expression.");
                     }
-                    enabled = *matches;
+                    set.filter = filter.Scalar();
                 }
-                if (RuntimePackMounted()) {
-                    if (enabled != RuntimeSlotEnabled(slot)) {
-                        platform::ShowWideMessage(L"当前游戏分辨率选用的资源组与运行包不匹配。\n"
-                            L"请使用打包时的资源配置或更换匹配的运行包。", L"资源加载", 0);
-                        return -1;
-                    }
-                    gGraphicStartIndices[slot] = static_cast<std::int32_t>(RuntimeSlotBase(slot));
-                    continue;
-                }
-                if (!enabled) continue; // 跳过整组文件，保留原配置槽号。
                 set.graphic = text::FromUtf8Wide(entry["Graphic"].as<std::string>(""));
                 set.graphicInfo = text::FromUtf8Wide(entry["GraphicInfo"].as<std::string>(""));
                 set.anime = text::FromUtf8Wide(entry["Anime"].as<std::string>(""));
@@ -306,20 +466,27 @@ int BuildResourcePaths()
                 set.coordinateInfo = text::FromUtf8Wide(entry["CoordinateInfo"].as<std::string>(""));
             }
         }
+        gBinLoaderGroupCount = sets.size();
+        const auto selection = SelectBins(platform::gWindowWidth, platform::gWindowHeight);
+        if (RuntimePackMounted()) {
+            for (std::size_t slot = 0; slot < gBinLoaderGroupCount; ++slot) {
+                if (selection[slot] != RuntimeSlotEnabled(slot)) {
+                    platform::ShowWideMessage(L"当前游戏分辨率选用的资源组与运行包不匹配。\n"
+                        L"请使用打包时的资源配置或更换匹配的运行包。", L"资源加载", 0);
+                    return -1;
+                }
+                gGraphicStartIndices[slot] = static_cast<std::int32_t>(RuntimeSlotBase(slot));
+            }
+        }
         login::LoadLoginServerGroups(config);
         render::SetFontConfiguration(config["Fonts"]);
         yobi::SetBattleEffectConfiguration(config["EffectHook"]);
-        for (std::size_t slot = 0; slot < BinLoaderMaxGroups; ++slot) {
-            BinSet& set = gBinSets[slot];
-            gGraphicPaths[slot] = set.graphic.data();
-            gGraphicInfoPaths[slot] = set.graphicInfo.data();
-            gAnimePaths[slot] = set.anime.data();
-            gAnimeInfoPaths[slot] = set.animeInfo.data();
-            gCoordinatePaths[slot] = set.coordinate.data();
-            gCoordinateInfoPaths[slot] = set.coordinateInfo.data();
-        }
-        gBinLoaderGroupCount = sets.size();
+        PublishBins(selection);
+        character_select::gCharacterCatalog = characters;
         VM_HARD2_END
+    } catch (const YAML::RepresentationException& error) {
+        m_log_iw(L"cgmsv.yml 加载失败：%ls\n", text::FromUtf8Wide(error.what()).c_str());
+        return -1;
     } catch (const std::exception& error) {
         m_log_iw(L"cgmsv.yml 加载失败：%ls\n", text::FromLegacyDisplayWide(error.what()).c_str());
         return -1;

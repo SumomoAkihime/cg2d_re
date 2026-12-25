@@ -224,6 +224,7 @@ void NewBattleSequence_420100(YobiAction* const source, const std::int8_t value,
         action->x = static_cast<std::int32_t>(action->origin_x_offset40);
         action->y = static_cast<std::int32_t>(action->origin_y_offset44);
         action->graphicIndex = graphic;
+        action->displaySource = {YobiAction::DisplaySource::Map, static_cast<std::uint32_t>(mapNo)};
         action->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
         action->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
         action->field1D0 = 4 * index;

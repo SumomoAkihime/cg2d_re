@@ -1,23 +1,26 @@
 #pragma once
 
-#include <array>
+#include <cstddef>
+#include <string>
+#include <vector>
 
 namespace cg::platform {
 
 struct WindowResolution {
+    std::wstring name;
     int width;
     int height;
-    constexpr bool operator==(const WindowResolution&) const = default;
+    int dpi; // 0 跟随所在显示器。
 };
 
-inline constexpr std::array<WindowResolution, 6> kWindowResolutions{{
-    {640, 480}, {800, 600}, {960, 720}, {1280, 720}, {1280, 960}, {1920, 1080},
-}};
-
-// 设置窗口提交请求，主循环在帧边界统一更改游戏画布和客户区。
-void RequestWindowResolution(WindowResolution resolution) noexcept;
-
-// 成功切换后记住当前档位，供下次无显式尺寸参数的启动使用。
-void CommitWindowResolution(WindowResolution resolution) noexcept;
+// 所有会话共享同一窗口。启动时在 BinLoader 筛选之前一次性装入列表。
+void InitializeWindowResolutions(std::vector<WindowResolution> resolutions);
+// 菜单排队，主循环在帧边界准备。仅在呈现成功后确认档位。
+const WindowResolution& SelectedResolution() noexcept;
+bool SelectAdjacentResolution(bool previous);
+const WindowResolution& RequestedResolution() noexcept;
+void CompleteResolutionChange(const WindowResolution& target);
+void RetryResolutionSave() noexcept;
+void CancelResolutionChange(const WindowResolution& target) noexcept;
 
 } // namespace cg::platform

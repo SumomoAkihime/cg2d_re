@@ -54,6 +54,7 @@ void InvalidateSessionBackground() noexcept;
 bool PrepareSessionBackground(session::ClientSession& session);
 // 帧资源更换后更新投影快照、地图缓存和借用旧 Temp 的转场状态。
 void InvalidateSessionViewport(session::ClientSession& session, int oldWidth, int oldHeight) noexcept;
+bool PrepareResizedMap(session::ClientSession& session);
 
 // 原 sub_468FF0@0x468FF0；按原指令顺序把世界投影当前值复制到帧末快照，返回 D。
 std::uint32_t CopyWorldProjectionState_468FF0(session::ClientSession& session);

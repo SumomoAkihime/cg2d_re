@@ -21,7 +21,7 @@ std::uint8_t* ReadGraphicData(
     std::uint32_t* lengthOut,
     std::uint32_t* paletteLengthOut,
     const std::size_t destinationCapacity,
-    bool& oversize) noexcept {
+    bool& oversize, const GraphicInfo* const record) noexcept {
     oversize = false;
     enum : std::uint8_t {
         Compressed = 0x01,
@@ -48,7 +48,7 @@ std::uint8_t* ReadGraphicData(
     }
     if (IsPngGraphicData(source)) {
         const auto index = std::bit_cast<std::int32_t>(*lengthOut);
-        const auto& info = gGraphicInfo[index];
+        const auto& info = record ? *record : gGraphicInfo[index];
         if (info.length > destinationCapacity) {
             oversize = true;
             return nullptr;

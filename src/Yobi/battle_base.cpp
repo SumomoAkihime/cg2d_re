@@ -8,6 +8,7 @@
 
 #include "battle_attachment.hpp"
 #include "battle_display.hpp"
+#include "battle_message.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "../world/BattleState.hpp"
 #include "../world/WorldMapState.hpp"
@@ -616,7 +617,8 @@ void AppendBattleAuxEffects_43BC10(
     AppendBattleEffect_439400(action, {position, flags, value5, 0});
     BattleEntryEffectRecord original;
     original.position4 = payload->effects1C[previous].position4;
-    original.flags = payload->effects1C[previous].flags;
+    // 末条仅供伤害结算。若再次遇到命中帧，不能把下一次命中或结束标记当作附图。
+    original.flags = payload->effects1C[previous].flags & ~BattleResultFlag_HasAuxiliaryGraphics;
     original.position3 = payload->effects1C[previous].position3;
     original.position = payload->effects1C[previous].position;
     AppendBattleEffect_439400(action, original);
@@ -669,12 +671,17 @@ void ApplyBattleEffectFlags_406390(const std::int32_t sourcePosition, YobiAction
     const std::int32_t index = payload->effectRunningC9C;
     const std::uint32_t flags = payload->effects1C[index].flags;
     const std::int32_t position = payload->effects1C[index].position;
-    const std::int32_t recipient = (flags & BattleResultFlag_ReflectPhysical) != 0 ? sourcePosition : position;
-    if ((flags & BattleResultFlag_Injury) != 0) {
-        static_cast<void>(NewBattleFloatingIcon_41F4C0(action->ownerSession->WorldScene().battle.allEntries[recipient], 22329, 0, 0));
+    const auto& entries = action->ownerSession->WorldScene().battle.allEntries;
+    const bool reflected = (flags & BattleResultFlag_ReflectPhysical) != 0;
+    const std::int32_t slot = reflected ? sourcePosition : position;
+    YobiAction* const recipient = static_cast<std::size_t>(slot) < entries.size() ? entries[slot] : nullptr;
+    const bool present = recipient != nullptr && recipient->payloadKind == YobiPayloadKind::BattleActor
+        && recipient->payload.battleActor != nullptr;
+    if (present && (flags & BattleResultFlag_Injury) != 0) {
+        static_cast<void>(NewBattleFloatingIcon_41F4C0(recipient, 22329, 0, 0));
     }
-    if ((flags & BattleResultFlag_WeaponDamageIcon) != 0) {
-        static_cast<void>(NewBattleFloatingIcon_41F4C0(action->ownerSession->WorldScene().battle.allEntries[recipient], 22330, 0, 0));
+    if (present && (flags & BattleResultFlag_WeaponDamageIcon) != 0) {
+        static_cast<void>(NewBattleFloatingIcon_41F4C0(recipient, 22330, 0, 0));
     }
     if ((flags & BattleResultFlag_HasAuxiliaryGraphics) != 0) {
         std::int32_t effectPosition;
@@ -683,25 +690,23 @@ void ApplyBattleEffectFlags_406390(const std::int32_t sourcePosition, YobiAction
         std::int32_t gearImageNo;
         static_cast<void>(TakeBattleAuxEffects_43BC90(
             action, &effectPosition, &imageNo, &ridingImageNo, &gearImageNo));
-        const std::int32_t auxiliaryRecipient = (flags & BattleResultFlag_ReflectPhysical) != 0 ? sourcePosition : effectPosition;
-        static_cast<void>(NewBattleFloatingIcon_41F4C0(
-            action->ownerSession->WorldScene().battle.allEntries[auxiliaryRecipient], 22328, 0, 0));
-        static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 214, action->ownerSession->WorldScene().battle.allEntries[auxiliaryRecipient]->x));
-        const std::int32_t riderSecondImage = ridingImageNo;
-        const std::int32_t riderFirstImage = imageNo;
-        YobiAction* const riderTarget = action->ownerSession->WorldScene().battle.allEntries[auxiliaryRecipient];
-        static_cast<void>(SetBattleRider_4222B0(riderTarget, riderFirstImage, riderSecondImage));
-        const std::int32_t gearImage = gearImageNo;
-        YobiAction* const gearTarget = action->ownerSession->WorldScene().battle.allEntries[auxiliaryRecipient];
-        SetBattleGear_422BC0(gearTarget, gearImage);
+        // 护卫与物反可能改变接收者。即使接收者已退场，也要先消费本次附图。
+        const std::int32_t auxiliarySlot = reflected ? sourcePosition : effectPosition;
+        YobiAction* const actor = static_cast<std::size_t>(auxiliarySlot) < entries.size() ? entries[auxiliarySlot] : nullptr;
+        if (actor != nullptr && actor->payloadKind == YobiPayloadKind::BattleActor && actor->payload.battleActor != nullptr) {
+            static_cast<void>(NewBattleFloatingIcon_41F4C0(actor, 22328, 0, 0));
+            static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 214, actor->x));
+            static_cast<void>(SetBattleRider_4222B0(actor, imageNo, ridingImageNo));
+            SetBattleGear_422BC0(actor, gearImageNo);
+        }
     }
     // 附加读取已经推进游标，末两块仍消费入口快照，不刷新flags或position。
-    if ((flags & BattleResultFlag_EquipmentDamageIcon) != 0) {
-        static_cast<void>(NewBattleFloatingIcon_41F4C0(action->ownerSession->WorldScene().battle.allEntries[recipient], 22330, 0, 0));
+    if (present && (flags & BattleResultFlag_EquipmentDamageIcon) != 0) {
+        static_cast<void>(NewBattleFloatingIcon_41F4C0(recipient, 22330, 0, 0));
     }
-    if ((flags & BattleResultFlag_EquipmentBrokenIcon) != 0) {
-        static_cast<void>(NewBattleFloatingIcon_41F4C0(action->ownerSession->WorldScene().battle.allEntries[recipient], 22328, 0, 0));
-        static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 214, action->ownerSession->WorldScene().battle.allEntries[recipient]->x));
+    if (present && (flags & BattleResultFlag_EquipmentBrokenIcon) != 0) {
+        static_cast<void>(NewBattleFloatingIcon_41F4C0(recipient, 22328, 0, 0));
+        static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 214, recipient->x));
     }
 }
 
@@ -762,6 +767,34 @@ std::int32_t CheckBattleTurnReady_4394A0(
             const std::int32_t count = payload->waitCountAC + 1;
             payload->waitCountAC = count;
             if (count > 1200) {
+                if (parent->callback == UpdateBattleEvent_427470 && parent->phase == BattleMHeader_SKL
+                    && payload->skill7C == BattleSkill_MonWind) {
+                    // 风仍在途中时，按出界交接目标。整组重排回位会丢掉已判定的退场动作。
+                    const auto& entries = parent->ownerSession->WorldScene().battle.allEntries;
+                    bool resumed = false;
+                    for (std::size_t slot = 0; slot < entries.size(); ++slot) {
+                        YobiAction* const target = entries[slot];
+                        if ((payload->entryMaskA8 & (1u << slot)) == 0 || target == nullptr || target->phase != BattleAction_Idle) {
+                            continue;
+                        }
+                        const auto* const queue = target->payload.battleActor;
+                        const std::int32_t current = queue->castPlayIndexFC4;
+                        if (queue->caster1070 != parent || queue->busyFD8 == 0 || current > queue->castListIndexFC8
+                            || queue->castListCA4[current] != BattleAction_Idle) {
+                            continue;
+                        }
+                        // 自身目标只有一次待机，异位目标在第二次待机后接调速动作。
+                        if (queue->battlePosition18 == payload->casterPosition6C
+                            || (current < queue->castListIndexFC8 && queue->castListCA4[current + 1] == BattleAction_SetSpeedFromEffect)) {
+                            AdvanceBattleCastState_439340(target);
+                            resumed = true;
+                        }
+                    }
+                    if (resumed) {
+                        payload->waitCountAC = 0;
+                        return 0;
+                    }
+                }
                 for (std::size_t slot = 0; slot < parent->ownerSession->WorldScene().battle.allEntries.size(); ++slot) {
                     if (parent->ownerSession->WorldScene().battle.allEntries[slot] != nullptr
                         && (payload->entryMaskA8 & (1u << slot)) != 0) {

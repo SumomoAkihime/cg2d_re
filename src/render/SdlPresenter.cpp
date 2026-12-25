@@ -1,7 +1,6 @@
 #include "cg/render/SdlPresenter.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/text/Encoding.hpp"
-#include "cg/text/Encoding.hpp"
 #include "cg/core/m_log.hpp"
 #include <ctime>
 #include <string>
@@ -103,6 +102,22 @@ struct SdlPresenter::Impl {
     std::unique_ptr<HdSprites> hd;
     SDL_Texture* normalBack = nullptr;
     SDL_Texture* normalCompleted = nullptr;
+    SDL_Texture* previousCompleted = nullptr;
+    SDL_Texture* previousBack = nullptr;
+    SDL_Texture* previousUpload = nullptr;
+
+    void DropDisplayLayers() noexcept
+    {
+        InvalidateDisplay();
+        tempDpi = 0;
+        tempHasText = false;
+        backHasText = false;
+        anime4K.reset();
+        anime4KUnavailable = uiLayerUnavailable = false;
+        if (uiLayer) SDL_DestroyTexture(std::exchange(uiLayer, nullptr));
+        if (displayTemp) SDL_DestroyTexture(std::exchange(displayTemp, nullptr));
+        if (displayBack) SDL_DestroyTexture(std::exchange(displayBack, nullptr));
+    }
     SDL_Texture* caption = nullptr;
     platform::SessionCaptionAssets* captionAssets = nullptr; // 标题字形和图标子纹理与本设备同寿命。
     std::uint64_t captionRevision = 0;
@@ -286,6 +301,9 @@ struct SdlPresenter::Impl {
         }
         spatial.Destroy();
         platform::ReleaseSessionCaptionAssets(captionAssets);
+        if (previousCompleted) SDL_DestroyTexture(previousCompleted);
+        if (previousBack) SDL_DestroyTexture(previousBack);
+        if (previousUpload) SDL_DestroyTexture(previousUpload);
         anime4K.reset();
         if (uiLayer) SDL_DestroyTexture(uiLayer);
         if (caption) SDL_DestroyTexture(caption);
@@ -529,8 +547,19 @@ bool SdlPresenter::ResizeFrame(const int width, const int height) noexcept
         || impl_->resourcesLost.load(std::memory_order_relaxed)) {
         return Fail(L"ResizeFrame", L"呈现器或帧尺寸无效。");
     }
-    if (width == impl_->width && height == impl_->height) return true;
+    if (!impl_->completedGame || impl_->previousCompleted) return false;
+    const SIZE physical = platform::SessionGameSize(platform::SessionGameDpi(impl_->nativeWindow));
+    SDL_Texture* output = nullptr;
+    if (!impl_->EnsureFrame(output, physical.cx, physical.cy)) return FailSdl(L"Resize display");
     using TextureOwner = std::unique_ptr<SDL_Texture, decltype(&SDL_DestroyTexture)>;
+    TextureOwner completed(output, SDL_DestroyTexture);
+    if (width == impl_->width && height == impl_->height) {
+        if (!SDL_SetRenderTarget(impl_->renderer, nullptr)) return FailSdl(L"Unbind display");
+        impl_->previousCompleted = std::exchange(impl_->completedGame, completed.release());
+        impl_->InvalidateDisplay();
+        impl_->tempDpi = 0;
+        return true;
+    }
     const auto makeTexture = [&](const SDL_PixelFormat format, const SDL_TextureAccess access) {
         TextureOwner texture(SDL_CreateTexture(impl_->renderer, format, access, width, height), SDL_DestroyTexture);
         if (texture && (!SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_NONE)
@@ -539,10 +568,7 @@ bool SdlPresenter::ResizeFrame(const int width, const int height) noexcept
     };
     auto streaming = makeTexture(SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING);
     auto back = makeTexture(SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET);
-    auto completed = impl_->completedGame
-        ? makeTexture(SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET)
-        : TextureOwner(nullptr, SDL_DestroyTexture);
-    if (!streaming || !back || (impl_->completedGame && !completed)) {
+    if (!streaming || !back) {
         return FailSdl(L"Allocate resized frame");
     }
     SDL_Texture* const previousTarget = SDL_GetRenderTarget(impl_->renderer);
@@ -557,27 +583,46 @@ bool SdlPresenter::ResizeFrame(const int width, const int height) noexcept
         if (!restored) impl_->resourcesLost.store(true, std::memory_order_relaxed);
         return FailSdl(L"Initialize resized frame");
     }
-    // 先解除旧 Back 的目标绑定，再交换 owner；旧纹理在当前 SDL 设备上释放。
+    // Anime4K 借用逻辑 Back 和 UI 层，先撤销借用，再交换目标。
     if (!SDL_SetRenderTarget(impl_->renderer, nullptr)) return FailSdl(L"Unbind old frame");
-    // 超分通道引用旧的画布和 UI 纹理，必须在交换前解绑。
-    impl_->InvalidateDisplay();
-    impl_->tempDpi = 0;
-    impl_->backHasText = impl_->tempHasText = false;
-    impl_->anime4K.reset();
     impl_->DisableHd();
-    if (impl_->uiLayer) SDL_DestroyTexture(std::exchange(impl_->uiLayer, nullptr));
-    impl_->anime4KUnavailable = impl_->uiLayerUnavailable = false;
-    streaming.reset(std::exchange(impl_->texture, streaming.release()));
-    back.reset(std::exchange(impl_->backTarget, back.release()));
-    completed.reset(std::exchange(impl_->completedGame, completed.release()));
+    impl_->DropDisplayLayers();
+    impl_->previousUpload = std::exchange(impl_->texture, streaming.release());
+    impl_->previousBack = std::exchange(impl_->backTarget, back.release());
+    impl_->previousCompleted = std::exchange(impl_->completedGame, completed.release());
     impl_->width = width;
     impl_->height = height;
     impl_->cpuModified = true;
     impl_->gpuModified = false;
     impl_->gpuDrawing = false;
-    if (this == &gRendererPresenter) RefreshHdOverlay();
     lastError_.clear();
     return true;
+}
+
+void SdlPresenter::FinishResize(const bool commit) noexcept
+{
+    if (!impl_ || !impl_->previousCompleted) return;
+    auto& state = *impl_;
+    if (!commit) {
+        if (!SDL_SetRenderTarget(state.renderer, nullptr)) state.resourcesLost.store(true);
+        std::swap(state.completedGame, state.previousCompleted);
+        state.InvalidateDisplay();
+        state.tempDpi = 0;
+        if (state.previousBack) {
+            state.DropDisplayLayers();
+            std::swap(state.texture, state.previousUpload);
+            std::swap(state.backTarget, state.previousBack);
+            state.width = state.backTarget->w;
+            state.height = state.backTarget->h;
+            state.gpuDrawing = state.gpuModified = false;
+            state.cpuModified = true;
+        }
+    }
+    SDL_DestroyTexture(std::exchange(state.previousCompleted, nullptr));
+    const bool changedCanvas = state.previousBack != nullptr;
+    if (state.previousBack) SDL_DestroyTexture(std::exchange(state.previousBack, nullptr));
+    if (state.previousUpload) SDL_DestroyTexture(std::exchange(state.previousUpload, nullptr));
+    if (changedCanvas && this == &gRendererPresenter) RefreshHdOverlay();
 }
 
 bool SdlPresenter::Present(std::span<const std::uint32_t> pixels, int pitchBytes) noexcept
@@ -1172,6 +1217,11 @@ bool ResizeRendererPresenter(const int width, const int height) noexcept
     return gRendererPresenter.ResizeFrame(width, height);
 }
 
+void FinishPresenterResize(const bool commit) noexcept
+{
+    gRendererPresenter.FinishResize(commit);
+}
+
 const wchar_t* RendererPresenterLastError() noexcept
 {
     return gRendererPresenter.LastError();
@@ -1187,7 +1237,9 @@ bool Flip_44C560()
 {
     const bool presented = gRendererPresenter.Present(
         ReadCpuBackPixels(), static_cast<int>(GetCpuSurfacePitchBytes()));
-    if (!presented) platform::gRendererLost = 1;
+    if (!presented) {
+        platform::gRendererLost = 1;
+    }
     gFrameParity628FC8 = gFrameParity628FC8 == 0 ? 1u : 0u;
     CleanupPngImageCache();
     return presented;

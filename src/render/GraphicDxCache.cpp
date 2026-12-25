@@ -1327,17 +1327,29 @@ TextureSurface* TransformTextureSurface_44CD80(
     return publishedCache[publishedKey];
 }
 
-// 原函数：0x0044D490。
-void ClearSurfaceTransformCache_44D490(session::ClientSession& session)
+static void ReleaseTransforms(SurfaceTransformCache& cache) noexcept
 {
-    auto& cache = session.WorldScene().sceneType == 10
-        ? (*gSurfaceTransforms62A630) : (*gSurfaceTransforms629300);
     auto current = cache.begin();
     while (current != cache.end()) {
         gTextureSurfaceOwner.Release(current->second);
         current->second = nullptr;
         current = cache.erase(current);
     }
+}
+
+// 原函数：0x0044D490。
+void ClearSurfaceTransformCache_44D490(session::ClientSession& session)
+{
+    ReleaseTransforms(session.WorldScene().sceneType == 10
+        ? *gSurfaceTransforms62A630 : *gSurfaceTransforms629300);
+}
+
+void ClearBinTextureCaches() noexcept
+{
+    if (gSurfaceTransforms62A630) ReleaseTransforms(*gSurfaceTransforms62A630);
+    if (gSurfaceTransforms629300) ReleaseTransforms(*gSurfaceTransforms629300);
+    ReleaseTextureNodeSurfaces_44C408();
+    ResetTextureNodes_523310();
 }
 
 } // namespace cg::render

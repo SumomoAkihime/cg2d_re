@@ -1,0 +1,168 @@
+# 建角与选角外观。Face 固定页和位置，Name 仅作备注。重启生效。
+# Base 按配色 1～4 填空手动画号，第一页另填 ClassicBase，现服新版逐项比原版大 5000。
+# Creatable 省略或为 false 时只保留已有角色预览。未列出的角色不可新建，已有角色沿用内置预览。
+# Characters: [] 关闭所有新建。删除整段恢复内置逻辑。服务端另按每个动画号校验建角资格。
+Characters:
+  # 第 1 页，原版与新版共用头像位置
+  - Name: "巴乌"
+    Face: 240000
+    ClassicBase: [100002, 100008, 100014, 100020]
+    Base: [105002, 105008, 105014, 105020]
+    Creatable: true
+  - Name: "卡兹"
+    Face: 240100
+    ClassicBase: [100027, 100033, 100039, 100045]
+    Base: [105027, 105033, 105039, 105045]
+    Creatable: true
+  - Name: "辛"
+    Face: 240200
+    ClassicBase: [100052, 100058, 100064, 100070]
+    Base: [105052, 105058, 105064, 105070]
+    Creatable: true
+  - Name: "托布"
+    Face: 240300
+    ClassicBase: [100077, 100083, 100089, 100095]
+    Base: [105077, 105083, 105089, 105095]
+    Creatable: true
+  - Name: "凯"
+    Face: 240400
+    ClassicBase: [100102, 100108, 100114, 100120]
+    Base: [105102, 105108, 105114, 105120]
+    Creatable: true
+  - Name: "菲特"
+    Face: 240500
+    ClassicBase: [100127, 100133, 100139, 100145]
+    Base: [105127, 105133, 105139, 105145]
+    Creatable: true
+  - Name: "伯克"
+    Face: 240600
+    ClassicBase: [100152, 100158, 100164, 100170]
+    Base: [105152, 105158, 105164, 105170]
+    Creatable: true
+  - Name: "乌噜"
+    Face: 240700
+    ClassicBase: [100252, 100258, 100264, 100270]
+    Base: [105252, 105258, 105264, 105270]
+    Creatable: true
+  - Name: "萌子"
+    Face: 240800
+    ClassicBase: [100277, 100283, 100289, 100295]
+    Base: [105277, 105283, 105289, 105295]
+    Creatable: true
+  - Name: "阿咪"
+    Face: 240900
+    ClassicBase: [100302, 100308, 100314, 100320]
+    Base: [105302, 105308, 105314, 105320]
+    Creatable: true
+  - Name: "梅古"
+    Face: 241000
+    ClassicBase: [100327, 100333, 100339, 100345]
+    Base: [105327, 105333, 105339, 105345]
+    Creatable: true
+  - Name: "丽"
+    Face: 241100
+    ClassicBase: [100352, 100358, 100364, 100370]
+    Base: [105352, 105358, 105364, 105370]
+    Creatable: true
+  - Name: "卡伊"
+    Face: 241200
+    ClassicBase: [100377, 100383, 100389, 100395]
+    Base: [105377, 105383, 105389, 105395]
+    Creatable: true
+  - Name: "艾露"
+    Face: 241300
+    ClassicBase: [100402, 100408, 100414, 100420]
+    Base: [105402, 105408, 105414, 105420]
+    Creatable: true
+
+  # 第 2 页
+  - Name: "谢堤"
+    Face: 241400
+    Base: [106002, 106008, 106014, 106020]
+    Creatable: true
+  - Name: "彼特"
+    Face: 241500
+    Base: [106027, 106033, 106039, 106045]
+    Creatable: true
+  - Name: "左藏"
+    Face: 241600
+    Base: [106052, 106058, 106064, 106070]
+    Creatable: true
+  - Name: "尼尔森"
+    Face: 241700
+    Base: [106077, 106083, 106089, 106095]
+    Creatable: true
+  - Name: "贝堤特"
+    Face: 241800
+    Base: [106102, 106108, 106114, 106120]
+    Creatable: true
+  - Name: "兰斯洛特"
+    Face: 241900
+    Base: [106127, 106133, 106139, 106145]
+    Creatable: true
+  - Name: "威斯凯尔"
+    Face: 242000
+    Base: [106152, 106158, 106164, 106170]
+    Creatable: true
+  - Name: "莎拉"
+    Face: 242100
+    Base: [106252, 106258, 106264, 106270]
+    Creatable: true
+  - Name: "绫女"
+    Face: 242200
+    Base: [106277, 106283, 106289, 106295]
+    Creatable: true
+  - Name: "福尔蒂雅"
+    Face: 242300
+    Base: [106302, 106308, 106314, 106320]
+    Creatable: true
+  - Name: "夏菈"
+    Face: 242400
+    Base: [106327, 106333, 106339, 106345]
+    Creatable: true
+  - Name: "萍萍"
+    Face: 242500
+    Base: [106352, 106358, 106364, 106370]
+    Creatable: true
+  - Name: "葛蕾丝"
+    Face: 242600
+    Base: [106377, 106383, 106389, 106395]
+    Creatable: true
+  - Name: "荷蜜"
+    Face: 242700
+    Base: [106402, 106408, 106414, 106420]
+    Creatable: true
+
+  # 第 3 页，依次对应第 1～7、11 格
+  - Name: "奥玛"
+    Face: 205000
+    Base: [105502, 105508, 105514, 105520]
+    Creatable: true
+  - Name: "潘妮"
+    Face: 205100
+    Base: [105527, 105533, 105539, 105545]
+    Creatable: true
+  - Name: "莉莉丝"
+    Face: 205200
+    Base: [104402, 104408, 104414, 104420]
+    Creatable: true
+  - Name: "亚纪公主"
+    Face: 205300
+    Base: [104432, 104438, 104444, 104450]
+    Creatable: true
+  - Name: "卡卡西"
+    Face: 205400
+    Base: [104462, 104468, 104474, 104480]
+    Creatable: true
+  - Name: "草盏"
+    Face: 205500
+    Base: [104492, 104498, 104504, 104510]
+    Creatable: true
+  - Name: "阿娜蒂雅"
+    Face: 270000
+    Base: [120102, 120108, 120114, 120120]
+    Creatable: true
+  - Name: "寇纳斯"
+    Face: 270100
+    Base: [120126, 120132, 120138, 120144]
+    Creatable: true

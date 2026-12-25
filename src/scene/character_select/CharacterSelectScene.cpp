@@ -7,6 +7,7 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
+#include "cg/scene/character_select/CharacterAppearance.hpp"
 #include "cg/text/Encoding.hpp"
 #include <optional>
 #include <system_error>
@@ -81,14 +82,40 @@ static constexpr std::array<std::int32_t, 84> kCreationMotion54DDB0 {{ // 原常
     100900, 100900, 100900, 120126, 100900, 100900, 100900,
 }};
 
-static constexpr std::array<std::int32_t, 42> kCreationGraphic55C354 {{ // 原常量参考：0x0055C354。
-    240000, 240100, 240200, 240300, 240400, 240500, 240600,
-    240700, 240800, 240900, 241000, 241100, 241200, 241300,
-    241400, 241500, 241600, 241700, 241800, 241900, 242000,
-    242100, 242200, 242300, 242400, 242500, 242600, 242700,
-    205000, 205100, 205200, 205300, 205400, 205500, 270000,
-    205700, 205800, 205900, 270100, 206100, 206200, 206300,
-}};
+static std::int32_t CreationMotion(const CharacterCreationDraftState& draft, bool classic)
+{
+    const int page = static_cast<std::int8_t>(draft.characterFamily9A57E0);
+    const int slot = static_cast<std::int8_t>(draft.characterIndex9A4CFC);
+    const int variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
+    const auto& catalog = GetCharacterCatalog();
+    if (catalog.configured) {
+        return catalog.entries[14 * page + slot].Motion(classic, variant);
+    }
+    return kCreationMotion54DDB0[28 * page + slot + (classic ? 0 : 14)] + 6 * variant;
+}
+
+// 初始化或返回时优先保留当前格，再找本页首格。切页时只在指定方向找非空页。
+static bool SelectAvailableAppearance(CharacterCreationDraftState& draft, std::uint8_t puk, int direction)
+{
+    const auto& catalog = GetCharacterCatalog();
+    int page = draft.characterFamily9A57E0;
+    const int last = CharacterCatalog::LastPage(puk);
+    if (direction != 0) {
+        do {
+            page += direction;
+            if (page < 0 || page > last) return false;
+        } while (catalog.FirstOnPage(page) < 0);
+    } else if (page > last || catalog.FirstOnPage(page) < 0) {
+        page = catalog.FirstPage(puk);
+        if (page < 0) return false;
+    }
+    draft.characterFamily9A57E0 = static_cast<std::uint8_t>(page);
+    if (draft.characterIndex9A4CFC >= 14 || !catalog.entries[14 * page + draft.characterIndex9A4CFC].creatable) {
+        draft.characterIndex9A4CFC = static_cast<std::uint8_t>(catalog.FirstOnPage(page));
+        draft.variantIndex9A5B00 = 0;
+    }
+    return true;
+}
 
 static constexpr std::array<std::array<std::int32_t, 2>, 14> kCreationSelectDraw54DF00 {{ // 原常量参考：0x0054DF00。
     {{111, 169}}, {{111, 243}}, {{111, 317}}, {{179, 133}}, {{179, 207}},
@@ -411,6 +438,10 @@ void InitializeCharacterAppearanceSelection_462880(network::CgConnection& connec
 std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& connection)
 {
     auto& draft = connection.CharacterSelectUi().creationDraft;
+    const auto& catalog = GetCharacterCatalog();
+    if (catalog.configured && !SelectAvailableAppearance(draft, connection.PukVersion(), 0)) {
+        return 2;
+    }
     std::uint8_t selected = draft.characterIndex9A4CFC;
     render::GraphicDescriptor16 descriptor {};
     const std::uint32_t color = 0x3FFFFFFF;
@@ -429,7 +460,9 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
     for (std::int32_t index = 0; index < 14; ++index) {
         const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
         const std::int32_t image = kCreationGraphic55C354[14 * version + index];
-        if (image >= 206000 && image <= 206300) {
+        if (catalog.configured) {
+            if (!catalog.entries[14 * version + index].creatable) continue;
+        } else if (image >= 206000 && image <= 206300) {
             if (static_cast<std::int8_t>(selected) >= 7 && selected != 10) {
                 selected = 0;
                 draft.characterIndex9A4CFC = 0;
@@ -470,7 +503,9 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
                 const std::uint8_t puk = connection.PukVersion();
                 const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
                 const std::int32_t limit = puk >= 8 ? 2 : 1;
-                if (version < limit) {
+                if (catalog.configured) {
+                    SelectAvailableAppearance(draft, puk, 1);
+                } else if (version < limit) {
                     ++draft.characterFamily9A57E0;
                 } else {
                     draft.characterFamily9A57E0 = static_cast<std::uint8_t>(limit);
@@ -480,7 +515,9 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
         if (HitTestCharacterCreationControl_464290(connection.Owner(), &kCreationVersionHit54E020[1]) != 0) {
             versionMinus = hover();
             if ((CreationMouseByte(platform::ReadSessionMouseEdgeButtons(connection.Owner())) & 1) != 0) {
-                if (static_cast<std::int8_t>(draft.characterFamily9A57E0) > 0) {
+                if (catalog.configured) {
+                    SelectAvailableAppearance(draft, connection.PukVersion(), -1);
+                } else if (static_cast<std::int8_t>(draft.characterFamily9A57E0) > 0) {
                     --draft.characterFamily9A57E0;
                 } else {
                     draft.characterFamily9A57E0 = 0;
@@ -585,6 +622,7 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
         : (listPuk >= 5 ? kCreationGraphic55C3FC.data() : kCreationGraphic55C46C.data());
     for (std::int32_t index = 0; index < 14; ++index) {
         const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
+        if (catalog.configured && !catalog.entries[14 * version + index].creatable) continue;
         const auto& position = kCreationSelectDraw54DF00[index];
         cg::render::DrawGraphic(
             position[0], position[1], 10, graphicTable[14 * version + index], 0, nullptr);
@@ -598,10 +636,7 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
     cg::yobi::YobiAction* const second = draft.createActions[1];
     if (second != nullptr) {
         cg::yobi::SetYobiActionField15(second, 2);
-        const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
-        const std::int32_t character = static_cast<std::int8_t>(draft.characterIndex9A4CFC);
-        const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
-        const std::int32_t motion = kCreationMotion54DDB0[28 * version + character + 14] + 6 * variant;
+        const std::int32_t motion = CreationMotion(draft, false);
         cg::yobi::SetYobiActionField2A8(draft.createActions[1], motion);
         cg::yobi::AdvanceYobiAnimationFrame_517880(draft.createActions[1], 100, 1, 0);
         if (connection.PukVersion() >= 5 && draft.characterFamily9A57E0 == 0) {
@@ -615,20 +650,10 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
         const std::uint8_t puk = connection.PukVersion();
         const std::int32_t version = static_cast<std::int8_t>(draft.characterFamily9A57E0);
         const std::int32_t character = static_cast<std::int8_t>(draft.characterIndex9A4CFC);
-        std::int32_t motion;
-        if (puk < 5) {
-            const std::int32_t graphic = kCreationGraphic55C46C[14 * version + character];
-            if (graphic == 33100 || graphic == 33101) {
-                const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
-                motion = (graphic == 33100 ? 100900 : 100901) + 6 * variant;
-            } else {
-                const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
-                motion = kCreationMotion54DDB0[28 * version + character] + 6 * variant;
-            }
-        } else {
-            const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
-            motion = kCreationMotion54DDB0[28 * version + character] + 6 * variant;
-        }
+        const auto graphic = !catalog.configured && puk < 5 ? kCreationGraphic55C46C[14 * version + character] : 0;
+        const auto motion = graphic == 33100 || graphic == 33101
+            ? (graphic == 33100 ? 100900 : 100901) + 6 * static_cast<std::int8_t>(draft.variantIndex9A5B00)
+            : CreationMotion(draft, true);
         cg::yobi::SetYobiActionField2A8(draft.createActions[0], motion);
         if (cg::yobi::AdvanceYobiAnimationFrame_517880(draft.createActions[0], 100, 1, 0) != 0) {
             cg::yobi::AdvanceCharacterPreviewAnimation(draft.createActions[0]);
@@ -710,13 +735,8 @@ static void BuildCharacterCreationSubmission(network::CgConnection& connection)
     const std::int32_t character = static_cast<std::int8_t>(draft.characterIndex9A4CFC);
     const std::int32_t variant = static_cast<std::int8_t>(draft.variantIndex9A5B00);
     draft.attributePhase9A5AFC = 11;
-    if (mode == 0) {
-        connection.CharacterSelectUi().previewToggleState = 0;
-        connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = kCreationMotion54DDB0[28 * version + character] + 6 * variant;
-    } else {
-        connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = kCreationMotion54DDB0[28 * version + character + 14] + 6 * variant;
-        connection.CharacterSelectUi().previewToggleState = 1;
-    }
+    connection.CharacterSelectUi().previewToggleState = mode == 0 ? 0 : 1;
+    connection.CharacterSelectUi().creationSubmission.motionImageDE0AFC = CreationMotion(draft, mode == 0);
     // 原ESI沿用上方四项互斥循环终值，未知模式不是零图号。
     std::int32_t graphic = 4;
     if (mode == 2) {
@@ -781,6 +801,18 @@ std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& con
     const std::int32_t attributeLimit = total >> 1;
     const std::uint8_t puk = connection.PukVersion();
     const std::uint8_t maxVersion = puk >= 7 ? 2 : (puk >= 5 ? 1 : 0);
+    // 恢复草稿及确认提交都经过这里，避免沿用当前版本不可选的格或头像代际。
+    const auto& catalog = GetCharacterCatalog();
+    if (catalog.configured) {
+        const int page = draft.characterFamily9A57E0;
+        const int slot = draft.characterIndex9A4CFC;
+        if (page > CharacterCatalog::LastPage(puk) || slot >= 14
+            || !catalog.entries[14 * page + slot].creatable || draft.variantIndex9A5B00 >= 4
+            || draft.graphicGeneration9A4B88 < page || draft.graphicGeneration9A4B88 > maxVersion) {
+            input::SetContext_44B330(connection.Owner(), nullptr);
+            return 2;
+        }
+    }
     const bool showVersionControls = maxVersion != draft.characterFamily9A57E0;
 
     const auto hover = [&connection]() -> std::int8_t {
@@ -1265,6 +1297,8 @@ int MaximumCharacterFamily(network::CgConnection& connection)
 bool CharacterAppearanceAvailable(network::CgConnection& connection, int family, int character)
 {
     if (family < 0 || family > MaximumCharacterFamily(connection) || character < 0 || character >= 14) return false;
+    const auto& catalog = GetCharacterCatalog();
+    if (catalog.configured) return catalog.entries[14 * family + character].creatable;
     // 第三组的占位图会使外观页将 7 至 13（10 除外）复位到 0。
     return family != 2 || character < 7 || character == 10;
 }
@@ -1275,6 +1309,8 @@ bool BeginCharacterCreation(network::CgConnection& connection, std::uint32_t slo
     if (slot >= login::CharacterRecordCount || scene.sceneType != 3 || scene.sceneState != 11
         || scene.pendingSceneType >= 0 || connection.LoginRequests().status != 0
         || !connection.LoginRequests().characters[slot].name.empty()) return false;
+    const auto& catalog = GetCharacterCatalog();
+    if (catalog.configured && catalog.FirstPage(connection.PukVersion()) < 0) return false;
     EnterCharacterCreation(connection, slot);
     return true;
 }

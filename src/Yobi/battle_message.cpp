@@ -189,7 +189,7 @@ static BattlePreviewSkillLayout GetBattlePreviewSkillLayout(const std::int32_t s
         return BattlePreviewSkillLayout::DirectRecords;
     case BattleSkill_RiderBreakAttack: case BattleSkill_RiderBreakMind:
         return BattlePreviewSkillLayout::RideRecords;
-    case BattleSkill_AttackAll: case 111: case BattleSkill_ThrowItem:
+    case BattleSkill_AttackAll: case BattleSkill_AxeBomber: case BattleSkill_ThrowItem:
         return BattlePreviewSkillLayout::EffectRecords;
     default:
         return BattlePreviewSkillLayout::None;
@@ -851,7 +851,30 @@ void ScanBattleMParticipants_439B30(
         }
         case BattlePreviewSkillLayout::DirectValues:
             readSource();
-            scanTargets(1, false);
+            if (skill != BattleSkill_MonWind) {
+                scanTargets(1, false);
+                break;
+            }
+            for (;;) {
+                const std::int32_t target = readPosition();
+                if (target == 255) {
+                    break;
+                }
+                ++participants[target];
+                const auto flags = static_cast<std::uint32_t>(TakeBattleMPreviewInteger_439600(battle));
+                // 玩家退场的动作52还会启动宠物离场，即使服务端没有单列宠物命中。
+                if ((flags & BattleResultFlag_Success) == 0 || target == battle.currentPosition
+                    || (flags & BattleResultFlag_Avoidance) != 0 || (flags & BattleResultMask_FlashDodgeOrRebirthGuard) != 0) {
+                    continue;
+                }
+                const YobiAction* const actor = battle.allEntries[target];
+                if (actor != nullptr && (actor->payload.battleActor->flagsFDC & BattleActorFlag_Player) != 0) {
+                    const std::int32_t pet = cg::world::GetBattlePetPosition_405B40(target);
+                    if (battle.allEntries[pet] != nullptr) {
+                        ++participants[pet];
+                    }
+                }
+            }
             break;
         case BattlePreviewSkillLayout::Team: {
             skip(1);
@@ -934,6 +957,10 @@ void ScanBattleMParticipants_439B30(
                 }
                 if ((targetFlags & static_cast<std::int32_t>(BattleResultFlag_HasAuxiliaryGraphics)) != 0) {
                     TakeBattleMAuxGraphics_43BF30(scene, BattleMAuxGraphicsReadMode_SkipPreviewFields, nullptr, nullptr, nullptr, nullptr, nullptr);
+                }
+                // BATTLE_Attack 在装备附图之后追加护卫阵位，原目标和护卫都参与本事件。
+                if (skill == BattleSkill_AxeBomber && (targetFlags & BattleResultFlag_Bodyguard) != 0) {
+                    ++participants[readPosition()];
                 }
             }
             followRide = true;
@@ -3612,8 +3639,10 @@ void ParseBattleC_438550(session::ClientSession& session)
                         if (image != 0) {
                             YobiAction* const effect = detail::NewBattleOffsetFollowEffect_419CF0(actor, 0, 2, image);
                             payload->rebirthEffect106C = effect;
-                            effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-                            payload->rebirthEffect106C->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            if (effect != nullptr) {
+                                effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                                effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            }
                         }
                     }
                     {
@@ -3621,8 +3650,10 @@ void ParseBattleC_438550(session::ClientSession& session)
                         if (image != 0) {
                             YobiAction* const effect = detail::NewBattleOffsetFollowEffect_419CF0(actor, 0, 1, image);
                             payload->rebirthAuxiliaryEffects1074[0] = effect;
-                            effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-                            payload->rebirthAuxiliaryEffects1074[0]->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            if (effect != nullptr) {
+                                effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                                effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            }
                         }
                     }
                     {
@@ -3630,8 +3661,10 @@ void ParseBattleC_438550(session::ClientSession& session)
                         if (image != 0) {
                             YobiAction* const effect = detail::NewBattleOffsetFollowEffect_419CF0(actor, 0, -1, image);
                             payload->rebirthAuxiliaryEffects1074[1] = effect;
-                            effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-                            payload->rebirthAuxiliaryEffects1074[1]->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            if (effect != nullptr) {
+                                effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                                effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            }
                         }
                     }
                     {
@@ -3639,8 +3672,10 @@ void ParseBattleC_438550(session::ClientSession& session)
                         if (image != 0) {
                             YobiAction* const effect = detail::NewBattleOffsetFollowEffect_419CF0(actor, 0, -2, image);
                             payload->rebirthAuxiliaryEffects1074[2] = effect;
-                            effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
-                            payload->rebirthAuxiliaryEffects1074[2]->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            if (effect != nullptr) {
+                                effect->mixFlagsOverrideMask = render::GraphicMixFlag_OriginalPalette;
+                                effect->mixFlagsOverrideValue = render::GraphicMixFlag_OriginalPalette;
+                            }
                         }
                     }
                 }

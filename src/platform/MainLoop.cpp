@@ -16,6 +16,7 @@
 #include "WindowProcedureState.hpp"
 #include "../world/MapPrefetch.hpp"
 #include "cg/render/SdlPresenter.hpp"
+#include "LiveResolution.hpp"
 
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/network/NetworkRuntime.hpp"
@@ -26,7 +27,6 @@
 #include "cg/platform/Startup.hpp"
 #include "cg/platform/CommandOptions.hpp"
 #include "cg/platform/WindowResolution.hpp"
-#include "cg/ui/WindowResolutionLayout.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/SurfaceState.hpp"
 #include "cg/render/TextPendingQueue.hpp"
@@ -37,7 +37,6 @@
 
 #include <array>
 #include <algorithm>
-#include <atomic>
 #include <bit>
 #include <cstdint>
 
@@ -54,78 +53,6 @@ double gFrameIncrement = 1000.0 / 60.0; // 原全局：0x005590F0。
 std::uint32_t gCatchUpCount = 1; // 原全局：0x005590F8。
 std::uint32_t gFrameCount = 3; // 原全局：0x0058B7E4。
 std::int32_t gPendingPaletteReload = 0; // 原全局：0x0062A65C。
-
-// 回调只发布预设索引；同帧多个选择以最后一次为准，下一帧才替换共享资源。
-static std::atomic<unsigned> gPendingWindowResolution {0};
-
-void RequestWindowResolution(const WindowResolution resolution) noexcept
-{
-    for (unsigned index = 0; index < kWindowResolutions.size(); ++index) {
-        if (kWindowResolutions[index] == resolution) {
-            gPendingWindowResolution.store(index + 1, std::memory_order_release);
-            return;
-        }
-    }
-}
-
-static void ProcessWindowResolutionRequest(session::ClientHost& host)
-{
-    const unsigned pending = gPendingWindowResolution.exchange(0, std::memory_order_acquire);
-    if (pending == 0) return;
-    const auto resolution = kWindowResolutions[pending - 1];
-    const WindowResolution previous {gWindowWidth, gWindowHeight};
-    if (resolution == previous) return;
-
-    // 布局的逐行转场缓冲须在提交前完成分配，失败仍可继续原尺寸的会话。
-    try {
-        const auto extent = static_cast<std::size_t>(resolution.height) + 1;
-        for (auto& entry : host.Sessions()) {
-            if (!entry.initialized) continue;
-            auto& lines = entry.session.WorldScene().slideTransition.lines;
-            lines.speed.reserve(extent);
-            lines.x.reserve(extent);
-            lines.y.reserve(extent);
-        }
-    } catch (...) {
-        ShowWideMessage(L"分辨率切换失败，已保留原分辨率。", L"确认", MB_OK | MB_ICONERROR);
-        return;
-    }
-
-    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
-    RECT oldBounds {};
-    if (!GetWindowRect(window, &oldBounds)) return;
-    // WM_SIZE 的固定尺寸修正和输入比例必须先看到目标值；消息回调不执行绘制。
-    gWindowWidth = resolution.width;
-    gWindowHeight = resolution.height;
-    if (!ResizeSessionGameArea(resolution.width, resolution.height)
-        || !render::ResizeRendererFrameResources(resolution.width, resolution.height)) {
-        gWindowWidth = previous.width;
-        gWindowHeight = previous.height;
-        gWindowResizePhase = 0;
-        SetWindowPos(window, nullptr, oldBounds.left, oldBounds.top,
-            oldBounds.right - oldBounds.left, oldBounds.bottom - oldBounds.top,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED);
-        const RECT game = SessionGameRect(window);
-        gCurrentClientWidth = static_cast<std::uint32_t>(std::max(0L, game.right - game.left));
-        gCurrentClientHeight = static_cast<std::uint32_t>(std::max(0L, game.bottom - game.top));
-        ShowWideMessage(L"分辨率切换失败，已保留原分辨率。", L"确认", MB_OK | MB_ICONERROR);
-        return;
-    }
-
-    render::ResetPendingGraphicQueue();
-    render::gTextQueue.count = 0;
-    static_cast<void>(render::ResetGraphicCache_456D30());
-    static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
-    for (auto& entry : host.Sessions()) {
-        if (!entry.initialized) continue;
-        ui::RelayoutAfterResolutionChange(entry.session, previous.width, previous.height);
-        world::InvalidateSessionViewport(entry.session, previous.width, previous.height);
-    }
-    world::InvalidateSessionBackground();
-    gLastRenderDt = static_cast<double>(ReadTickCount64());
-    gCatchUpCount = 1;
-    CommitWindowResolution(resolution);
-}
 
 __declspec(noinline)
 static void UpdateFpsBuckets(float& fps, std::size_t& frameIndex, std::array<std::uint32_t, 3>& frameCounts)
@@ -247,10 +174,10 @@ static void AdvanceSessionFrame(session::ClientSession& session, const bool capt
 
 // 当前项独占宿主等待、追帧与呈现帧号，原两处continue只结束这一项。
 static bool FinishCurrentSessionFrame(session::ClientSession& session, const bool presentationReady,
-    const bool captureFrame)
+    const bool captureFrame, const bool switching)
 {
     const auto getTickCount = &ReadTickCount64;
-    if (session.WorldScene().forceRender == 0) {
+    if (!switching && session.WorldScene().forceRender == 0) {
         const std::int32_t windowActiveState = gWindowActiveState;
         if (windowActiveState == 0 && !captureFrame) {
             auto tick = getTickCount();
@@ -269,20 +196,18 @@ static bool FinishCurrentSessionFrame(session::ClientSession& session, const boo
             gLastRenderDt = deadline;
             return false;
         }
-        if (windowActiveState != 0) {
-            if (windowActiveState == 1) {
-                gWindowActiveState = 2;
-            }
-            const double threshold = gFrameThreshold + gLastRenderDt;
-            const auto tick = getTickCount();
-            if (!captureFrame && static_cast<double>(tick) > threshold) {
-                const std::uint32_t catchUpCount = gCatchUpCount;
-                if (std::bit_cast<std::int32_t>(catchUpCount) < 20) {
-                    const double deadline = gFrameIncrement + gLastRenderDt;
-                    gCatchUpCount = catchUpCount + 1u;
-                    gLastRenderDt = deadline;
-                    return false;
-                }
+        if (windowActiveState == 1) {
+            gWindowActiveState = 2;
+        }
+        const double threshold = gFrameThreshold + gLastRenderDt;
+        const auto tick = getTickCount();
+        if (!captureFrame && static_cast<double>(tick) > threshold) {
+            const std::uint32_t catchUpCount = gCatchUpCount;
+            if (std::bit_cast<std::int32_t>(catchUpCount) < 20) {
+                const double deadline = gFrameIncrement + gLastRenderDt;
+                gCatchUpCount = catchUpCount + 1u;
+                gLastRenderDt = deadline;
+                return false;
             }
         }
     }
@@ -367,6 +292,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
         automation.Stop();
         static_cast<void>(ShutdownClient_457A40());
     };
+    LiveResolution resolution;
     for (;;) {
         auto* current = host.CurrentSession();
         if (current == nullptr) {
@@ -398,7 +324,6 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
             DestroyWindow(reinterpret_cast<HWND>(gLegacyWindow));
             return 0;
         }
-        ProcessWindowResolutionRequest(host);
         host.TacticalControl().Refresh(host, gWindowActiveState != 0, ReadTickCount64());
         bool capturePending = automation.Pump(host);
         RefreshSessionWindow();
@@ -407,8 +332,14 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
             shutdown();
             return 0;
         }
+        if (!capturePending && !automation.HasInputFrame()) resolution.Advance(host);
         const bool paletteReady = render::PrepareSessionPalette(*current);
         const bool presentationReady = paletteReady && world::PrepareSessionBackground(*current);
+        if (resolution.Switching() && !presentationReady) {
+            resolution.Finish(host, false);
+            continue;
+        }
+        bool presented = false;
         UpdateGamepadInput(automation.HasInputFrame());
         for (auto& entry : host.Sessions()) {
             if (!entry.initialized) continue;
@@ -423,9 +354,9 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
                 AdvanceSessionFrame(entry.session, captureFrame);
             }
             if (isCurrent) {
-                const bool frameReady = FinishCurrentSessionFrame(entry.session, presentationReady, captureFrame);
+                presented = FinishCurrentSessionFrame(entry.session, presentationReady, captureFrame, resolution.Switching());
                 if (capturePending) {
-                    automation.FinishFrame(host, frameReady);
+                    automation.FinishFrame(host, presented);
                     capturePending = false;
                 }
             } else {
@@ -433,6 +364,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
             }
         }
         if (capturePending) automation.FinishFrame(host, false);
+        resolution.Finish(host, presented && !gRendererLost, true);
     }
 }
 

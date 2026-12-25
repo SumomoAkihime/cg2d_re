@@ -209,3 +209,13 @@ EffectHook:
         # - SkillId: 0
         #   TechId: 0
         #   AnimeNo: 103000
+
+
+# 未列出 Resolution 时沿用战棋六档，DpiScaling 为 false 时保持原像素。
+# 也可自定义整个列表，命令行 /sz:0 选择第一档，DPI 为 0 表示跟随显示器。
+# Resolution:
+#   - { Name: "1280*960", Width: 1280, Height: 960, DPI: 96 }
+#   - { Name: "1920*1080", Width: 1920, Height: 1080, DPI: 96 }
+
+# 建角与选角外观保持内置逻辑。启用前请按服务器名单补全，上游示例见 docs/Characters.example.yml。
+# 不要填写 Characters: []，空列表会关闭全部新建入口。

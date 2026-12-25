@@ -1,7 +1,5 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
-#include "cg/platform/Startup.hpp"
-#include "cg/render/Font.hpp"
 #include "cg/scene/login/LoginRequest.hpp"
 #include "../../scene/login/LoginSavedState.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
@@ -70,7 +68,8 @@ static constexpr int kDisplayPanelHeight = 188;
 static constexpr int kDisplayPanelGraphic = 0x3B8F8;
 static constexpr int kResolutionPrevX = -108;
 static constexpr int kResolutionNextX = -23;
-static constexpr int kResolutionValueCenter = (kResolutionPrevX + 18 + kResolutionNextX) / 2;
+static constexpr int kResolutionValueX = kResolutionPrevX + 18;
+static constexpr int kResolutionValueWidth = kResolutionNextX - kResolutionValueX;
 static std::int32_t WindowSettings_ToggleMapNames(WindowInstance&, ElementId, std::int32_t);
 
 // 按钮绘制和点击读取同一份名称设置。
@@ -97,6 +96,7 @@ static void WindowSettings_RefreshAudioPanel(WindowInstance& callbackWindow, std
 // 原函数：0x00493CB0。
 static void WindowSettings_RefreshDisplayPanel(WindowInstance& callbackWindow, std::int32_t offset); // 设置窗口显示侧栏，读取当前模式S8。
 static std::int32_t WindowSettings_ChangeResolution(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state);
+static std::int32_t WindowSettings_ResolutionHint(WindowInstance& window, ElementId, std::int32_t state);
 
 // 原函数：0x00493D60。
 static std::int32_t WindowSettings_Update(WindowInstance& callbackWindow, std::int32_t value); // -1仅隐藏侧栏、清活动索引和位移。
@@ -335,7 +335,7 @@ static WindowElementPrototype gWindowElements5689C8[] { // 原全局：0x005689C
     {WindowElementType_Text, -116 - kDisplayExtraWidth, 172, 0, 0, 0, {.text = &gLabelResolution}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::LabelResolution)},
     {WindowElementType_Graphic, kResolutionPrevX, 169, 18, 18, 0, {.graphic = &gWindowGraphic568870}, &WindowSettings_ChangeResolution, 21, static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionDecrease)},
     {WindowElementType_Graphic, kResolutionNextX, 169, 18, 18, 0, {.graphic = &gWindowGraphic568888}, &WindowSettings_ChangeResolution, 21, static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionIncrease)},
-    {WindowElementType_Text, kResolutionValueCenter, 172, 0, 0, 0, {.text = &gValueResolution}, &WindowElement_NoOp, 21, static_cast<ElementId>(WindowSettingsElementId::ValueResolution)},
+    {WindowElementType_Text, kResolutionValueX, 172, kResolutionValueWidth, 16, 0, {.text = &gValueResolution}, &WindowSettings_ResolutionHint, 21, static_cast<ElementId>(WindowSettingsElementId::ValueResolution)},
 };
 
 // 原型：窗口24；原全局：0x0054E660。
@@ -455,19 +455,10 @@ static void WindowSettings_RefreshDisplayPanel(WindowInstance& callbackWindow, c
     for (auto id : {WindowSettingsElementId::ToggleScanlines, WindowSettingsElementId::TogglePlayerNames,
                     WindowSettingsElementId::ToggleNpcNames, WindowSettingsElementId::LabelPlayerNames,
                     WindowSettingsElementId::LabelNpcNames, WindowSettingsElementId::ToggleOtherNames,
-                    WindowSettingsElementId::LabelOtherNames, WindowSettingsElementId::LabelResolution, WindowSettingsElementId::ValueResolution,
+                    WindowSettingsElementId::LabelOtherNames, WindowSettingsElementId::LabelResolution,
+                    WindowSettingsElementId::ValueResolution,
                     WindowSettingsElementId::ButtonResolutionDecrease, WindowSettingsElementId::ButtonResolutionIncrease}) {
         if (auto* element = callbackWindow.FindElementById(id)) element->visible = expanded;
-    }
-    if (expanded) {
-        if (auto* element = callbackWindow.FindElementById(WindowSettingsElementId::ValueResolution); element && element->data.text) {
-            auto& text = *element->data.text;
-            const std::wstring value = std::to_wstring(platform::gWindowWidth) + L"×" + std::to_wstring(platform::gWindowHeight);
-            if (text.text != value) {
-                text.text = value;
-                element->x = kResolutionValueCenter - render::TextMeasure(value, text.style.font) / 2;
-            }
-        }
     }
     const auto mode = std::bit_cast<std::int8_t>(platform::gSupportedRenderMode);
     for (int i = 0; i < 5; ++i) {
@@ -477,42 +468,29 @@ static void WindowSettings_RefreshDisplayPanel(WindowInstance& callbackWindow, c
     }
 }
 
-static std::int32_t WindowSettings_ChangeResolution(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
+static std::int32_t WindowSettings_ResolutionHint(WindowInstance& window, ElementId, const std::int32_t state)
 {
-    auto& uiFrame = callbackWindow.ownerSession->UiFrame();
-    auto* const button = callbackWindow.FindElementById(elementId);
-    if (!button || !button->data.graphic) return 0;
-
-    const bool decrease = elementId == static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionDecrease);
-    const auto image = decrease ? 0x3B556 : 0x3B559;
-    button->data.graphic->imageNo = image;
     if ((state & MouseFlag_Hover) != 0) {
-        button->data.graphic->imageNo = decrease ? 0x3B558 : 0x3B55B;
-        uiFrame.hoverText = decrease ? L"降低游戏分辨率。" : L"提高游戏分辨率。";
+        window.ownerSession->UiFrame().hoverText = platform::SelectedResolution().name;
     }
-    if ((state & MouseFlag_LHoldPhysical) != 0) {
-        button->data.graphic->imageNo = decrease ? 0x3B557 : 0x3B55A;
+    return 0;
+}
+
+static std::int32_t WindowSettings_ChangeResolution(WindowInstance& window, const ElementId elementId, const std::int32_t state)
+{
+    auto* const button = window.FindElementById(elementId);
+    if (!button || !button->data.graphic) return 0;
+    const bool previous = elementId == static_cast<ElementId>(WindowSettingsElementId::ButtonResolutionDecrease);
+    const auto image = previous ? 0x3B556 : 0x3B559;
+    const bool hovered = (state & MouseFlag_Hover) != 0;
+    button->data.graphic->imageNo = image + ((state & MouseFlag_LHoldPhysical) != 0 ? 1 : hovered ? 2 : 0);
+    if (hovered) {
+        window.ownerSession->UiFrame().hoverText = previous ? L"上一档分辨率" : L"下一档分辨率";
     }
     if ((state & MouseFlag_LDownEvent) == 0) return 0;
-
-    // 档位按面积递增，命令行传入非预设尺寸时同样能进入相邻档。
-    const auto currentArea = static_cast<std::int64_t>(platform::gWindowWidth) * platform::gWindowHeight;
-    const platform::WindowResolution* next = nullptr;
-    for (const auto& preset : platform::kWindowResolutions) {
-        const int area = preset.width * preset.height;
-        if (decrease && area < currentArea) next = &preset;
-        if (!decrease && area > currentArea) {
-            next = &preset;
-            break;
-        }
-    }
-    if (!next) {
-        static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
-        return 1;
-    }
-    platform::RequestWindowResolution(*next);
-    callbackWindow.state |= 0x2000u;
-    static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
+    window.state |= 0x2000u;
+    const bool requested = platform::SelectAdjacentResolution(previous);
+    static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, requested ? 51 : 55, 320));
     return 1;
 }
 
@@ -562,7 +540,15 @@ static std::int32_t WindowSettings_Draw(WindowInstance& callbackWindow, const st
         }
     }
     if (panel == 3) {
-        WindowSettings_RefreshDisplayPanel(callbackWindow, settingsPanel.offset);
+        // 各会话显示已生效的档位。长名称限制在两箭头之间。
+        auto* const value = callbackWindow.FindElementById(WindowSettingsElementId::ValueResolution);
+        if (value && value->visible && value->data.text) {
+            auto& text = *value->data.text;
+            text.layout = WindowTextLayout::Box;
+            text.align = WindowTextAlign::Center;
+            const auto& name = platform::SelectedResolution().name;
+            if (text.text != name) text.text = name;
+        }
         for (const auto& [id, setting] : kMapNameButtons) {
             auto* button = callbackWindow.FindElementById(id);
             if (!button || !button->visible || !button->data.graphic) continue;

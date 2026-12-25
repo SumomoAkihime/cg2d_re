@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "cg/resource/GraphicInfo.hpp"
+#include "cg/world/SceneState.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../TacticalStatusResistance.hpp"
 #include "../../world/PlayerState.hpp"
@@ -257,6 +258,17 @@ WindowPrototype gWindowPrototypePetAttributes {0, 4, 365, 83, 245, 306, 0x800101
 
 // 窗口函数实现。
 
+// 按钮显隐和长按期间的每次请求共用同一单项上限。
+static std::int32_t WindowPetAttributes_AllocationLimit(const world::PetRuntimeRecord& pet)
+{
+    std::int32_t total = 0;
+    for (std::int32_t attribute = 0; attribute < 5; ++attribute) {
+        total += pet.values70[attribute];
+    }
+    total += pet.lvFlag6C;
+    return total / 2;
+}
+
 // 窗口17完整属性刷新；显示逐项取号，加点判断单独固定宠物，见window_17.md。
 // 原函数：0x00490780。
 static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
@@ -391,17 +403,9 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         }
         const auto& allocationPet = selectedPet();
         if (!battle && allocationPet.lvFlag6C > 0) {
-            const std::array<std::int32_t, 6> values {
-                allocationPet.values70[0], allocationPet.values70[1], allocationPet.values70[2],
-                allocationPet.values70[3], allocationPet.values70[4], allocationPet.lvFlag6C,
-            };
-            std::int32_t total = 0;
-            for (const std::int32_t value : values) {
-                total += value;
-            }
-            const std::int32_t threshold = total / 2;
+            const std::int32_t threshold = WindowPetAttributes_AllocationLimit(allocationPet);
             for (std::int32_t attribute = 0; attribute < 5; ++attribute) {
-                if (values[attribute] < threshold) {
+                if (allocationPet.values70[attribute] < threshold) {
                     if (auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(9 + attribute)); indexedElement) indexedElement->visible = 1;
                 }
             }
@@ -620,14 +624,21 @@ static std::int32_t WindowPetAttributes_HandleButtons(WindowInstance& callbackWi
         } else {
             setImage(0x3B53B);
         }
-        if ((state & MouseFlag_LDownEvent) != 0) {
+        if ((state & (MouseFlag_LDownEvent | MouseFlag_LRepeatDown)) != 0) {
             const std::int32_t attribute = index - 9;
             const std::int32_t position = business.selectedPetCC3E5C;
+            if (!world::IsValidPetIndex_51C410(position)) return 1;
             const auto networkSession = callbackWindow.ownerSession->Connection().CaptureSession();
             const std::int16_t pet = petIndex(position);
-            static_cast<void>(callbackWindow.ownerSession->Connection().IncreasePetAttributeRequest(pet, attribute));
-            static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 78, 320));
-            consumed = 1;
+            if (!world::IsValidPetIndex_51C410(pet)) return 1;
+            const auto& record = (*callbackWindow.ownerSession->WorldScene().petRecords)[pet];
+            if (record.used == 0 || record.lvFlag6C <= 0
+                || record.values70[attribute] >= WindowPetAttributes_AllocationLimit(record)) return 1;
+            const auto result = callbackWindow.ownerSession->Connection().IncreasePetAttributeRequest(pet, attribute);
+            if (result == network::SendResult::Queued) {
+                static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 78, 320));
+            }
+            return 1;
         }
         return consumed;
     default:

@@ -5,6 +5,8 @@
 
 namespace cg::resource {
 
+struct GraphicInfo;
+
 // R04：调用者提供至少八个源字节；只比较 PNG 固定签名。
 bool IsPngGraphicData(const std::uint8_t* source) noexcept;
 
@@ -38,6 +40,6 @@ std::uint8_t* ReadGraphicData(
     std::uint32_t* lengthOut,
     std::uint32_t* paletteLengthOut,
     std::size_t destinationCapacity,
-    bool& oversize) noexcept;
+    bool& oversize, const GraphicInfo* record = nullptr) noexcept;
 
 } // namespace cg::resource

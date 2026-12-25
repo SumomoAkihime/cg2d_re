@@ -27,6 +27,8 @@ bool CreateCpuTempSurfaceFallback() noexcept;
 bool BuildCpuSurfaceBuffers() noexcept;
 // 分阶段创建 Back/Temp/AutoMap/GPU 帧纹理；失败不替换任何现有 CPU owner。
 bool ResizeRendererFrameResources(int width, int height) noexcept;
+void FinishRendererResize(bool commit) noexcept;
+bool CanResizeRenderer() noexcept;
 
 // 原 44C436–44C45B 与 44C4E5–44C4F8 的两个销毁阶段；
 // 父函数在二者之间还须释放设备、调色板等资源。

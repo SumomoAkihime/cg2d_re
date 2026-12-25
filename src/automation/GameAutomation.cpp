@@ -6,6 +6,7 @@
 #include "cg/platform/LegacyWindow.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
+#include "cg/scene/character_select/CharacterAppearance.hpp"
 #include "cg/scene/login/LoginInput.hpp"
 #include "cg/scene/login/LoginRequest.hpp"
 #include "cg/scene/login/LoginScene.hpp"
@@ -495,8 +496,18 @@ Node CreationOptions(session::ClientSession& session)
 
     const auto& draft = connection.CharacterSelectUi().creationDraft;
     auto defaults = Object();
-    defaults["family"] = Integer(ready ? draft.characterFamily9A57E0 : character_select::DefaultCharacterFamily(connection));
-    defaults["character"] = Integer(ready ? draft.characterIndex9A4CFC : 0);
+    int defaultFamily = ready ? draft.characterFamily9A57E0 : character_select::DefaultCharacterFamily(connection);
+    int defaultCharacter = ready ? draft.characterIndex9A4CFC : 0;
+    const auto& catalog = character_select::GetCharacterCatalog();
+    if (catalog.configured && !character_select::CharacterAppearanceAvailable(connection, defaultFamily, defaultCharacter)) {
+        if (defaultFamily < 0 || defaultFamily > character_select::MaximumCharacterFamily(connection)
+            || catalog.FirstOnPage(defaultFamily) < 0) {
+            defaultFamily = catalog.FirstPage(connection.PukVersion());
+        }
+        defaultCharacter = defaultFamily >= 0 ? catalog.FirstOnPage(defaultFamily) : -1;
+    }
+    defaults["family"] = Integer(defaultFamily);
+    defaults["character"] = Integer(defaultCharacter);
     defaults["variant"] = Integer(ready ? draft.variantIndex9A5B00 : 0);
     defaults["style"] = Integer(0);
     defaults["color"] = Integer(0);

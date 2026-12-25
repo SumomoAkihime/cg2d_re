@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <vector>
 
 namespace cg::yobi { struct YobiAction; }
 
@@ -85,7 +86,28 @@ static_assert(offsetof(MapEffectRecord, next) == 0x50);
 static_assert(sizeof(MapEffectRecord) == 0x58);
 static_assert(alignof(MapEffectRecord) == 8);
 
-// 配置、固定池及两条链头同属稳定会话；借用链接禁止随聚合复制或移动。
+// MPR01：按入射边长度累计发射量，保留不能整除的部分。
+struct FallingParticleSource {
+    std::int32_t baseSpan;
+    std::int32_t span;
+    std::int32_t left;
+    std::int32_t remainder = 0;
+    double capacityScale = 1.0;
+
+    std::int32_t RightEdge() const noexcept { return span - left; }
+
+    std::int32_t Take(std::int32_t attempts) noexcept
+    {
+        if (attempts <= 0) {
+            return 0;
+        }
+        const std::int64_t total = remainder + static_cast<std::int64_t>(attempts) * span;
+        remainder = static_cast<std::int32_t>(total % baseSpan);
+        return static_cast<std::int32_t>(total / baseSpan);
+    }
+};
+
+// 配置、记录池及两条链头同属稳定会话；仅初始化重建两链时调整容量。
 struct MapEffectRuntimeState {
     MapEffectRuntimeState() = default;
     MapEffectRuntimeState(const MapEffectRuntimeState&) = delete;
@@ -94,7 +116,13 @@ struct MapEffectRuntimeState {
     MapEffectRuntimeState& operator=(MapEffectRuntimeState&&) = delete;
 
     MapCharaSceneSlots scene {};
-    std::array<MapEffectRecord, 500> records {};
+    static constexpr std::int32_t baseCapacity = 500;
+    std::vector<MapEffectRecord> records;
+    FallingParticleSource streak {840, 840, 200};
+    FallingParticleSource cluster {940, 940, 200};
+    FallingParticleSource flutter {1240, 1240, 100};
+    double directionalCapacityScale = 1.0;
+    std::array<double, 2> directionalRemainders {};
     MapEffectRecord* active = nullptr; // 原C8A72C，借本池节点。
     MapEffectRecord* free = nullptr; // 原C82244，借本池节点。
     std::uint8_t startedC8A728 = 0;
@@ -114,7 +142,6 @@ struct MapEffectRuntimeState {
         {-320, -181, 320, 240, 0xFFFFFFFFu, 1, render::GraphicMixFlag_None, 0},
     }};
 };
-static_assert(sizeof(MapEffectRuntimeState::records) == 500 * sizeof(MapEffectRecord));
 static_assert(sizeof(MapEffectRuntimeState::drawModes) == 0x60);
 
 } // namespace cg::world

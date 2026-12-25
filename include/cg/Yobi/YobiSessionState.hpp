@@ -53,6 +53,7 @@ struct YobiSessionState {
     std::int32_t mapEffectDurationSeconds = 0; // 原 0x5AC4B8。
     std::uint64_t mapEffectStartTick = 0; // 原 0x5F973C。
     std::uint8_t mapEffectSpawnCounter = 0; // 原 0x5F9755。
+    std::int32_t driftSpawnRemainder = 0; // MPR01：等距投影后不足一次的漂移发射量。
     std::int32_t drawBattleActionCount = 0; // 原 0x59E578。
     std::array<YobiAction*, 257> drawBattleActions {}; // 原 0x59E57C，非拥有，排序范围外尾部不清。
     std::int32_t battleActionSequenceIndex = 0; // 原 0x59F9DC，战斗动作100的序列游标。

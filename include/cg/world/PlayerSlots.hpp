@@ -25,6 +25,9 @@ static_assert(offsetof(SkillPairRecord, index) == 2);
 static_assert(offsetof(SkillPairRecord, sequence) == 4);
 static_assert(sizeof(SkillPairRecord) == 8);
 
+// 客户端由64槽扩至256槽，佩戴和删除仍使用服务端下发的原表索引。
+inline constexpr std::int32_t kPlayerTitleCapacity = 256;
+
 // 原 FF0508/DE03F8 两张称号表共用记录；地址不存入数值字段。
 struct TitleRecord {
     std::int32_t id; // 原 +0；负值表示无称号。

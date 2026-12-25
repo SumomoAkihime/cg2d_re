@@ -22,7 +22,7 @@ extern std::int32_t gShowCommand;      // 原 0x9A6F28。
 extern wchar_t gWindowClassName[5];     // 原0x559384；直接供W窗口接口借用。
 extern std::int32_t gWindowWidth;      // 原 0x55CE74。
 extern std::int32_t gWindowHeight;     // 原 0x55CE78。
-extern bool gDpiScaling;               // 仅缩放游戏显示区域，逻辑宽高保持不变。
+extern std::uint32_t gGameDpi;         // 0 跟随所在显示器，仅影响游戏区。
 extern bool gAnime4K;                   // DPI 放大时优先使用 DoG 2×。
 extern std::int32_t gWindowActiveState; // 原 0x55CE70，初值 2。
 extern std::int32_t gStartX;           // 原 0x9A7F50。

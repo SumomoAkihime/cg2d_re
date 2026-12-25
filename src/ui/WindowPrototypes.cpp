@@ -1,7 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "WindowPrototypeDependencies.hpp"
 #include "cg/text/Encoding.hpp"
-#include <filesystem>
+#include <string>
 #include "cg/input/Input.hpp"
 #include "cg/platform/Startup.hpp"
 #include "cg/ui/WindowRuntime.hpp"
@@ -105,9 +105,7 @@ bool CenterPopupWindowPosition(const std::int32_t id,
     return true;
 }
 
-namespace {
-
-bool WasNearCanvasCenter(const std::int32_t x, const std::int32_t y,
+static bool WasNearCanvasCenter(const std::int32_t x, const std::int32_t y,
     const std::int32_t width, const std::int32_t height,
     const std::int32_t canvasWidth, const std::int32_t canvasHeight)
 {
@@ -116,21 +114,21 @@ bool WasNearCanvasCenter(const std::int32_t x, const std::int32_t y,
     return dx >= -100 && dx <= 100 && dy >= -100 && dy <= 100;
 }
 
-std::int32_t ReflowAxis(const std::int32_t position, const std::int32_t size,
+static std::int32_t ReflowAxis(const std::int32_t position, const std::int32_t size,
     const std::int32_t oldExtent, const std::int32_t newExtent)
 {
     const std::int32_t rightGap = oldExtent - position - size;
     std::int32_t result = std::abs(position) > std::abs(rightGap)
         ? position + newExtent - oldExtent : position;
 
-    // Keep a usable strip reachable if a window is larger than the new canvas.
+    // 窗口大于画布时保留可操作的边缘。
     const std::int32_t visible = std::min(size, 48);
     const std::int32_t minimum = std::min(0, visible - size);
     const std::int32_t maximum = std::max(0, newExtent - visible);
     return std::clamp(result, minimum, maximum);
 }
 
-void ReflowPosition(std::int32_t& x, std::int32_t& y,
+static void ReflowPosition(std::int32_t& x, std::int32_t& y,
     const std::int32_t width, const std::int32_t height,
     const std::int32_t oldWidth, const std::int32_t oldHeight,
     const std::int32_t newWidth, const std::int32_t newHeight)
@@ -143,14 +141,11 @@ void ReflowPosition(std::int32_t& x, std::int32_t& y,
         x = ReflowAxis(x, width, oldWidth, newWidth);
         y = ReflowAxis(y, height, oldHeight, newHeight);
     }
-    // Normal sized windows stay fully visible; oversized windows retain a
-    // reachable title strip at the top and a horizontal grab area.
+    // 普通窗口完全收回画布，超大窗口保留可拖动的标题。
     if (width <= newWidth) x = std::clamp(x, 0, newWidth - width);
     if (height <= newHeight) y = std::clamp(y, 0, newHeight - height);
     else y = std::clamp(y, 0, std::max(0, newHeight - 24));
 }
-
-} // namespace
 
 void RelayoutAfterResolutionChange(session::ClientSession& session,
     const int oldWidth, const int oldHeight)
@@ -162,14 +157,6 @@ void RelayoutAfterResolutionChange(session::ClientSession& session,
 
     auto& native = session.UiFrame().native;
     auto& states = native.states;
-
-    // 保留切换前的角色布局，后续保存归入新尺寸目录。
-    if (!native.savedSettingsPath.empty()) {
-        detail::WindowRuntime_SaveSettings(session);
-        const std::filesystem::path previous(native.savedSettingsPath);
-        native.savedSettingsPath = (previous.parent_path().parent_path() /
-            (std::to_wstring(newWidth) + L"x" + std::to_wstring(newHeight)) / previous.filename()).wstring();
-    }
 
     const auto& original = GetOriginalWindowBounds();
     for (std::size_t id = 0; id < detail::kWindowCount; ++id) {

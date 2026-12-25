@@ -341,7 +341,7 @@ void RouteSessionKeyRelease(const std::uint32_t key, const bool useCurrentWhenUn
 static MouseCoordinates MapMouseCoordinates(const std::uint32_t packedCoordinates)
 {
     const RECT game = SessionGameRect(reinterpret_cast<HWND>(gLegacyWindow));
-    if (gDpiScaling && !IsRectEmpty(&game)) {
+    if (!IsRectEmpty(&game)) {
         // 跨标题或窗口左侧抬起时先按有符号坐标向下取整，再转回原 W16。
         const auto map = [](const int offset, const int logical, const int physical) {
             const auto value = static_cast<std::int64_t>(offset) * logical;

@@ -7,6 +7,9 @@
 
 namespace cg::ui {
 
+static constexpr std::int32_t kTitleVisibleRows = 6;
+static constexpr std::int32_t kTitleMaxOffset = world::kPlayerTitleCapacity - kTitleVisibleRows;
+
 // 固定元素ID；创建与业务查找使用同一枚举，0保留给自动分配。
 enum class WindowPlayerTitlesElementId : ElementId {
     EditDraft = 1,
@@ -374,15 +377,15 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
                 WindowInstance* const window = currentWindow;
                 auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
                 if (dragScrollElement) {
-                    static_cast<void>(WindowScroll_SetPosition(dragScrollElement, 58, page - 1));
+                    static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page - 1));
                 }
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
-            } else if (elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_5) && page < 58) {
+            } else if (elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_5) && page < kTitleMaxOffset) {
                 WindowInstance* const window = currentWindow;
                 business.valuesCF4E50[1] = page + 1;
                 auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
                 if (dragScrollElement) {
-                    static_cast<void>(WindowScroll_SetPosition(dragScrollElement, 58, page + 1));
+                    static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page + 1));
                 }
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
             } else {
@@ -403,16 +406,16 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
             setImage(0x3B559);
         }
         if ((state & MouseFlag_LDownEvent) != 0) {
-            std::int32_t page = business.valuesCF4E50[1] + 6;
+            std::int32_t page = business.valuesCF4E50[1] + kTitleVisibleRows;
             business.valuesCF4E50[1] = page;
-            if (page > 58) {
-                page = 58;
+            if (page > kTitleMaxOffset) {
+                page = kTitleMaxOffset;
                 business.valuesCF4E50[1] = page;
             }
             WindowInstance* const window = currentWindow;
             auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
             if (dragScrollElement) {
-                static_cast<void>(WindowScroll_SetPosition(dragScrollElement, 58, page));
+                static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page));
             }
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         }
@@ -428,7 +431,7 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
             setImage(0x3B556);
         }
         if ((state & MouseFlag_LDownEvent) != 0) {
-            const std::int32_t previousPage = business.valuesCF4E50[1] - 6;
+            const std::int32_t previousPage = business.valuesCF4E50[1] - kTitleVisibleRows;
             business.valuesCF4E50[1] = previousPage;
             if (previousPage < 0) {
                 business.valuesCF4E50[1] = 0;
@@ -437,7 +440,7 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
             const std::int32_t page = business.valuesCF4E50[1];
             auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
             if (dragScrollElement) {
-                static_cast<void>(WindowScroll_SetPosition(dragScrollElement, 58, page));
+                static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page));
             }
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         }
@@ -468,7 +471,7 @@ static std::int32_t WindowPlayerTitles_Scroll(WindowInstance& callbackWindow, co
         const std::int32_t page = business.valuesCF4E50[1];
         auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
         if (dragScrollElement) {
-            business.valuesCF4E50[1] = WindowScroll_ApplyWheel(dragScrollElement, page, 58, wheel);
+            business.valuesCF4E50[1] = WindowScroll_ApplyWheel(dragScrollElement, page, kTitleMaxOffset, wheel);
         }
     }
     return 0;
@@ -486,7 +489,7 @@ static std::int32_t WindowPlayerTitles_DragScroll(WindowInstance& callbackWindow
         WindowInstance* const window = currentWindow;
         auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
         if (dragScrollElement) {
-            business.valuesCF4E50[1] = WindowScroll_ReadPosition(dragScrollElement, 58);
+            business.valuesCF4E50[1] = WindowScroll_ReadPosition(dragScrollElement, kTitleMaxOffset);
         }
     }
     return result;
@@ -551,7 +554,7 @@ static void WindowPlayerTitles_Refresh(WindowInstance* callbackWindow)
 
     const world::TitleRecord* record =
         callbackWindow->ownerSession->WorldScene().sortedPlayerTitles.data() + business.valuesCF4E50[1];
-    for (std::int32_t index = 10; index < 16; ++index) {
+    for (std::int32_t index = 10; index < 10 + kTitleVisibleRows; ++index) {
         WindowInstance* const window = currentWindow;
         const wchar_t* const text = record->text.data();
         ++record;

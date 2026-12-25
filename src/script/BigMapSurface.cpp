@@ -5,6 +5,7 @@
 #include "cg/render/Palette.hpp"
 #include "cg/resource/BinInput.hpp"
 #include "cg/resource/GraphicInfo.hpp"
+#include "cg/resource/ResourcePaths.hpp"
 #include "cg/platform/MainLoop.hpp"
 
 #include <Windows.h>
@@ -52,6 +53,7 @@ struct BigMapSurface::State {
     std::filesystem::path mapPath, cachePath;
     std::filesystem::file_time_type diskTime{};
     std::string resourceStamp, paletteStamp, cutStamp;
+    resource::BinSelection bins = resource::ActiveBins();
     std::vector<std::uint16_t> ground, objects, hits;
     std::vector<Sprite> sprites;
     std::vector<Tile> tiles;
@@ -358,7 +360,8 @@ bool BigMapSurface::PrepareMap(session::ClientSession& session) {
     const int floor = session.WorldScene().map.floor, mode = session.WorldScene().map.resourceMode == 1 ? 1 : 0;
     const bool resized = state_->loaded && session.WorldScene().map.width > 0 && session.WorldScene().map.height > 0
         && (state_->width != static_cast<int>(session.WorldScene().map.width) || state_->height != static_cast<int>(session.WorldScene().map.height));
-    if (state_->group != group || state_->pathGroup != pathGroup || state_->floor != floor || state_->mode != mode || resized) {
+    if (state_->group != group || state_->pathGroup != pathGroup || state_->floor != floor || state_->mode != mode
+        || resized || state_->bins != resource::ActiveBins()) {
         state_->SaveCache(); state_ = std::make_unique<State>();
         state_->group = group; state_->pathGroup = pathGroup; state_->floor = floor; state_->mode = mode;
     }

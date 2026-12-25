@@ -214,7 +214,7 @@ static void ProcessBattleMSkillWaitingState(
     case 3009: case 3010: case 3011: case 3012: case 3013: case 3014: case 3015: case 3016:
         kind = FinishKind::Caster;
         break;
-    case BattleSkill_AttackAll: case 111: case BattleSkill_ThrowItem:
+    case BattleSkill_AttackAll: case BattleSkill_AxeBomber: case BattleSkill_ThrowItem:
         kind = FinishKind::ClearCaster;
         break;
     case BattleSkill_RiderBreakAttack: case BattleSkill_RiderBreakMind:
@@ -381,7 +381,7 @@ void ProcessBattleMSkillHeader(
     case 117:
         ProcessBattleMSkill117(scene, payload, fpUsed);
         break;
-    case BattleSkill_AttackAll: case 111: case BattleSkill_ThrowItem:
+    case BattleSkill_AttackAll: case BattleSkill_AxeBomber: case BattleSkill_ThrowItem:
         ProcessBattleMSkill106Family(scene, payload, fpUsed);
         break;
     case BattleSkill_DefUp: case BattleSkill_DefDown: case BattleSkill_AtkUp: case BattleSkill_AtkDown:

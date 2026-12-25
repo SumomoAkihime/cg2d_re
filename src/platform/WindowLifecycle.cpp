@@ -615,14 +615,14 @@ static void ChangeTabPage(HWND window, const bool forward)
 
 UINT SessionGameDpi(HWND window) noexcept
 {
-    return gDpiScaling ? session_window_detail::WindowDpi(window) : USER_DEFAULT_SCREEN_DPI;
+    return gGameDpi ? gGameDpi : session_window_detail::WindowDpi(window);
 }
 
 SIZE SessionGameSize(const UINT windowDpi) noexcept
 {
-    if (!gDpiScaling) return {gWindowWidth, gWindowHeight};
-    return {session_window_detail::Scale(gWindowWidth, windowDpi),
-            session_window_detail::Scale(gWindowHeight, windowDpi)};
+    const UINT dpi = gGameDpi ? gGameDpi : windowDpi;
+    return {session_window_detail::Scale(gWindowWidth, dpi),
+            session_window_detail::Scale(gWindowHeight, dpi)};
 }
 
 static void ApplyWindowDpi(HWND window, const UINT dpi, const RECT* suggested)
@@ -660,30 +660,29 @@ RECT SessionGameRect(HWND window) noexcept
     return {-margins.left, -margins.top, client.right - margins.right, client.bottom - margins.bottom};
 }
 
-bool ResizeSessionGameArea(const int width, const int height) noexcept
+bool ResizeSessionGameArea(HWND window, const RECT& bounds) noexcept
 {
-    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
-    RECT bounds {};
-    if (width <= 0 || height <= 0 || !GetWindowRect(window, &bounds) || IsIconic(window)) return false;
-    const auto scaled = SessionGameSize(GetDpiForWindow(window));
-    RECT desired {0, 0, scaled.cx, scaled.cy};
-    AdjustSessionWindowRect(desired, GetDpiForWindow(window));
-    const int outerWidth = desired.right - desired.left;
-    const int outerHeight = desired.bottom - desired.top;
+    const auto desired = SessionOuterRect(session_window_detail::WindowDpi(window));
+    const LONG width = desired.right - desired.left;
+    const LONG height = desired.bottom - desired.top;
+    LONG x = bounds.left, y = bounds.top;
     MONITORINFO monitor {sizeof(MONITORINFO)};
     if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST), &monitor)) {
-        const RECT& work = monitor.rcWork;
-        bounds.left = std::clamp(bounds.left, work.left, std::max(work.left, work.right - outerWidth));
-        bounds.top = std::clamp(bounds.top, work.top, std::max(work.top, work.bottom - outerHeight));
+        const auto& work = monitor.rcWork;
+        x = std::clamp(x, work.left, std::max(work.left, work.right - width));
+        y = std::clamp(y, work.top, std::max(work.top, work.bottom - height));
     }
     gWindowResizePhase = 0;
-    if (!SetWindowPos(window, nullptr, bounds.left, bounds.top, outerWidth, outerHeight,
-            SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)) return false;
-    const RECT game = SessionGameRect(window);
-    gCurrentClientWidth = static_cast<std::uint32_t>(std::max(0L, game.right - game.left));
-    gCurrentClientHeight = static_cast<std::uint32_t>(std::max(0L, game.bottom - game.top));
-    return gCurrentClientWidth == static_cast<std::uint32_t>(scaled.cx)
-        && gCurrentClientHeight == static_cast<std::uint32_t>(scaled.cy);
+    if (!SetWindowPos(window, nullptr, x, y, width, height,
+        SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED)) return false;
+    const auto game = SessionGameRect(window);
+    const auto expected = SessionGameSize(session_window_detail::WindowDpi(window));
+    if (IsRectEmpty(&game) || game.right - game.left != expected.cx
+        || game.bottom - game.top != expected.cy) return false;
+    gCurrentClientWidth = expected.cx;
+    gCurrentClientHeight = expected.cy;
+    ++gCaptionRevision;
+    return true;
 }
 
 std::uint64_t SessionCaptionRevision() noexcept { return gCaptionRevision; }

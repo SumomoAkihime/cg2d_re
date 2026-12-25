@@ -4,8 +4,7 @@ namespace cg::session { class ClientSession; }
 
 namespace cg::ui {
 
-// Reflow per-session native and script-owned windows after the shared client
-// area changes size. Existing window instances remain alive.
+// 保留会话现有窗口及其输入状态。
 void RelayoutAfterResolutionChange(session::ClientSession& session, int oldWidth, int oldHeight);
 
 } // namespace cg::ui

@@ -15,6 +15,7 @@
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/world/SceneState.hpp"
 #include "cg/platform/Startup.hpp"
+#include "cg/platform/WindowResolution.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPaletteCache.hpp"
 #include "cg/render/SdlPresenter.hpp"
@@ -61,6 +62,7 @@ void ShutdownSessionRuntime(session::ClientSession& session, const bool save)
 // 原函数：0x00457A40；NSM01先完整释放各会话，再销毁唯一共享设备和资源。
 int ShutdownClient_457A40()
 {
+    RetryResolutionSave();
     ShutdownSessionWindow();
     auto& host = session::GetClientHost();
     while (!host.Sessions().empty()) {
