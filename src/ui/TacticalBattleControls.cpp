@@ -322,7 +322,9 @@ int BestOrigin(const Paths& paths, int start, int originSize, int target, int ta
     int best = -1;
     for (int cell = 0; cell < kBoardCells; ++cell) {
         const int cost = paths.distance[cell];
-        if (cost >= 0 && (best < 0 || cost < paths.distance[best])
+        if (cost >= 0 && (best < 0 || cost < paths.distance[best] ||
+                (cost == paths.distance[best] && battle_movement::offsetFromLine<kBoardWidth>(start, target, cell)
+                    < battle_movement::offsetFromLine<kBoardWidth>(start, target, best)))
             && InRange(cell, originSize, target, targetSize, selection)) {
             best = cell;
         }
