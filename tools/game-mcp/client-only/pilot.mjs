@@ -2,7 +2,7 @@ import {projectArcane,rememberArcane,arcaneEvidence,zeros} from './arcane.mjs';
 // Single visible client session. All effects are observations, never authoritative receipts.
 import { setTimeout as wait } from 'node:timers/promises';
 
-import {destinations,story,fieldExtras,equipment,equipmentBody,before,fieldEvidence,mapAxes,identity} from './field.mjs';
+import {destinations,story,fieldExtras,equipment,equipmentBody,before,fieldEvidence,mapAxes,identity,inventoryItems,closeProof} from './field.mjs';
 import { nurse, nurseEvidence } from './nurse.mjs';
 
 const text = { type: 'string', minLength: 1, maxLength: 96 };
@@ -121,7 +121,7 @@ function projection(z, cfg, spent, memory, book) {
     neighbors: z.neighbors ?? [], field_actions: field, battle,
     dialogue: { ...reply, choices:choices.map(visible), window_version:z.dialogue?.generation, ...pick(z.dialogue, 'active kind type request buttons options lines reply_supported') },
     shop: pick(z.shop, 'active mode title balance_text total scroll rows'),
-    inventory: pick(z.inventory, 'available bag_page bag_pages items pets skills'),
+    inventory: {...pick(z.inventory, 'available bag_page bag_pages pets skills'),items:inventoryItems(z.inventory?.items)},
   };
   // Do not change state_version merely because a wall-clock countdown advanced.
   const versionKey = JSON.stringify([turn(b), b.revision, binding, [...opts.values()].map(o=>[o.key,o.object]), z.dialogue?.target, z.dialogue?.generation,
@@ -129,10 +129,10 @@ function projection(z, cfg, spent, memory, book) {
   return { state, opts, versionKey };
 }
 
-function evidence(a, z, book) {
+function evidence(a, z, book, time) {
   if(a.kind.startsWith('arcane_'))return arcaneEvidence(a,z,book);
   if (a.kind.startsWith('hospital_')) return nurseEvidence(a,z);
-  if (a.kind==='walk'||a.kind==='story_reply'||equipment(a.kind))return fieldEvidence(a,z);
+  if (a.kind==='walk'||a.kind==='story_reply'||equipment(a.kind))return fieldEvidence(a,z,time);
   const b = z.battle;
   if (a.kind === 'step') {
     if (b.active && b.lease && b.lease !== '0') return 'encounter_visible';
@@ -151,6 +151,7 @@ function evidence(a, z, book) {
     else if (!a.observation) a.observation='no_target_response';
   } else {
     if (stable(z)) return 'field_visible';
+    if (z.phase==='battle_ending' || z.phase==='battle_transition' || z.phase==='window' || b.ending) return;
     if (b.active && b.lease && b.lease !== '0' && b.sequence != null && b.actor >= 0 && turn(b) !== a.turn)
       return 'turn_changed';
   }
@@ -161,7 +162,8 @@ function meters(state) {
   return { phase: state.phase, ...point(state.map), ...pick(state.character, 'hp max_hp mp max_mp level experience injury gold'),
     actor: state.battle.actor, in_battle: state.battle.active,
     pets: state.inventory.pets?.map(v => pick(v, 'slot level hp mp experience status')),
-    items: state.inventory.items?.map(v => pick(v, 'slot id count equipment')) };
+    stable_field:stable(state) && !state.map.copilot,inventory_available:state.inventory.available,
+    items: state.inventory.items?.map(v => pick(v, 'slot id count quantity equipment')) };
 }
 
 export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, grant, state: prior, control }) {
@@ -175,7 +177,7 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
     return { mode:'long',task_id:grant.task_id,task_state:reason??'running',action_count:receipts.size,
       limited:Number.isFinite(expires),deadline_ms:Number.isFinite(expires)?expires:null,
       ...(cfg.fragments?{fragment_spent:book.spent}:{}),spent,budget_left:cfg.budget.total-spent,last_intent_ms:last || null,last_event_seq:prior.seq,
-      pause_reason:reason,incomplete:Boolean(pending) };
+      bridge_stats:bridgeStats,pause_reason:reason,incomplete:Boolean(pending) };
   };
   const receipts = prior?.history ?? new Map();
   const memory={}, book={spent:prior?.fragmentSpent?.slice()??zeros()};
@@ -212,7 +214,7 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
   }
   function stop(reason) {
     if (!halted && grant && reason!=='LOG_ERROR' && reason!=='STOPPED')
-      log('interruption',{reason,revision});
+      log('interruption',{reason,revision,bridge_stats:bridgeStats});
     halted ??= reason;
     if (pending?.status === 'submitted') {
       pending.status = 'unknown';
@@ -237,14 +239,27 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
     if (signal.aborted || marker('stop') || now() >= expires) stop('STOPPED');
     if (marker('pause')) fail('PAUSED');
   }
+  let bridgeStats, lastStats;
+  const recovery = code => {
+    if(code==='bridge_limit'||code==='bridge_retired')
+      return {category:code==='bridge_limit'?'capacity':'retired',retryable:false,
+        recovery:'重开配套新版桥并核对角色和旧账本。旧客户端需更新。禁止重发未决动作。'};
+    if(['queue_full','pipe_busy','THROTTLED'].includes(code))
+      return {category:'busy',retryable:!pending,retry_after_ms:600,recovery:'仅退避后重新观察，不重发操作。'};
+    if(['pipe_disconnected','pipe_unavailable','bridge_timeout','bridge_closed'].includes(code))
+      return {category:'connection',retryable:!pending,recovery:'检查管道与客户端，恢复后先核对角色和原号回执。'};
+    return {};
+  };
   async function get(method, args = {}) {
     const { value, isError } = await raw.call(method, args);
     if (isError || !value.result?.ok) {
-      const reason=value.result?.error?.code ?? value.error?.code ?? 'CLIENT_UNAVAILABLE';
-      if (grant && !pending && method==='client.sessions' && failures<cfg.retries) {
+      const reason=value.result?.error?.code ?? value.error?.code ?? (value.phase==='expired'?'request_expired':'CLIENT_UNAVAILABLE');
+      const hint=recovery(reason);
+      if (grant && !pending && method==='client.sessions' && hint.retryable && failures<cfg.retries) {
         offered=fingerprint=undefined;
-        log('disconnected',{attempt:++failures,reason});
-        await wait(Math.min(8000,300*2**failures),undefined,{signal});
+        const delay=Math.min(8000,300*2**(++failures));
+        log(hint.category==='busy'?'busy':'disconnected',{attempt:failures,reason,retry_after_ms:delay});
+        await wait(delay,undefined,{signal});
         gate();
         return get(method,args);
       }
@@ -254,6 +269,12 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
   }
   async function checkSession() {
     const sl = await get('client.sessions');
+    bridgeStats=sl.bridge_stats;
+    if(grant && bridgeStats && (!lastStats || lastStats.recycled!==bridgeStats.recycled ||
+       bridgeStats.submissions-lastStats.submissions>=100)) {
+      log('bridge_stats',bridgeStats);
+      lastStats=bridgeStats;
+    }
     const s = sl.sessions?.[0];
     const key = JSON.stringify([sl.instance_id, sl.process_id, sl.current_session_id]);
     if (!sl.instance_id || !sl.process_id || sl.sessions?.length !== 1 || !s?.initialized || !s.is_current ||
@@ -287,6 +308,7 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
       if (controlKey && controlKey !== key) stop('CONTROL_CHANGED');
       controlKey = key;
     }
+    gate(); // 读取期间接管或撤销不能被本次回执覆盖。
     if(!z.arcane?.workshop)book.quote=undefined;
     const { state, opts, versionKey } = projection(z, cfg, spent, memory, book);
     if (fingerprint !== versionKey) {
@@ -298,10 +320,14 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
       const resumedTalk=pending.kind==='talk' && pending.context && pending.context===identity(z) &&
         z.map?.floor===pending.from.floor && z.map?.x===pending.from.x && z.map?.y===pending.from.y &&
         now()<pending.deadline && z.map?.nearby_npcs?.some(n=>n.id===pending.object);
-      if (pending.run_id && pending.run_id!==run && !resumedTalk && (!['step','hospital_accept'].includes(pending.kind) ||
+      const resumedStory=pending.kind==='story_reply' && pending.closeConfirmed && pending.terminal &&
+        pending.revision===revision && pending.context===identity(z) && now()<pending.deadline &&
+        z.map?.floor===pending.from.floor && z.map?.x===pending.from.x && z.map?.y===pending.from.y;
+      if (pending.run_id && pending.run_id!==run && !resumedTalk && !resumedStory && (!['step','hospital_accept'].includes(pending.kind) ||
           (pending.kind==='step' && (!stable(z) || pending.from.floor!==z.map.floor)))) stop('UNRESOLVED');
-      if (!grant && now() >= pending.deadline) stop('RESULT_TIMEOUT');
-      const seen = evidence(pending, z, book);
+      const time=now();
+      if ((!grant || pending.kind==='story_reply') && time >= pending.deadline) stop('RESULT_TIMEOUT');
+      const seen = evidence(pending, z, book, time);
       if (seen === 'unexpected_position') stop('UNEXPECTED_POSITION');
       if (seen) {
         if (pending.price) spent+=pending.price;
@@ -310,7 +336,7 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
         pending.evidence = seen;
         pending.event_seq = log('receipt', { ...publicReceipt(pending), snapshot_id: latest });
         pending = null;
-      } else if (now() >= pending.deadline || (pending.run_id && pending.run_id!==run && !resumedTalk)) stop('RESULT_TIMEOUT');
+      } else if (now() >= pending.deadline || (pending.run_id && pending.run_id!==run && !resumedTalk && !resumedStory)) stop('RESULT_TIMEOUT');
     }
     gate();
     const allowed = [...opts.values()].some(v => v.permitted && v.affordable!==false);
@@ -472,7 +498,10 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
         rememberArcane(a,z,o);
         book.quote=book.preview=undefined;
       }
-      if(o.kind==='story_reply')a.localClose=o.button===2 || (o.button===1&&z.dialogue.request===327);
+      if(o.kind==='story_reply'){
+        a.revision=revision;
+        a.localClose=o.button===2 || (o.button===1&&z.dialogue.request===327);
+      }
       if (o.variant) a.variant=o.variant;
       if (o.kind.startsWith('hospital_')) Object.assign(a,pick(o,'service price afterHp afterMp'),{
         generation:z.dialogue.generation,object:z.dialogue.target,balance:z.character.gold,
@@ -503,7 +532,9 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
       }
     } else {
       if(grant && a.kind==='walk')trackWalk(a,body);
-      a.event_seq = log('submitted', { action_id: a.action_id, client_status: value.result.status });
+      if(a.kind==='story_reply')a.closeConfirmed=closeProof(a,value.result);
+      a.event_seq = log('submitted', { action_id: a.action_id, client_status: value.result.status,
+        ...(a.closeConfirmed?{close_confirmed:true}:{}) });
     }
     return publicReceipt(a);
   }
@@ -519,7 +550,8 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
         if (!err.pilot) {
           try { stop('BRIDGE_FAILURE'); } catch { /* report below */ }
         }
-        return { value: { error: { code: err.pilot ?? halted ?? 'BRIDGE_FAILURE' },
+        const code=err.pilot ?? halted ?? 'BRIDGE_FAILURE';
+        return { value: { error: { code, ...recovery(code) },
           pending: pending ? publicReceipt(pending) : null }, isError: true };
       }
     });

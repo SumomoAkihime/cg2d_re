@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { createPipeClient } from '../transport.mjs';
 import { config as loadConfig,operator } from './task.mjs';
 
 const { values } = parseArgs({ options: { work: { type: 'string' } } });
@@ -25,6 +26,8 @@ const base = { pipe, character: '试玩员', minutes: 20, max_actions: 60, allow
 const write = (file, value) => writeFileSync(file, value, { encoding: 'utf8', flag: 'wx' });
 const start = snapshots.field.map, end = snapshots.moved.map;
 const requests = new Set();
+const issued=new Set();
+let testLease=false;
 let writes = 0, frame = snapshots.field, mockError;
 
 function respond(q) {
@@ -55,6 +58,12 @@ const server = createServer(socket => {
     try {
       const q = JSON.parse(line);
       const reply = { request_id: q.request_id, phase: 'completed', session_id: 1, result: respond(q) };
+      if(testLease){
+        if(q.method==='client.sessions' && q.request_id.endsWith(':1')){
+          reply.bridge_lease='0123456789abec01'+(issued.size+1).toString(16).padStart(16,'0');
+          issued.add(reply.bridge_lease);
+        } else assert(issued.has(q.request_id.slice(0,32)));
+      }
       socket.end(JSON.stringify(reply) + '\n', 'utf8');
     } catch (err) {
       mockError ??= err;
@@ -152,7 +161,7 @@ function selectStep(view, allowed) {
   assert.equal(view.map.floor, start.floor);
   assert.equal(view.map.x, start.x);
   assert.equal(view.map.y, start.y);
-  assert.deepEqual(view.inventory.items, snapshots.field.inventory.items);
+  assert.deepEqual(view.inventory.items, snapshots.field.inventory.items.map(i=>({...i,quantity:Math.max(1,i.count)})));
   assert.equal(view.can_act, allowed);
   const step = view.field_actions.find(o => o.kind === 'step' && o.x === end.x && o.y === end.y);
   assert.equal(step.permitted, allowed);
@@ -168,6 +177,18 @@ function config(name, fields) {
 server.listen({ path: '\\\\.\\pipe\\' + pipe, exclusive: true });
 await once(server, 'listening');
 try {
+  // 模拟配套客户端，确认桥使用签发编号。这里只验证传输，C++ 回收需实机另验。
+  testLease=true;
+  for(let i=0;i<65;i++){
+    const raw=createPipeClient({pipe:'\\\\.\\pipe\\'+pipe,timeoutMs:3500},new AbortController().signal);
+    const a=await raw.call('client.sessions',{});
+    assert(!a.isError && !a.value.bridge_lease);
+    const b=await raw.call('playtest.snapshot',{session_id:1,inventory:true});
+    assert.equal(b.value.request_id,'0123456789abec01'+(i+1).toString(16).padStart(16,'0')+':2');
+    assert(!b.isError);
+  }
+  assert.equal(issued.size,65);
+  testLease=false;
   await session(config('readonly', {}), async call => {
     const step = selectStep(await call('observe'), false);
     await call('act', step, 'NOT_AUTHORIZED');

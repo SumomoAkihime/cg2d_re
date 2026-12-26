@@ -829,12 +829,21 @@ Node ReplyDialogue(session::ClientSession& session, const Node& arguments)
     if (message.reply(session, button, row, message.inputTexts.data(), 0) == 0) {
         return Failure("DIALOGUE_REJECTED", "原对话流程未接受发送请求。");
     }
+    auto result = Success("queued");
     if (auto* current = ui::WindowRuntime_FindInstance(session, windowId);
         current == window && current->generation == generation) {
         current->state |= 0x8000u;
         message.closeCallbackPending = 0;
+        // 原生回调在 SendDialogResponse 入队后清空 npc.type。仅记录原页，不能证明服务器领奖。
+        if (npc.type >= 0) return result;
+        auto close = Object();
+        close["generation"] = Unsigned(generation);
+        close["request"] = Integer(request);
+        close["target"] = Integer(target);
+        close["button"] = Integer(button);
+        result["close_requested"] = close;
     }
-    return Success("queued");
+    return result;
 }
 
 Node Inventory(session::ClientSession& session)

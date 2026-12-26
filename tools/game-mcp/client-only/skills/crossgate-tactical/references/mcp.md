@@ -70,6 +70,13 @@
 
 同号同参只回读旧结果。即使调用超时也不要靠反复提交查询，先查原回执。若宿主连原运行编号都丢失了，等待操作员检查。
 
+## 观察与回执补充
+
+- 物品保留原始 count。按 quantity 统计占用槽的实际件数，旧版缺字段时仅对有物品的槽取 max(1, count)。槽 0 至 7 是装备，槽 8 起是背包。交任务先核对背包，装备栏持有不等于可交付。changes.items 为背包净变化，changes.equipment 单列装备变化，inventory_known 为假表示无法核算。
+- next_page_visible 只说明看到下一页。dialogue_closed_locally 只说明原页在本机关闭，不能重复记奖。只查原 action_id，持续 submitted 时在授权期内等待证据，不能因模型一段结束就再次提交。无证据或接管时停止。
+- 遇敌后放弃原路径，等待 battle_ending 和结算窗口结束。field_visible 仅代表回图，按实际落点重新观察并预览。经验、背包和提示分开记录，不以回图判胜或断言掉落来源。
+- bridge_limit、bridge_retired 交操作员核对桥和账本。暂忙按 retry_after_ms 等待，只允许重试观察。断线有未决时保留原号，禁止补发。桥统计随请求变化，不是角色状态或可行动依据。
+
 ## 长期任务
 
 初次只调用 observe。跨进程使用新的 run_id、同一 task_id。receipt 允许查询本任务的旧 action_id。动作数只记统计。手工接管、暂停、停止、撤销均须停止发送，恢复后重新观察。若 options 被 NOT_AUTHORIZED 拒绝，不能试探提交。示例见补给页。

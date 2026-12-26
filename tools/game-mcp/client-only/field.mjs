@@ -6,10 +6,58 @@ const stats=c=>Object.fromEntries(['attack','defense','agility','max_hp','max_mp
 const item=i=>i&&({id:i.id,type:i.type,image:i.image,level:i.level,count:i.count,version:i.version,slot:i.slot});
 const list=z=>z.inventory?.items??[];
 const at=(z,slot)=>list(z).find(i=>i.slot===slot);
-const quantities=z=>{
-  const bag={};for(const i of list(z)) bag[i.id]=(bag[i.id]??0)+Math.max(1,i.count??0);return bag;
-};
-const delta=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].map(k=>({id:Number(k),change:(b[k]??0)-(a[k]??0)})).filter(x=>x.change);
+// 客户端只枚举已占用槽。非堆叠物品原 count 常为 0，保留原值，统一另算有效数量。
+export function inventoryItems(items) {
+  return items?.filter(i=>i && Number.isSafeInteger(i.slot) && i.slot>=0 &&
+    Number.isSafeInteger(i.id) && i.id>=0 && i.used!==0 && i.used!==false)
+    .map(i=>({...i,equipment:i.slot<8,quantity:Number.isSafeInteger(i.count)&&i.count>0?i.count:1}));
+}
+export function quantities(z,equipment=false) {
+  const totals={};
+  for(const i of inventoryItems(list(z))) if(i.equipment===equipment)
+    totals[i.id]=(totals[i.id]??0)+i.quantity;
+  return totals;
+}
+export const delta=(a,b)=>[...new Set([...Object.keys(a),...Object.keys(b)])].map(k=>({id:Number(k),change:(b[k]??0)-(a[k]??0)})).filter(x=>x.change);
+
+// 只比较最后一份野外快照与战后首次回图。结算窗口不是终点，不推断胜负或来源。
+export function battleAudit() {
+  let field, battle, latest, completed=0;
+  const point=r=>({event_seq:r.event_seq,...Object.fromEntries(['floor','x','y','level','experience','hp','mp']
+    .filter(k=>Number.isSafeInteger(r.state[k])).map(k=>[k,r.state[k]]))});
+  const bag=r=>r.state.inventory_available!==false && Array.isArray(r.state.items)
+    ? quantities({inventory:r.state}) : null;
+  return {
+    snapshot(r) {
+      const s=r.state;
+      if(s.in_battle===true && !battle)battle={start:r.event_seq,prior:field};
+      if(s.phase!=='field'||s.in_battle!==false||s.stable_field===false)return;
+      if(battle){
+        const prior=battle.prior, old=prior&&bag(prior), current=bag(r);
+        latest={first_battle_seq:battle.start,from:prior?point(prior):null,to:point(r),
+          items:old&&current?delta(old,current):null,attribution:'unverified'};
+        completed++;
+        battle=null;
+      }
+      field=r;
+    },
+    summary:()=>({completed,latest,in_progress:!!battle})
+  };
+}
+
+// 仅匹配已核对的 Event 末页。326 也用于普通 Window，单独的确定按钮不能证明剧情结束。
+function terminalPage(z,o) {
+  const d=z.dialogue,p=z.map,n=p.nearby_npcs?.find(v=>v.id===d.target);
+  return o.button===1 && d.request===326 && d.type===0 && d.buttons?.length===1 && d.buttons[0]===1 &&
+    d.options?.length===0 && p.floor===11015 && n?.name==='测试者' && n.x===54 && n.y===2 &&
+    d.lines?.join('').replace(/\s/gu,'')==='幸运将伴随戒指跟着你' &&
+    z.inventory?.available && quantities(z)[18218]>=1;
+}
+export function closeProof(a,result) {
+  const c=result?.close_requested;
+  return !!(a.terminal && result.status==='queued' && c && c.request===a.request && c.target===a.object &&
+    c.generation===a.generation && c.button===1);
+}
 export const identity=z=>hash([z.sessionKey,z.playtest_binding?.connection,z.playtest_binding?.entry,z.playtest_binding?.registration]);
 export const mapAxes={x_plus:'up_right',y_plus:'down_right',x_minus:'down_left',y_minus:'up_left'};
 export function story(z,cfg) {
@@ -91,31 +139,42 @@ export function equipmentBody(z,o){
 export function before(a,z,o) {
   if(['talk','story_reply','walk'].includes(o.kind)||equipment(o.kind)) a.context=identity(z);
   if(o.kind==='talk')a.generation=z.dialogue?.generation;
-  if(o.kind==='story_reply') Object.assign(a,{generation:z.dialogue.generation,object:z.dialogue.target,request:z.dialogue.request,quantities:quantities(z)});
+  if(o.kind==='story_reply') Object.assign(a,{generation:z.dialogue.generation,object:z.dialogue.target,request:z.dialogue.request,terminal:terminalPage(z,o),
+    quantities:z.inventory?.available?quantities(z):null,wearing:z.inventory?.available?quantities(z,true):null});
   if(equipment(o.kind))Object.assign(a,{src:item(at(z,o.impact.source)),dst:o.impact.destination,old:item(at(z,o.impact.destination)),attrs:stats(z.character)});
 }
-export function fieldEvidence(a,z) {
+export function fieldEvidence(a,z,now=Date.now()) {
   const p=z.map,d=z.dialogue;
   if(a.kind==='story_reply'){
-    const changes=delta(a.quantities,quantities(z));
-    a.changes={items:changes,map_changed:p?.floor!=null && p.floor!==a.from.floor};
+    if(!a.context || a.context!==identity(z))return;
+    const known=!!(a.quantities && z.inventory?.available);
+    const changes=known?delta(a.quantities,quantities(z)):[];
+    a.changes={items:changes,inventory_known:known,map_changed:p?.floor!=null && p.floor!==a.from.floor};
+    if(known && a.wearing)a.changes.equipment=delta(a.wearing,quantities(z,true));
     if(d?.active && d.target===a.object && d.generation && d.generation!==a.generation && z.phase==='dialogue')
       return 'next_page_visible';
-    if(!p||p.moving||p.transition_pending||p.waiting_for_map||d?.active||z.phase!=='field'||!z.inventory?.available)return;
-    // 关闭旧窗口不等于服务端完成。给连续的物品、地图与窗口回包留出稳定观察期。
-    const signature=JSON.stringify([p.floor,p.x,p.y,changes]);
-    if(a.settling!==signature){a.settling=signature;a.samples=0;return;}
-    if(++a.samples<2)return;
+    if(!p||p.moving||p.transition_pending||p.waiting_for_map||p.copilot||d?.active||z.phase!=='field'||
+       z.battle?.active||z.shop?.active||!z.inventory?.available){
+      a.settling=undefined;return;
+    }
+    const signature=JSON.stringify([p.floor,p.x,p.y,changes,a.changes.equipment,z.focused_window]);
+    if(a.settling!==signature){a.settling=signature;a.since=now;a.samples=0;return;}
+    if(++a.samples<2 || now-a.since<450)return;
     if(a.changes.map_changed)return 'map_changed';
     if(changes.length)return 'inventory_changed';
     if(a.localClose)return 'dialogue_closed_locally';
+    if(a.terminal && a.closeConfirmed && known && z.focused_window===-1 && d?.active===false &&
+       p.x===a.from.x && p.y===a.from.y && quantities(z)[18218]>=1 &&
+       p.nearby_npcs?.some(n=>n.id===a.object && n.name==='测试者' && n.x===54 && n.y===2))
+      return 'dialogue_closed_locally';
     return;
   }
   if(a.kind==='walk'){
     if(p)a.last_position={floor:p.floor,x:p.x,y:p.y};
-    if(z.battle?.active||z.phase==='battle_transition')return 'encounter_visible';
+    if(z.battle?.active||z.phase==='battle_transition'||z.phase==='battle_ending')return 'encounter_visible';
     if(d?.active)return 'interrupted_dialogue';
     if(!p||p.transition_pending||p.waiting_for_map||p.moving||p.copilot)return;
+    if(z.phase!=='field')return p.walk_status==='window'?'walk_stopped_window':undefined;
     if(p.floor!==a.from.floor)return 'map_changed';
     if(p.x===a.x&&p.y===a.y)return 'destination_visible';
     if(['blocked','timeout','cancelled','manual_override','window','transition','encounter'].includes(p.walk_status))

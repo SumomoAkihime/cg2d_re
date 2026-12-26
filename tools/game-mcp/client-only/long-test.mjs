@@ -1,5 +1,7 @@
 // 仿真时钟与离线回放，不连接游戏、不读取正式授权。
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import { mkdtempSync,readFileSync,writeFileSync,appendFileSync } from 'node:fs';
 import { join,resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -36,6 +38,8 @@ function open(cfg, real=true) {
     if (method==='battle.preview') return ok({available:true,targets:[178],target_valid:args.target===178,remaining_ms:8000});
     writes++;
     if (lost) return {value:{delivery:'unknown'},isError:true};
+    if(method==='dialogue.reply')return ok({status:'queued',close_requested:{
+      generation:args.generation,request:args.request,target:args.target,button:args.button}});
     return ok({status:'queued'});
   }};
   const p=createPilot(raw,{...cfg,run},{...j,marker:()=>false,signal:new AbortController().signal,now:()=>clock});
@@ -115,7 +119,15 @@ assert.equal((await call('act',offer(await call('observe'),'move',178))).status,
 clock+=1000;frame('next_turn');
 v=await call('observe');assert.equal(v.pending,null);
 assert.equal((await call('act',offer(v,'attack',178))).status,'submitted');
-frame('after_battle');assert.equal((await call('observe')).pending,null);
+const beforeReturn=writes;
+clock+=2050;z.phase='battle_ending';z.battle.sequence='999';z.battle.ending=true;
+Object.assign(z.map,{floor:11015,x:21,y:42});
+assert.equal((await call('receipt',{action_id:'a2'})).status,'submitted');
+clock+=3060;frame('after_battle');z.phase='window';z.focused_window=39;
+assert.equal((await call('observe')).pending.status,'submitted');
+clock+=4570;frame('after_battle');Object.assign(z.map,{floor:11015,x:21,y:42});
+v=await call('observe');assert.equal(v.pending,null);assert.equal(v.map.x,21);
+assert.equal((await call('receipt',{action_id:'a2'})).evidence,'field_visible');assert.equal(writes,beforeReturn);
 const variants=setup('pet',{allow:[...base.allow,'battle_pet','battle_trait']});
 call=open(variants);frame('player_turn');
 z.battle.actions.push({kind:'pet',available:true,tech:2,key:'119'});
@@ -130,4 +142,58 @@ v=await call('observe');
 assert.equal((await call('act',offer(v,'pet',178))).status,'submitted');
 frame('next_turn');z.battle.trait_choices=[1,2];
 assert.equal((await call('observe')).can_act,false);
-console.log('长期离线通过。2001 次走格、跨 480 分钟、510 分钟到期、重启去重、支付与预算、撤销接管、截断与未决、角色变化、宠物和人物连续行动。');
+// 上一页先给戒指。只关闭末页时允许同任务重开只读核对，不能重复发奖。
+const examiner={floor:11015,x:54,y:2,name:'测试者',story_safe:true};
+function storyFrame(page) {
+  frame('field');
+  Object.assign(z.map,{floor:11015,x:53,y:2,nearby_npcs:[{...examiner,id:702}]});
+  z.inventory={available:true,items:page===18?[]:[{slot:11,id:18218,count:0,equipment:false}]};
+  z.focused_window=page?1:-1;
+  z.dialogue=page?{active:true,reply_supported:true,kind:'ordinary',request:326,type:0,generation:page,
+    target:702,buttons:page===18?[4,8]:[1],options:[],lines:page===18?['你拥有资格吗?']:['','幸运将伴随戒指跟着你']}:{active:false};
+  if(page)z.phase='dialogue';
+}
+const storySetup=name=>setup(name,{allow:['talk','story_reply'],npcs:[examiner]});
+const ring=storySetup('ring');
+const beforeRing=writes;
+clock+=500;call=open(ring);storyFrame(18);
+assert.equal((await call('act',offer(await call('observe'),'story_reply'))).status,'submitted');
+storyFrame(19);
+const firstPage=await call('receipt',{action_id:'a1'});
+assert.equal(firstPage.evidence,'next_page_visible');
+assert.deepEqual(firstPage.changes.items,[{id:18218,change:1}]);
+clock+=500;call=open(ring);
+const args=offer(await call('observe'),'story_reply');
+assert.equal((await call('act',args)).status,'submitted');
+storyFrame(0);call=open(ring);
+const checkRing=()=>call('receipt',{action_id:'a2'});
+assert.equal((await checkRing()).status,'submitted');
+clock+=250;assert.equal((await checkRing()).status,'submitted');
+clock+=300;const end=await checkRing();
+assert.equal(end.evidence,'dialogue_closed_locally');assert.deepEqual(end.changes.items,[]);
+assert.equal((await call('act',args)).status,'observed');
+assert.equal(writes,beforeRing+2);
+for(const mode of ['silent','takeover','wrong_role','unrelated','lost']){
+  const cfg=storySetup('ring-'+mode);call=open(cfg);storyFrame(19);clock+=500;
+  if(mode==='unrelated')z.dialogue.lines=['另一个普通窗口'];
+  const action=offer(await call('observe'),'story_reply'),count=writes;
+  lost=mode==='lost';await call('act',action);lost=false;
+  if(mode!=='silent')storyFrame(0);
+  if(mode==='takeover'){operator(cfg,'takeover');operator(cfg,'resume');call=open(cfg);}
+  if(mode==='wrong_role')z.playtest_binding.entry='2';
+  for(let i=0;i<3;i++){clock+=300;assert.notEqual((await call('receipt',{action_id:'a1'})).status,'observed');}
+  clock+=21000;
+  assert.equal((await call('receipt',{action_id:'a1'})).status,'unknown');
+  assert.equal(writes,count+1);
+  if(mode==='unrelated'){
+    const id=current(cfg).task_id,file=join(cfg.dir,id+'.jsonl');
+    operator(cfg,'revoke');
+    const original=readFileSync(file,'utf8');
+    const audit=JSON.parse(execFileSync(process.execPath,[fileURLToPath(new URL('./control.mjs',import.meta.url)),
+      'audit-story',cfg.file,'a1',id],{encoding:'utf8',windowsHide:true}));
+    assert.equal(audit.status,'unknown');assert.equal(audit.can_auto_resume,false);
+    assert.equal(audit.last_recorded.items[0].quantity,1);assert.equal(audit.resent,false);
+    assert.equal(readFileSync(file,'utf8'),original);
+  }
+}
+console.log('长期离线通过。剧情末页、重启接续、接管阻断、只读审计、2001 次走格、跨 480 分钟、510 分钟到期、重启去重、支付与预算、撤销接管、截断与未决、角色变化、宠物和人物连续行动。');

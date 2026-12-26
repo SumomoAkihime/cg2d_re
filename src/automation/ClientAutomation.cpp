@@ -442,6 +442,18 @@ std::optional<std::uint64_t> ParseRequestId(std::string_view id)
     return sequence;
 }
 
+// 签发编号保留 ec01 段，旧版桥使用的 UUID v4 在此位置固定以 4 开头。
+bool IsBridgeLease(std::string_view id) noexcept
+{
+    return id.substr(12, 4) == "ec01";
+}
+
+bool IsObservation(std::string_view method) noexcept
+{
+    return method == ListSessionsMethod || ReadsBackgroundSession(method) || method == "playtest.snapshot"
+        || method == "dialogue.get" || method == "ui.get" || method == "shop.get";
+}
+
 struct Request final {
     std::string id;
     std::string method;
@@ -651,7 +663,12 @@ struct ClientAutomation::Impl final {
     std::thread worker_;
     std::string instanceId_;
     std::mutex mutex_;
+    // 旧桥自行选择写身份，不能逐出后重新接受。新版桥只能使用本进程签发的编号。
     std::unordered_map<std::string, std::uint64_t> highWater_;
+    struct Lease { std::uint64_t sequence = 0, touched = 0; };
+    std::unordered_map<std::string, Lease> leases_;
+    std::uint64_t issued_ = 0, submissions_ = 0, queries_ = 0, recycled_ = 0, lastRecycleMs_ = 0;
+    const Clock::time_point started_ = Clock::now();
     std::unordered_map<std::string, std::shared_ptr<Request>> requests_;
     std::deque<std::shared_ptr<Request>> pending_;
     std::deque<std::string> completed_;
@@ -814,8 +831,11 @@ struct ClientAutomation::Impl final {
             if (request.reply) return request.reply;
             return EncodeReply(Response(id, request.running ? "running" : "queued", request.actualSession));
         }
-        const auto bridge = highWater_.find(std::string(id.substr(0, BridgeIdLength)));
-        const bool expired = bridge != highWater_.end() && sequence <= bridge->second;
+        const std::string identity(id.substr(0, BridgeIdLength));
+        const auto bridge = highWater_.find(identity);
+        const auto lease = leases_.find(identity);
+        const bool expired = IsBridgeLease(id) ? lease == leases_.end() || sequence <= lease->second.sequence
+                                               : bridge != highWater_.end() && sequence <= bridge->second;
         return EncodeReply(Response(id, expired ? "expired" : "unknown"));
     }
 
@@ -840,16 +860,26 @@ struct ClientAutomation::Impl final {
         const auto queuedReply = EncodeReply(Response(request->id, "queued"));
         std::lock_guard lock(mutex_);
         ExpireQueued(Clock::now());
-        auto bridge = highWater_.find(identity);
-        if (bridge == highWater_.end()) {
-            if (highWater_.size() == MaxBridgeIdentities) {
-                return ErrorReply(request->id, "bridge_limit", "已达到可记忆的桥进程身份上限。");
-            }
-            bridge = highWater_.emplace(std::move(identity), 0).first;
+        ++submissions_;
+        if (requests_.contains(request->id)) return StatusLocked(request->id, sequence);
+        std::uint64_t observation = 0;
+        auto* water = &observation;
+        if (IsBridgeLease(identity)) {
+            const auto lease = leases_.find(identity);
+            if (lease == leases_.end())
+                return ErrorReply(request->id, "bridge_retired", "桥编号已回收。请重开桥核对角色和旧账本，禁止补发。");
+            lease->second.touched = submissions_;
+            water = &lease->second.sequence;
+        } else if (const auto bridge = highWater_.find(identity); bridge != highWater_.end()) {
+            water = &bridge->second;
+        } else if (!IsObservation(request->method)) {
+            if (highWater_.size() >= MaxBridgeIdentities)
+                return ErrorReply(request->id, "bridge_limit", "旧桥写身份已满。请更新桥后重新观察，禁止补发。");
+            water = &highWater_.emplace(std::move(identity), 0).first->second;
         }
-        if (sequence <= bridge->second) return StatusLocked(request->id, sequence);
+        if (sequence <= *water) return StatusLocked(request->id, sequence);
         if (Clock::now() >= request->deadline) {
-            bridge->second = sequence;
+            *water = sequence;
             return EncodeReply(Response(request->id, "expired"));
         }
         // 发布高水位前完成登记。断线重连只查询原序号，不会再次主线程派发。
@@ -858,7 +888,7 @@ struct ClientAutomation::Impl final {
             if (pending_.size() == MaxPending) {
                 const auto rejected = ErrorReply(request->id, "queue_full", "客户端自动化请求队列已满。");
                 CacheLocked(request, rejected);
-                bridge->second = sequence;
+                *water = sequence;
                 return rejected;
             }
             pending_.push_back(request);
@@ -866,7 +896,7 @@ struct ClientAutomation::Impl final {
             requests_.erase(request->id);
             throw;
         }
-        bridge->second = sequence;
+        *water = sequence;
         return queuedReply;
     }
 
@@ -893,6 +923,7 @@ struct ClientAutomation::Impl final {
             if (envelope.size() != 3) return ErrorReply(id, "invalid_request", "状态查询含有多余字段。");
             std::lock_guard lock(mutex_);
             ExpireQueued(Clock::now());
+            ++queries_;
             return StatusLocked(id, *sequence);
         }
         const auto sessionField = envelope["session_id"];
@@ -957,13 +988,60 @@ struct ClientAutomation::Impl final {
         return found == sessions.end() ? nullptr : &found->session;
     }
 
-    Reply DispatchHostSession(session::ClientHost& host, const Request& request) const
+    // 调用端已离开取队列的临界区。只在新桥第一次列会话时分配，不能按每次管道断开回收。
+    void BridgeInfo(YAML::Node& response, const Request& request)
+    {
+        std::lock_guard lock(mutex_);
+        if (!IsBridgeLease(request.id) && ParseRequestId(request.id) == std::uint64_t{1} && issued_ < MaxJsonSafeInteger) {
+            if (leases_.size() >= MaxBridgeIdentities) {
+                auto oldest = leases_.end();
+                for (auto it = leases_.begin(); it != leases_.end(); ++it) {
+                    if (oldest != leases_.end() && oldest->second.touched <= it->second.touched) continue;
+                    const bool busy = std::ranges::any_of(requests_, [&](const auto& entry) {
+                        return !entry.second->reply && entry.first.starts_with(it->first);
+                    });
+                    if (!busy) oldest = it;
+                }
+                if (oldest != leases_.end()) {
+                    leases_.erase(oldest);
+                    ++recycled_;
+                    lastRecycleMs_ = static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started_).count());
+                }
+            }
+            if (leases_.size() < MaxBridgeIdentities) {
+                auto token = instanceId_.substr(0, 12) + "ec01" + std::string(16, '0');
+                auto number = ++issued_;
+                for (auto pos = token.size(); number; number >>= 4)
+                    token[--pos] = "0123456789abcdef"[number & 15u];
+                leases_.emplace(token, Lease{1, submissions_});
+                response["bridge_lease"] = json::String(token);
+            }
+        }
+        auto stats = json::Object();
+        stats["submissions"] = json::Unsigned(submissions_);
+        stats["status_queries"] = json::Unsigned(queries_);
+        stats["uptime_ms"] = json::Unsigned(static_cast<std::uint64_t>(
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - started_).count()));
+        stats["unfinished"] = json::Unsigned(requests_.size() - completed_.size());
+        stats["cached"] = json::Unsigned(completed_.size());
+        stats["cached_bytes"] = json::Unsigned(cachedBytes_);
+        stats["leases"] = json::Unsigned(leases_.size());
+        stats["legacy_writers"] = json::Unsigned(highWater_.size());
+        stats["lease_limit"] = json::Unsigned(MaxBridgeIdentities);
+        stats["recycled"] = json::Unsigned(recycled_);
+        stats["last_recycle_uptime_ms"] = json::Unsigned(lastRecycleMs_);
+        response["result"]["bridge_stats"] = stats;
+    }
+
+    Reply DispatchHostSession(session::ClientHost& host, const Request& request)
     {
         if (request.method == ListSessionsMethod) {
             if (request.requestedSession != 0 || request.args.size() != 0)
                 return ErrorReply(request.id, "invalid_params", "会话列表方法不接受会话 ID 或参数。");
             auto response = Response(request.id, "completed", 0);
             response["result"] = ListSessions(host);
+            BridgeInfo(response, request);
             return EncodeReply(response);
         }
 

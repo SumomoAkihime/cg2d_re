@@ -165,7 +165,7 @@ function publicBridgeFailure(error, requestId, sent, phase) {
 }
 
 export function createPipeClient({ pipe, timeoutMs }, signal) {
-  const identity = randomUUID().replaceAll('-', '');
+  let identity = randomUUID().replaceAll('-', '');
   let sequence = 0n;
   let pipeTail = Promise.resolve();
 
@@ -197,6 +197,7 @@ export function createPipeClient({ pipe, timeoutMs }, signal) {
       const requestId = argumentsObject.request_id;
       try {
         const value = await readStatus(requestId, deadline);
+        delete value.bridge_lease; // 原号查询永不领取或传播写身份。
         return { value, isError: Boolean(value.error || value.result?.ok === false) };
       } catch (error) {
         return { value: { request_id: requestId, error: { code: error.code, message: error.message } }, isError: true };
@@ -238,6 +239,13 @@ export function createPipeClient({ pipe, timeoutMs }, signal) {
       } catch (error) {
         return { value: publicBridgeFailure(error, requestId, true, status?.phase), isError: true };
       }
+    }
+    // 仅接收本桥首个会话查询签发的新编号。重连、并发和状态查询都不能重置序号。
+    if (status.bridge_lease !== undefined) {
+      const lease = status.bridge_lease;
+      delete status.bridge_lease;
+      if (method === 'client.sessions' && sequence === 1n && status.result?.ok &&
+          typeof lease === 'string' && /^[0-9a-f]{12}ec01[0-9a-f]{16}$/u.test(lease)) identity = lease;
     }
     return { value: status, isError: status.phase !== 'completed' || Boolean(status.error || status.result?.ok === false) };
   }

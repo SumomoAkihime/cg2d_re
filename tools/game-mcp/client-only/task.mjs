@@ -1,3 +1,4 @@
+import {battleAudit} from './field.mjs';
 import {permissions,paid,vector,zeros} from './arcane.mjs';
 // 操作员状态与逐动作持久化。命令不注册为 MCP 工具。
 import { readSync, readFileSync, writeFileSync, openSync, closeSync, fsyncSync, renameSync, unlinkSync, existsSync, mkdirSync } from 'node:fs';
@@ -117,7 +118,8 @@ function* records(path) {
   } finally { closeSync(fd); }
 }
 export function replayJournal(path) {
-  const history = new Map();
+  const history = new Map(), battles=battleAudit();
+  let bridgeStats,latestSeq;
   const fragmentSpent=zeros();
   let seq=0, version=0, spent=0, last=0, latest=null, incomplete=false, interruption=null;
   const task_id=basename(path,'.jsonl');
@@ -125,17 +127,26 @@ export function replayJournal(path) {
     const r=JSON.parse(line);
     check(r.schema===2 && r.task_id===task_id && r.source==='client_only' && r.event_seq===++seq,'EVENT_GAP');
     if (r.event==='interruption') interruption=r;
-    if (r.event==='snapshot') { version=r.state_version; latest=r.state; }
+    if (r.event==='bridge_stats') bridgeStats=r;
+    if (r.event==='interruption' && r.bridge_stats) bridgeStats=r.bridge_stats;
+    if (r.event==='snapshot') { version=r.state_version; latest=r.state; latestSeq=seq; battles.snapshot(r); }
     if (r.event==='intent') {
       check(!history.has(r.action_id),'DUPLICATE_ACTION');
-      history.set(r.action_id,{...r.recovery,run_id:r.run_id,status:'submitted',event_seq:seq});
+      history.set(r.action_id,{...r.recovery,run_id:r.run_id,status:'submitted',intent_seq:seq,event_seq:seq});
       last=r.utc_ms;
+    }
+    if (r.event==='submitted') {
+      const a=history.get(r.action_id);
+      check(a?.status==='submitted' && !a.submitted_seq && a.run_id===r.run_id,'SUBMISSION_CONFLICT');
+      a.submitted_seq=seq;
+      if(a.kind==='story_reply' && a.terminal && r.close_confirmed===true && r.client_status==='queued')
+        a.closeConfirmed=true;
     }
     if (r.event==='receipt') {
       const a=history.get(r.action_id);
       check(a?.status==='submitted','RECEIPT_CONFLICT');
       check(['observed','unknown','rejected'].includes(r.status),'INVALID_RECEIPT');
-      history.set(r.action_id,{...(r.status==='unknown'?a:{signature:a.signature}), ...r});
+      history.set(r.action_id,{...(r.status==='unknown'?a:{signature:a.signature,intent_seq:a.intent_seq,submitted_seq:a.submitted_seq,closeConfirmed:a.closeConfirmed}), ...r});
       if (r.status==='observed') {
         spent+=a.price??0;
         if(a.fragments) {
@@ -147,7 +158,7 @@ export function replayJournal(path) {
     }
   }
   for (const a of history.values()) if (['unknown','submitted'].includes(a.status)) incomplete=true;
-  return {history,seq,version,spent,fragmentSpent,last,latest,incomplete,interruption};
+  return {history,seq,version,spent,fragmentSpent,last,latest,latestSeq,incomplete,interruption,bridgeStats,battles:battles.summary()};
 }
 export function journal(cfg, run) {
   const grant=current(cfg);

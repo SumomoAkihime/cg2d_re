@@ -5,7 +5,7 @@ import {resolve,join} from 'node:path';
 import {parseArgs} from 'node:util';
 import {createPilot} from './pilot.mjs';
 import {affordable,arcaneEvidence,projectArcane,rememberArcane,zeros} from './arcane.mjs';
-import {story,fieldEvidence,destinations,fieldExtras,identity} from './field.mjs';
+import {inventoryItems,quantities,battleAudit,closeProof,story,fieldEvidence,destinations,fieldExtras,identity} from './field.mjs';
 import {replayJournal} from './task.mjs';
 const {values:{work}}=parseArgs({options:{work:{type:'string'}}});
 assert(work);
@@ -98,4 +98,37 @@ const file=join(mkdtempSync(join(resolve(work),'field-test-')),'fixture.jsonl');
 const records=[{event:'intent',recovery:{fragments:seven(20)}},{event:'receipt',status:'observed'}];
 writeFileSync(file,records.map((r,i)=>JSON.stringify({...r,action_id:'a1',schema:2,source:'client_only',task_id:'fixture',event_seq:i+1})).join('\n')+'\n','utf8');
 assert.deepEqual(replayJournal(file).fragmentSpent,seven(20));assert(!affordable(f,replayJournal(file).fragmentSpent,seven(50),seven(11)));
+const ring={slot:11,id:18218,count:0,equipment:false},stack={slot:12,id:18026,count:3};
+const bag={inventory:{available:true,items:[null,{slot:10,used:0},ring,stack,{...ring,slot:2,equipment:true}]}};
+assert.deepEqual(inventoryItems(bag.inventory.items).map(i=>[i.count,i.quantity]),[[0,1],[3,3],[0,1]]);
+assert.deepEqual(quantities(bag),{18218:1,18026:3});assert.deepEqual(quantities(bag,true),{18218:1});
+bag.inventory.items.splice(2,1);assert.equal(quantities(bag)[18218],undefined);
+const terminal={kind:'story_reply',request:326,generation:19,object:704,terminal:true,from:{floor:11015,x:53,y:2},quantities:{}};
+const res={status:'queued',close_requested:{generation:18,target:704,button:1,request:326}};
+assert(!closeProof(terminal,res)); res.close_requested.generation=19;assert(closeProof(terminal,res));
+const stable={phase:'field',map:{floor:1521,x:49,y:65},inventory:{available:true,items:[ring]},dialogue:{active:false},focused_window:-1};
+for(const cancel of [false,true]){
+  const reply={...terminal,context:identity(stable),localClose:cancel};
+  const state=cancel?{...stable,map:terminal.from,inventory:{available:true,items:[]}}:stable;
+  for(const now of [0,300])assert.equal(fieldEvidence(reply,state,now),undefined);
+  assert.equal(fieldEvidence(reply,state,600),cancel?'dialogue_closed_locally':'map_changed');
+  assert.deepEqual(reply.changes.items,cancel?[]:[{id:18218,change:1}]);
+}
+const fight=battleAudit();
+const snap=(event_seq,phase,x,level,items)=>fight.snapshot({event_seq,state:{phase,x,y:42,floor:11015,
+  level,in_battle:phase==='player_turn',items}});
+snap(25,'field',22,1,[ring]);snap(26,'player_turn',22,1,[ring]);
+snap(36,'battle_ending',21,3,[ring,stack]);snap(37,'window',21,3,[ring,stack]);
+assert(fight.summary().in_progress);snap(38,'field',21,3,[ring,stack]);
+assert.deepEqual(fight.summary().latest.items,[{id:18026,change:3}]);
+assert.equal(fight.summary().latest.to.x,21);assert.equal(fight.summary().latest.from.level,1);
+assert.equal(fight.summary().latest.to.level,3);assert.equal(fight.summary().latest.attribution,'unverified');
+for(const [code,category] of [['bridge_limit','capacity'],['bridge_retired','retired'],['queue_full','busy'],['pipe_disconnected','connection']]){
+  let attempts=0;
+  const api=createPilot({call:async()=>{attempts++;return {isError:true,value:{error:{code}}};}},
+    {...cfg,retries:category==='capacity'||category==='retired'?3:0},
+    {state:{seq:0},marker:()=>false,control:()=>grant,grant,signal:new AbortController().signal,record:()=>1});
+  const r=await api.call('observe',{run_id:cfg.run});
+  assert.equal(r.value.error.category,category);assert.equal(attempts,1);
+}
 console.log('剧情与交谈恢复、断线防重、地图记忆、装备过期、星盘激活与报价、七系预算及账本回放通过。');

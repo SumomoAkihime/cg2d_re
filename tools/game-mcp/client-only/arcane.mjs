@@ -1,6 +1,6 @@
 // 星盘只消费客户端已核验的原生选项。向模型隐藏实例租约、内部命令和报价载荷。
 import {createHash} from 'node:crypto';
-import {identity} from './field.mjs';
+import {identity,quantities} from './field.mjs';
 const hash=x=>createHash('sha256').update(JSON.stringify(x),'utf8').digest('hex').slice(0,24);
 export const currencies=['地','水','火','风','时','空','幻'];
 export const paid=['arcane_unlock','arcane_upgrade','arcane_craft','arcane_repair'];
@@ -48,7 +48,7 @@ export function projectArcane(z,cfg,book,add){
   }
   return out;
 }
-const amount=(z,id)=>z.inventory?.items?.filter(i=>i.id===id).reduce((n,i)=>n+Math.max(i.count||0,1),0)??0;
+const amount=(z,id)=>quantities(z)[id]??0;
 const effects=s=>s.spells.filter(i=>i.available).map(i=>i.tech);
 export function rememberArcane(a,z,o){
   const s=z.arcane, socket=s.sockets[o.socket];
