@@ -1,4 +1,4 @@
-#include "cg/tactical/Arcane.hpp"
+#include "cg/tactical/ArcaneEquipment.hpp"
 #include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
@@ -105,6 +105,7 @@ std::wstring ErrorText(std::string_view code) {
     if(code=="STARTER_SPACE")return L"背包空位不足，请为初始魔晶留出空间。";
     if(code=="CHANGE_7")return L"该孔尚未开放。";
     if(code=="CHANGE_9")return L"魔晶不符合孔位的属性或职业限制。";
+    if(code=="VARIANT_LOCKED")return L"请先完成对应任务并领取原版魔晶，再装备这枚变体。";
     if(code=="CHANGE_11")return L"星盘已有同类互斥魔晶。";
     if(code=="CHANGE_15")return L"晶孔等级不足，请先升级所选晶孔。";
     if(code=="ASSETS_BUSY")return L"请先结束交易、摆摊或观战，再使用工房。";
@@ -186,11 +187,29 @@ bool AcceptState(session::ClientSession& session,std::string_view bytes) {
         value.initialized=root["initialized"].as<bool>();value.pending=root["pending"].as<bool>();value.battle=root["battle"].as<bool>();
         value.openMask=number(root["openMask"],0,127);value.profile=text(root["profile"],32);value.error=text(root["error"],80);
         value.required=vector(root["required"],-1,6);
+        if(const auto mp=root["mpCapacity"]) {
+            require(value.initialized && mp.IsMap());
+            MpCapacity view;
+            view.native=mp["native"].as<bool>();
+            view.base=number(mp["base"],0,21000);
+            view.maximum=number(mp["maximum"],0,(std::numeric_limits<int>::max)());
+            view.parts=vector(mp["parts"],0,3000);
+            view.gains=vector(mp["gains"],0,21000);
+            int total=0;
+            for(std::size_t i=0;i<view.parts.size();++i) {
+                require(!view.parts[i] || (value.openMask&(1<<i)));
+                require(!view.native || !view.gains[i]);
+                total+=view.parts[i];
+            }
+            require(total==view.base && (view.native ? total==0 : view.parts[0]>0));
+            value.mpCapacity=view;
+        }
         if(root["activationRules"]) {
             value.activationRules=number(root["activationRules"],1,1);
             value.starterCount=number(root["starterCount"],0,100);
         }
         if(root["equipmentRules"])value.equipmentRules=number(root["equipmentRules"],0,1);
+        if(root["variantUnlocks"])value.variantUnlocks=number(root["variantUnlocks"],0,3);
         if(root["durabilityRules"])value.durabilityRules=number(root["durabilityRules"],0,1);
         const bool definitions=!root["definitions"] || root["definitions"].as<bool>();
         if(!definitions) {
@@ -338,12 +357,13 @@ bool AcceptState(session::ClientSession& session,std::string_view bytes) {
         // 工房业务失败保留提示，继续允许选择和升级。
         constexpr std::string_view interactiveErrors[]{"MATERIAL_SHORTAGE","MAX_GRADE","CRYSTAL_LIMIT","ASSETS_BUSY",
             "CHANGE_5","CHANGE_7","CHANGE_9","CHANGE_11","CHANGE_12","CHANGE_15","CHANGE_16",
-            "CHANGE_17","CHANGE_18","REPAIR_FULL",
+            "CHANGE_17","CHANGE_18","VARIANT_LOCKED","REPAIR_FULL",
             "STARTER_SPACE","NPC_REQUIRED","JOB_GRADE_REQUIRED","PREVIOUS_SOCKET_REQUIRED","SOCKET_ALREADY_OPEN"};
         if(std::find(std::begin(interactiveErrors),std::end(interactiveErrors),value.error)!=std::end(interactiveErrors))value.error.clear();
         if(state.snapshot && state.snapshot->session==value.session && state.snapshot->revision!=value.revision)
             tactical::InvalidateStatusResistances(session);
-        if(state.snapshot&&state.snapshot->session!=value.session)state.drag.reset();
+        if(state.snapshot && (state.snapshot->session!=value.session || state.snapshot->revision!=value.revision ||
+            state.snapshot->catalog!=value.catalog || value.pending || !value.error.empty()))state.drag.reset();
         if(!state.snapshot || state.snapshot->session!=value.session)state.selectedCrystal.clear();
         state.snapshot=std::move(value);
         if(state.tab==4) {
@@ -388,6 +408,7 @@ void MarkInventoryDirty(session::ClientSession& session) {
         state.confirmPayload.clear();
         if(state.snapshot)state.snapshot->preview.reset();
     }
+    state.drag.reset();
     state.inventoryDirty=true;state.inventoryChangedAt=platform::ReadTickCount64();
 }
 void AcceptWear(session::ClientSession& session,std::string_view bytes) {
@@ -498,7 +519,7 @@ bool Change(session::ClientSession& session,bool remove) {
     if(!CanOperate(session)||!state.snapshot)return false;
     const auto& snapshot=*state.snapshot;
     if(snapshot.equipmentRules>=1&&remove&&state.socket>=0&&state.socket<7)
-        return send(session,"ArEquip","-1|"+std::to_string(state.socket));
+        return Unequip(session,state.socket);
     if(state.busy||!snapshot.initialized||!snapshot.error.empty())return false;
     if(state.socket<0||state.socket>=7)return false;
     const Crystal* item=nullptr;
@@ -512,22 +533,62 @@ bool Change(session::ClientSession& session,bool remove) {
     return send(session,"ArApply",payload);
 }
 std::wstring EquipRestriction(const Snapshot& snapshot,const Crystal& item,int socket) {
-    if(socket<0||socket>=7)return L"请选择孔位";
-    if(!item.enabled)return L"该魔晶已暂停使用";
-    if(!item.durability)return L"魔晶已破损，请先到工房修复";
-    if(!snapshot.initialized)return L"星盘尚未激活";
-    if(snapshot.profile.empty())return L"未取得星盘线路";
-    if((snapshot.openMask&(1<<socket))==0)return L"需在导力工房开孔";
-    if(item.itemLevel>snapshot.maxItemLevel)return L"职业阶段不足";
-    if(item.minimumGrade>snapshot.sockets[socket].grade)return L"晶孔等级不足";
-    if(snapshot.required[socket]>=0&&snapshot.required[socket]!=item.school)return L"属性不符合限定";
-    if(item.exclusiveGroup>0)for(int other=0;other<7;++other) {
-        const auto& held=snapshot.sockets[other].crystal;
-        if(other!=socket && held && held->exclusiveGroup==item.exclusiveGroup)
-            return L"与「"+held->name+L"」同类，请替换原孔或先卸下";
+    return equipmentReason(snapshot,item,socket);
+}
+
+namespace {
+bool explain(session::ClientSession& session,const std::wstring& message) {
+    session.TacticalProtocol().arcane.feedback=message;
+    world::AppendChatMessage_44B050(session,message,4,3);
+    return false;
+}
+bool submitEquipment(session::ClientSession& session,int source,int socket) {
+    auto& state=session.TacticalProtocol().arcane;
+    const auto payload=equipPayload(source,socket);
+    if(payload.empty() || !send(session,"ArEquip",payload))return false;
+    state.socket=socket;
+    state.detailScroll=0;
+    state.selectedCrystal.clear();
+    state.drag.reset();
+    return true;
+}
+}
+
+bool QuickEquip(session::ClientSession& session,int visible) {
+    auto& state=session.TacticalProtocol().arcane;
+    if(!CanOperate(session))return false;
+    if(const auto reason=equipmentBlocked(state); !reason.empty()) {
+        if(!state.snapshot && !state.busy && !state.workshop)(void)Request(session,false);
+        return explain(session,reason);
     }
-    if(item.slot<8)return L"请先领取至背包";
-    return {};
+    const auto* current=InventoryCrystal(session,visible);
+    const int slot=physicalBagSlot(visible,session.UiFrame().native.business.bagCurrentPage);
+    if(!current || slot<8)return explain(session,L"无法确认这枚魔晶，请同步背包后重试。");
+    auto item=*current;
+    item.slot=slot;
+    const int socket=emptySocket(*state.snapshot,item,state.socket);
+    if(socket<0)return explain(session,noEmptySocket(*state.snapshot,item));
+    return submitEquipment(session,slot,socket);
+}
+
+bool Unequip(session::ClientSession& session,int socket) {
+    auto& state=session.TacticalProtocol().arcane;
+    if(!CanOperate(session) || socket<0 || socket>=7)return false;
+    if(const auto reason=equipmentBlocked(state); !reason.empty())return explain(session,reason);
+    if(!state.snapshot->sockets[socket].crystal)return false;
+    return submitEquipment(session,-1,socket);
+}
+
+std::wstring DropReason(session::ClientSession& session,int socket,int visible) {
+    const auto& state=session.TacticalProtocol().arcane;
+    if(const auto reason=equipmentBlocked(state); !reason.empty())return reason;
+    const auto* current=InventoryCrystal(session,visible);
+    if(!state.drag || !current || !sameBagSource(*state.drag,visible,
+        session.UiFrame().native.business.bagCurrentPage,*current))
+        return L"背包页或魔晶已变化，请重新拖入。";
+    auto item=*current;
+    item.slot=state.drag->inventorySlot;
+    return equipmentReason(*state.snapshot,item,socket);
 }
 void RememberCrystalDrag(session::ClientSession& session, int sourceSlot) {
     auto& state = session.TacticalProtocol().arcane;
@@ -539,7 +600,9 @@ void RememberCrystalDrag(session::ClientSession& session, int sourceSlot) {
     const auto& visible = session.WorldScene().playerItems[sourceSlot];
     if (!visible.used || visible.itemType != 240) return;
     if(state.snapshot->equipmentRules>=1) {
-        state.drag=CrystalDrag{sourceSlot,page,visible.itemId,inventorySlot,0,{}};
+        const auto* item=InventoryCrystal(session,sourceSlot);
+        if(item && equipmentBlocked(state).empty())
+            state.drag=CrystalDrag{sourceSlot,page,visible.itemId,inventorySlot,item->lease,item->id};
         return;
     }
     if(state.busy)return;
@@ -552,18 +615,15 @@ void RememberCrystalDrag(session::ClientSession& session, int sourceSlot) {
 }
 bool DropCrystal(session::ClientSession& session,int socket,int sourceSlot) {
     auto& state=session.TacticalProtocol().arcane;
+    if(!CanOperate(session)||state.workshop||!state.snapshot||socket<0||socket>=7)return false;
+    if(state.snapshot->equipmentRules>=1) {
+        const auto reason=DropReason(session,socket,sourceSlot);
+        state.drag.reset();
+        if(!reason.empty())return explain(session,reason);
+        return submitEquipment(session,physicalBagSlot(sourceSlot,session.UiFrame().native.business.bagCurrentPage),socket);
+    }
     const auto drag=state.drag;
     state.drag.reset();
-    if(!CanOperate(session)||state.workshop||!state.snapshot||!state.snapshot->initialized||socket<0||socket>=7)return false;
-    if(state.snapshot->equipmentRules>=1) {
-        const int page=session.UiFrame().native.business.bagCurrentPage;
-        if(!drag||drag->slot!=sourceSlot||drag->page!=page||
-            sourceSlot<8||sourceSlot>=28||page<0||page>=5)return false;
-        const auto& visible=session.WorldScene().playerItems[sourceSlot];
-        if(!visible.used||visible.itemType!=240||visible.itemId!=drag->itemTemplate)return false;
-        state.socket=socket;state.tab=1;state.detailScroll=0;
-        return send(session,"ArEquip",std::to_string(sourceSlot+page*20)+'|'+std::to_string(socket));
-    }
     if(state.busy)return false;
     if(!drag||drag->slot!=sourceSlot||sourceSlot<8||sourceSlot>=28||
         drag->page!=session.UiFrame().native.business.bagCurrentPage) {

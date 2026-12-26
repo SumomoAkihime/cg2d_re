@@ -44,13 +44,20 @@ struct Preview {
     Modifiers modifiers;
     std::vector<int> unlocks,loses;
 };
+struct MpCapacity {
+    bool native=false;
+    int base=0, maximum=0;
+    std::array<int,7> parts{}, gains{};
+};
 struct Snapshot {
     std::uint64_t session=0, revision=0;
     std::uint32_t catalog=0;
     bool initialized=false,pending=false,battle=false;
     int openMask=0,crystalRules=1,equipmentRules=0,durabilityRules=0;
     bool definitionsCached=false;
+    int variantUnlocks=-1; // 每次快照单独下发。位 0 为范围，位 1 为机功，-1 表示未知。
     int maxItemLevel=5,maxSocketGrade=3;
+    std::optional<MpCapacity> mpCapacity; // 老服未下发时不在本地猜测孔位收益。
     bool professionRules=false,workshopAvailable=false;
     int activationRules=0,starterCount=0;
     std::array<int,7> materials{};

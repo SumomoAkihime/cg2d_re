@@ -2,7 +2,8 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/core/m_log.hpp"
 #include "cg/platform/KeyState.hpp"
-#include "cg/tactical/Arcane.hpp"
+#include "cg/tactical/ArcaneEquipment.hpp"
+#include "cg/tactical/ArcaneVariants.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/scene/login/LoginRequest.hpp"
@@ -27,6 +28,7 @@
 
 #include <cstdio>
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <filesystem>
 
@@ -1199,6 +1201,10 @@ static void WindowItemDrag_Handle(
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
     if (message != 0) {
+        // 个人星盘旁误放到窗口外只能取消，不能退回地面丢弃。
+        if(message==2 && sourceIndex>=8 && sourceIndex<28 &&
+           session.WorldScene().playerItems[sourceIndex].itemType==240 &&
+           WindowRuntime_States(session)[WindowId_Arcane].window)return;
         if (message == 2 && interaction.itemDragMode != 0
             && (world::ReadPlayerActionFlagsByte(session) & 0x80u) == 0
             && world::IsObservationSceneTransitionActive_440B50(session) == 0) {
@@ -2621,7 +2627,7 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
     const std::wstring title = (flags & 0x100u) != 0 ? record->memo : record->name;
     const std::int8_t titleColor = (flags & 0x100u) != 0
         ? 5 : static_cast<std::int8_t>((flags & 0x200u) >> 9);
-    const std::wstring* const lines = record->description.data() + page * 8;
+    const std::wstring* lines = record->description.data() + page * 8;
     if (petEquipment) {
         const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
         const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
@@ -2630,11 +2636,24 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
     // 耐久属于魔晶实例，不改写原物品说明；银行、宠物和战斗副本不借用人物当前页。
+    std::array<std::wstring, 8> variantLines;
     if (!playerItem && record->itemType == 240) {
+        if (const auto* variant = arcane::FindQuestVariant(record->itemId); variant && page == 0 && lines[7].empty()) {
+            // 未激活也可查看来源。只补充空白末行，实例耐久与原有物品说明保持原样。
+            std::copy_n(lines, variantLines.size(), variantLines.begin());
+            // 原背包说明末行不自动折行，长任务名优先保留完整地点。
+            variantLines.back() = std::wstring_view(variant->quest).size() > 7
+                ? std::wstring(L"变异 · ") + variant->quest
+                : std::wstring(L"变异魔晶 · ") + variant->quest + L"随机掉落";
+            lines = variantLines.data();
+        }
         if (const auto* crystal = arcane::InventoryCrystal(session, index)) {
-            const auto footer = arcane::DurabilityText(*crystal);
+            const auto& snapshot = session.TacticalProtocol().arcane.snapshot;
+            const bool locked = snapshot && arcane::VariantLocked(crystal->itemTemplate, snapshot->variantUnlocks);
+            const auto footer = arcane::DurabilityText(*crystal) +
+                (locked ? L"  原版未领取" : crystal->enabled && crystal->durability ? L"  双击装备" : L"");
             return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8,
-                footer.c_str(), crystal->durability && crystal->enabled ? 4 : 7, (flags & 0x100u) == 0);
+                footer.c_str(), crystal->durability && crystal->enabled && !locked ? 4 : 7, (flags & 0x100u) == 0);
         }
     }
     return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
@@ -4338,6 +4357,10 @@ static int WindowRuntime_DispatchElementMouseAt(WindowInstance& target, const El
             }
         }
     }
+    // 反向拖拽只允许普通人物背包接收。旧翻页、出售和交易回调有些只判断来源数字。
+    if (pointer.kind == arcane::socketDragKind &&
+        (target.id != WindowId_Inventory || element->mouseCallback != WindowInventory_HandleItems))
+        events = MouseFlag_None;
     const auto previousMouse = element->mouseState;
     element->mouseState = (events & (MouseFlag_Dragging | MouseFlag_LDownEvent | MouseFlag_LHoldPhysical | MouseFlag_LRepeatDown))
         ? WindowMouseState_Press : (events & MouseFlag_Hover) ? WindowMouseState_Hover : WindowMouseState_None;
@@ -5757,7 +5780,9 @@ void WindowRuntime_DrawElement(WindowInstance& window, ElementId id, int ox, int
     case WindowElementType_Input: {
         WindowElement_PrepareInput(*element, ox, oy, clip);
         const auto* const data = element->data.input;
-        if (data && data->ownedInput && data->context) {
+        // 退出战斗重建聊天窗口时，焦点可能比输入上下文多保留一帧。
+        if (!data || !data->context) break;
+        if (data->ownedInput) {
             const std::array<std::int32_t, 4> bounds{
                 std::max({0, x, clip ? int(clip->left) : 0}),
                 std::max({0, y, clip ? int(clip->top) : 0}),
@@ -5769,7 +5794,7 @@ void WindowRuntime_DrawElement(WindowInstance& window, ElementId id, int ox, int
                 render::DrawInputText_4568A0(*window.ownerSession, data->context, &bounds);
                 render::ClearTextQueueTail_456D50(3);
             }
-        } else if (data && data == window.ownerSession->UiFrame().native.pointer.focusedElementData) {
+        } else if (data == window.ownerSession->UiFrame().native.pointer.focusedElementData) {
             if (window.ownerSession->UiFrame().inputState.currentContext == &inputs.chat) {
                 if (window.ownerSession->UiFrame().inputState.chatPanelVisible == 1) {
                     WindowChat_DrawInput(*window.ownerSession, data->context);
@@ -5777,11 +5802,6 @@ void WindowRuntime_DrawElement(WindowInstance& window, ElementId id, int ox, int
             } else {
                 WindowChat_DrawFixedWidthInput(*window.ownerSession, data->context);
             }
-        } else if (data != nullptr && data->ownedInput != nullptr) {
-            // 自有输入失焦仍显示正文，沿用现有可视起点和光标位置。
-            render::ClearTextQueueTail_456D50(3);
-            render::DrawInputText_4568A0(*window.ownerSession, data->context);
-            render::ClearTextQueueTail_456D50(3);
         }
         break;
     }

@@ -766,6 +766,25 @@ cg::yobi::YobiAction* WindowShop_OpenExchange(session::ClientSession& session, c
         text, '|', 7, 28, buffer.data()));
     input::UnescapeLegacyTextAndNotify_52D2F0(buffer.data());
     shop.exchangeText = cg::text::FromGbkWide(buffer.data());
+    shop.virtualBalance = -1;
+    // 仅接受材料币名称末尾的 #余额。没有后缀的旧服继续使用实体币。
+    const auto separator = shop.exchangeText.rfind(L'#');
+    if (shop.currencyItemId >= 802027 && shop.currencyItemId <= 802031
+        && separator != std::wstring::npos && separator + 1 < shop.exchangeText.size()) {
+        std::int64_t balance = 0;
+        for (std::size_t i = separator + 1; i < shop.exchangeText.size(); ++i) {
+            const wchar_t digit = shop.exchangeText[i];
+            if (digit < L'0' || digit > L'9' || (balance = balance * 10 + (digit - L'0')) > 2147483647) {
+                balance = -1;
+                break;
+            }
+        }
+        if (balance >= 0) {
+            shop.exchangeText.resize(separator);
+            shop.virtualBalance = static_cast<std::int32_t>(balance);
+            shop.currencyItemId = -1; // 虚拟扣款不释放背包格。
+        }
+    }
     shop.items.fill({});
     shop.itemCount = 0;
     std::int32_t field = 8;
@@ -1638,10 +1657,9 @@ static std::int32_t WindowShop_Update(WindowInstance& callbackWindow, const std:
     if (materialState.shopMode == 2) {
         const std::int32_t previous = shop.available;
         const std::int32_t itemId = shop.currencyItemId;
-        shop.available = 0;
-        std::int32_t total = 0;
+        std::int32_t total = std::max(0, shop.virtualBalance);
         for (const world::PlayerItemRecord& record : callbackWindow.ownerSession->WorldScene().playerItems) {
-            if (record.used != 0 && record.itemId == itemId) {
+            if (shop.virtualBalance < 0 && record.used != 0 && record.itemId == itemId) {
                 total += record.count;
             }
         }

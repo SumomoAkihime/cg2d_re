@@ -116,7 +116,7 @@ CameraSample SampleCamera(const Playback& track, ViewPoint actor, float normalZo
     for (const auto point : track.allies) include(point);
     for (const auto point : track.triggers) include(point);
     if (track.tech == kPiercingFistTech && track.secondContact > 0) include(track.second);
-    if (reducedMotion || track.tech == kOathGuardTech || track.tech == kPiercingFistTech) include(track.origin);
+    if (reducedMotion || track.tech == kOathGuardTech || track.tech == kSacredSwapTech || track.tech == kPiercingFistTech) include(track.origin);
     const auto group = Mix(low, high, 0.5f);
     const float fit = std::min(std::max(1, width - 150) / (high.x - low.x + 108.0f),
         std::max(1, height - 60) / (high.y - low.y + 165.0f));

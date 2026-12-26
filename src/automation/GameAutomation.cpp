@@ -13,6 +13,7 @@
 #include "cg/scene/login/LoginState.hpp"
 #include "cg/session/ClientHost.hpp"
 #include "cg/session/ClientSession.hpp"
+#include "cg/tactical/PetTraits.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalBattleView.hpp"
 #include "cg/text/Encoding.hpp"
@@ -952,6 +953,13 @@ Node Unit(const tactical::Unit& unit)
     result["escaped"] = Boolean(unit.escaped);
     result["revivable"] = Boolean(unit.revivable);
     result["protection"] = Unsigned(unit.protection);
+    result["pet_trait"] = Integer(unit.petTrait);
+    result["pet_shield"] = Integer(unit.petShield);
+    if (unit.petTrait) {
+        const auto trait = tactical::PetTrait(unit.petTrait);
+        result["pet_trait_name"] = Wide(trait.name);
+        result["pet_trait_description"] = Wide(trait.description);
+    }
     result["ailments"] = Unsigned(unit.ailments);
     result["transform_mode"] = Integer(unit.transformMode);
     result["transformed"] = Boolean(unit.transformed);
@@ -1020,6 +1028,14 @@ Node TacticalBattle(session::ClientSession& session)
     result["mode"] = String("tactical");
     result["active"] = Boolean(battle.Active());
     result["ending"] = Boolean(battle.ending);
+    // 离场时 latest 已释放，演出仍按原快照运行。让 MCP 能独立核实击飞和普通倒地。
+    if (battle.view && battle.view->playback) {
+        auto flying = Array();
+        for (const auto& defeat : battle.view->playback->defeats) {
+            if (defeat.bounce && defeat.bounce->started) flying.push_back(Integer(defeat.unit));
+        }
+        result["flying_units"] = flying;
+    }
     result["submitted"] = Boolean(commandBattle.submitted);
     result["feedback"] = Wide(commandBattle.feedback);
     const bool ready = tactical::CommandFrameReady(session);
@@ -1075,6 +1091,14 @@ Node TacticalBattle(session::ClientSession& session)
         auto path = Array();
         for (const int cell : action.path) path.push_back(Integer(cell));
         last["path"] = path;
+        auto bounce = Array();
+        for (const auto& impact : action.bounceOut) {
+            auto detail = Object();
+            detail["unit"] = Integer(impact.unit);
+            detail["source"] = Integer(impact.source);
+            bounce.push_back(detail);
+        }
+        last["bounce_out"] = bounce;
         result["last_action"] = last;
     }
     if (state.atBonus) {
@@ -1088,16 +1112,42 @@ Node TacticalBattle(session::ClientSession& session)
         result["at_bonus"] = bonus;
     }
 
+    const auto& actionState = control.synchronized && commandBattle.latest ? *commandBattle.latest : state;
+    const auto* acting = tactical::FindUnit(actionState, actionState.active);
+    const auto numbers = [](const auto& values) {
+        auto list = Array();
+        for (const int number : values) list.push_back(Integer(number));
+        return list;
+    };
+    result["trait_events"] = numbers(state.traitEvents);
+    auto history = Array();
+    for (const auto& record : battle.traitHistory) {
+        auto entry = Object();
+        entry["revision"] = Identity(record.revision);
+        entry["events"] = numbers(record.events);
+        history.push_back(entry);
+    }
+    result["trait_history"] = history;
+    result["trait_paths"] = Boolean(actionState.traitPaths);
+    result["trait_moves"] = numbers(actionState.traitMoves);
+    result["trait_attacks"] = numbers(actionState.traitAttacks);
+    result["trait_choices"] = numbers(actionState.traitChoices);
+    result["trait_choice_kind"] = acting && !actionState.traitChoices.empty()
+        ? String(KindName(tactical::PetTraitCommand(acting->petTrait))) : Null();
+    const auto markOption = [&](Node& entry, Kind kind, int tech) {
+        if (acting && actionState.traitChoices.empty() && tactical::PetTraitOption(acting->petTrait, kind, tech))
+            entry["trait_option_key"] = Identity(86);
+    };
     auto actions = Array();
     for (const auto& [kind, name] : kActionKinds) {
         if (kind == Kind::Skill || kind == Kind::Item || kind == Kind::Pet) continue;
         auto entry = Object();
         entry["kind"] = String(name);
         entry["available"] = Boolean(ready && tactical::ActionAvailable(session, {kind}));
+        markOption(entry, kind, 0);
         actions.push_back(entry);
     }
-    const auto& actionState = control.synchronized && commandBattle.latest ? *commandBattle.latest : state;
-    if (const auto* actor = tactical::FindUnit(actionState, actionState.active)) {
+    if (const auto* actor = acting) {
         for (const auto& skill : actor->skills) {
             auto entry = Object();
             entry["kind"] = String("skill");
@@ -1124,6 +1174,7 @@ Node TacticalBattle(session::ClientSession& session)
             entry["cp"] = (forecast ? forecast->cpKnown : skill.cpKnown) ? Integer(forecast ? forecast->cp : skill.cp) : Null();
             if (forecast) entry["timing"] = Timing(forecast->timing);
             entry["available"] = Boolean(ready && tactical::ActionAvailable(session, {Kind::Skill, skill.tech}));
+            markOption(entry, Kind::Skill, skill.tech);
             actions.push_back(entry);
         }
     }
@@ -1273,7 +1324,8 @@ Node BattleAction(session::ClientSession& session, const Node& arguments)
     if (kind == Kind::Item || kind == Kind::Pet) {
         if (key == 0 || (kind == Kind::Item && (tech < 8 || tech > 27))
             || (kind == Kind::Pet && (!techArg || (tech > 4 && tech != 255)))) throw InvalidArgument{};
-    } else if (keyArg || (kind == Kind::Skill ? !techArg : tech != 0)) {
+    } else if ((keyArg && (key != 86 || (kind != Kind::Attack && kind != Kind::Skill)))
+        || (kind == Kind::Skill ? !techArg : tech != 0)) {
         throw InvalidArgument{};
     }
 
@@ -1281,6 +1333,11 @@ Node BattleAction(session::ClientSession& session, const Node& arguments)
     auto* source = tactical::CommandSession(session);
     if (!source) return Failure("BATTLE_NOT_READY", "当前战棋画面尚未开放该回合的指令。");
     const auto& latest = *source->Tactical().latest;
+    if (keyArg && (kind == Kind::Attack || kind == Kind::Skill)) {
+        const auto* actor = tactical::FindUnit(latest, latest.active);
+        if (!actor || !latest.traitChoices.empty() || !tactical::PetTraitOption(actor->petTrait, kind, tech))
+            throw InvalidArgument{};
+    }
     const auto control = TacticalControlProjection(tactical::ResolveControl(session));
     if (!tactical::SubmitControlAction(session, {kind, tech, key, latest.bagPage.value_or(-1)}, target)) {
         return Failure("ACTION_UNAVAILABLE", "原战棋界面未接受该动作或目标。");

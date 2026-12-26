@@ -888,6 +888,7 @@ struct ShopWindowRuntimeState {
     std::array<std::uint64_t, 2> pressedTicks {}; // G08：加减各自计时。
     std::int32_t itemCount = 0; // 原0xCB1E10，普通/晶石商店共用，独立于回复商品数。
     std::int32_t imageNo = 0; // 原0xD2DAD0，外观入口也写入。
+    std::int32_t virtualBalance = -1; // 材料兑换窗口的服务器余额，普通兑换仍按背包计数。
     std::int32_t currencyItemId = 0; // 原0xD2D608，数值而非地址。
     detail::WindowShopDetail detail {}; // 原0xCC3210，提示及晶石窗口也借用。
     std::uint16_t priceTail = 0; // 原0xD67420，第五行价格尾两字节，宠物候选-1读取。

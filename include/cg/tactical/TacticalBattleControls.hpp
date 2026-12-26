@@ -114,6 +114,8 @@ struct ControlsState {
     int statusScroll = 0;
     int inspectCell = -1;
     ControlBounds returnToController;
+    ControlBounds swapConsent;
+    ControlBounds skipPetTrait;
     bool timelineExpanded = false;
     int gamepadTimelineRow = -1; // 0 是当前行动，后续按 AT 顺序排列。
     int gamepadEnemy = -1;

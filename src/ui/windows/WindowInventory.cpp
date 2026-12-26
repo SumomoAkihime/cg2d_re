@@ -3,7 +3,8 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
-#include "cg/tactical/Arcane.hpp"
+#include "cg/tactical/ArcaneEquipment.hpp"
+#include "cg/tactical/ArcaneVariants.hpp"
 #include "cg/render/PngImage.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowComponentHost.hpp"
@@ -157,7 +158,7 @@ static std::int32_t WindowInventory_SwitchBagPage(WindowInstance& callbackWindow
             }
             return 0;
         }
-        if (window->id != WindowId_Bank && WindowDrag_ReadSourceIndex(*callbackWindow.ownerSession) >= 0 && page != currentPage) {
+        if (window->id != WindowId_Bank && WindowDrag_ReadKind(session)==2 && WindowDrag_ReadSourceIndex(session) >= 0 && page != currentPage) {
             if ((state & MouseFlag_Dragging) != 0) {
                 cg::text::FormatTo(uiFrame.hoverText, L"移动到背包{}", page + 1);
                 const std::int32_t left = window->x + element.x;
@@ -917,6 +918,27 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
     if (state != 0) {
         inventory.normalSelector.value3FC = 0;
     }
+    auto& session=*callbackWindow.ownerSession;
+    if ((events & (MouseFlag_Dragging | MouseFlag_DragFinish)) && WindowDrag_ReadKind(session)==arcane::socketDragKind) {
+        const bool finish=(events & MouseFlag_DragFinish)!=0;
+        const int x=finish?WindowDrag_ReadX(session):uiFrame.mouse.state->mouseX;
+        const int y=finish?WindowDrag_ReadY(session):uiFrame.mouse.state->mouseY;
+        const int socket=WindowDrag_ReadSourceIndex(session);
+        auto& arcaneState=session.TacticalProtocol().arcane;
+        const int page=uiFrame.native.business.bagCurrentPage;
+        if(const auto* element=callbackWindow.FindElementById(elementId);
+           element && !callbackWindow.scriptHidden && !(callbackWindow.state&0x8000u) &&
+           inventory.selectedItem<0 && arcane::sameSocketSource(arcaneState,socket,page)) {
+            const int dx=x-callbackWindow.x-element->x-15,dy=y-callbackWindow.y-element->y-48;
+            if(const int visible=arcane::bagDropSlot(dx,dy);visible>=8) {
+                const bool empty=!occupancy[visible] && !session.WorldScene().playerItems[visible].used;
+                uiFrame.hoverText=empty?L"松开卸下，自动放入背包空格":L"请拖到背包空格";
+                if(finish && empty)(void)arcane::Unequip(session,socket);
+            }
+        }
+        if(finish)WindowDrag_Reset(session);
+        events=0;consumed=1;
+    }
     if ((events & (MouseFlag_Dragging | MouseFlag_DragFinish)) != 0 && WindowDrag_ReadKind(*callbackWindow.ownerSession) != 2) {
         events &= static_cast<std::uint8_t>(~(MouseFlag_Dragging | MouseFlag_DragFinish));
         consumed = 1;
@@ -982,7 +1004,12 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
         && (platform::ReadSessionMouseEdgeButtons(*callbackWindow.ownerSession) & platform::LegacyMouseEdge_LDblClick) != 0) {
         if (WindowDrag_ReadFocusWindowId(*callbackWindow.ownerSession) == 14 || WindowDrag_ReadFocusWindowId(*callbackWindow.ownerSession) == 0) {
             const auto& item = callbackWindow.ownerSession->WorldScene().playerItems[hovered + 8];
-            if (item.used != 0 && (item.canUseInField & 1u) != 0) {
+            if (item.used && item.itemType==240 && arcane::CanOperate(session)) {
+                // 不走普通物品的使用回调。先结束第一次单击产生的指针持有。
+                WindowDrag_ResetMouse(session);
+                session.TacticalProtocol().arcane.drag.reset();
+                (void)arcane::QuickEquip(session,hovered+8);
+            } else if (item.used != 0 && (item.canUseInField & 1u) != 0) {
                 if (item.imageNo == 26569) {
                     WindowInstance* const window = currentWindow;
                     inventory.selectionMode = 1;
@@ -1104,6 +1131,9 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
                 if (crystal && (!crystal->durability || !crystal->enabled)) {
                     render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
                         3,12,7,crystal->enabled ? L"破损" : L"暂停",0);
+                } else if (arcane::FindQuestVariant(item.itemId)) {
+                    render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
+                        3,12,4,L"异",0);
                 }
             }
             const std::int32_t count = item.count;

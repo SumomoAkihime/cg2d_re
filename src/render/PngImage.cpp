@@ -9,6 +9,7 @@
 #include "cg/render/GraphicDxCache.hpp"
 #include "cg/render/Palette.hpp"
 #include "cg/world/PlayerItemRecord.hpp"
+#include "cg/tactical/ArcaneVariants.hpp"
 
 #include <Windows.h>
 #include <wincodec.h>
@@ -31,6 +32,8 @@
 namespace cg::render {
 std::int32_t DrawArcaneCrystalIcon(std::int32_t itemTemplate, std::int32_t x, std::int32_t y,
     std::int32_t size, std::uint8_t layer, std::uint32_t color, bool smooth) {
+    // 任务变异沿用原型的主属性和物品等级，背包、拖动和晶孔使用同一图档。
+    if (const auto* variant = arcane::FindQuestVariant(itemTemplate)) itemTemplate = variant->prototype;
     // 物品模板、七属性索引、图档档位。1/2级、3/4级、5级分别用0/1/2行。
     static constexpr std::array<std::array<int, 3>, 107> schools{{
         {20213000, 0, 0},

@@ -233,7 +233,7 @@ Recipe Fallback(int tech, int duration, int impact, int second = 0)
     const bool ally = tech == kRallyOrderTech || tech == kMarchOrderTech || tech == kOathGuardTech
         || tech == kSmokeVeilTech || tech == kQuickPrayerTech || tech == kLanceWallTech
         || tech == kHomeHymnTech || tech == kLeafWardTech || tech == kDualFormTech
-        || tech == kReturnOriginTech || tech == kEarlyWarningTech;
+        || tech == kReturnOriginTech || tech == kEarlyWarningTech || tech == kSacredSwapTech;
     const auto pose = tech == kArrowRainTech || tech == kPinArrowTech || tech == kFatalKnifeTech ? Pose::Shoot
         : tech == kQuickPrayerTech || tech == kShadowBindTech || tech == kHomeHymnTech
             || tech == kLeafWardTech || tech == kNeutralOrbTech || tech == kResonanceTech
@@ -284,7 +284,9 @@ constexpr std::array jobFiles {
     JobFile{kDualFormTech, 540, 1100, L"dual-form.json"},
     JobFile{kReturnOriginTech, 760, 1430, L"return-origin.json"},
     JobFile{kInsightTech, 450, 940, L"insight.json"},
-    JobFile{kEarlyWarningTech, 520, 1100, L"early-warning.json"}
+    JobFile{kEarlyWarningTech, 520, 1100, L"early-warning.json"},
+    JobFile{kSacredSwapTech, 450, 960, L"sacred-swap.json"},
+    JobFile{kRadiantVerdictTech, 730, 1500, L"radiant-verdict.json"}
 };
 
 const Recipe& RegisteredJob(int tech)
@@ -324,7 +326,7 @@ const Recipe* Find(int id)
 
 const Recipe& FindJob(int tech, bool followup)
 {
-    if (tech >= kPinArrowTech && tech <= kEarlyWarningTech) return RegisteredJob(tech);
+    if (tech >= kPinArrowTech && tech <= kRadiantVerdictTech) return RegisteredJob(tech);
     // 实战表与教官演练编号隔离。资源缺失时仍保留逐段时间、真实受体与结束点。
     static const auto duet = Load(5, L"gale-duet.json");
     static const auto rally = Load(6, L"rally-order.json");

@@ -27,6 +27,7 @@ void InitializeWorldObjectStorage(session::ClientSession& session)
 // 原函数：0x00446610。
 void DetachWorldObjectActions_446610(session::ClientSession& session)
 {
+    DetachPartyMapActions_51B0F0(session);
     for (auto& record : (*session.WorldScene().objects)) {
         if (record.used != 0) {
             record.action = nullptr;
@@ -135,6 +136,7 @@ std::uint32_t MapWorldObjectTypeToCategory_446210(const std::int32_t type)
 // 原函数：0x00446470。
 void ResetWorldObjectTable_446470(session::ClientSession& session)
 {
+    DetachPartyMapActions_51B0F0(session);
     session.WorldScene().objectUsedCount = 0;
     session.WorldScene().objectUpperBound = 0;
     session.WorldScene().objectFreeCursor = 0;
@@ -154,6 +156,7 @@ void ResetWorldObjectTable_446470(session::ClientSession& session)
 // 原函数：0x004464D0。
 void __cdecl ClearWorldObjectsAndActions_4464D0(session::ClientSession& session)
 {
+    DetachPartyMapActions_51B0F0(session);
     session.WorldScene().objectUsedCount = 0;
     session.WorldScene().objectUpperBound = 0;
     session.WorldScene().objectFreeCursor = 0;
@@ -291,6 +294,10 @@ void RemoveWorldObject_4462E0(session::ClientSession& session, const std::int32_
     auto& record = (*session.WorldScene().objects)[static_cast<std::size_t>(index)];
     cg::yobi::YobiAction* const action = record.action;
     if (action != nullptr) {
+        // 队伍槽只借用地图动作。单个对象先消失时，不能等下一条队伍消息才解绑。
+        for (auto& slot : session.WorldScene().petMapSlots) {
+            if (slot.action == action) slot.action = nullptr;
+        }
         cg::yobi::ClearMapActorAttachments(action);
         cg::yobi::MarkDeath(record.action);
         record.action = nullptr;

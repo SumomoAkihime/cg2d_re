@@ -34,11 +34,12 @@ void ReadTacticalTerrain(session::ClientSession& session, const Ground& ground, 
 {
     sample = {};
     const auto& map = session.WorldScene().map;
-    if (map.resourceMode == 1 || ground.mapType != 0 || map.mapId != 0
+    // 世界地图的 mapId 对应战场类别，floor 才是楼层。随机迷宫按当前会话的实例键隔离。
+    if (map.resourceMode == 1 || ground.mapType != static_cast<int>(map.mapId)
         || ground.mapId != map.floor) {
         return;
     }
-    const auto path = world::FormatMapDataPath_468520(0, map.cachePathKey, ground.mapId);
+    const auto path = world::FormatMapDataPath_468520(ground.mapType, map.cachePathKey, ground.mapId);
     const std::unique_ptr<std::FILE, decltype(&std::fclose)> file(_wfopen(path.c_str(), L"rb"), &std::fclose);
     if (!file) {
         return;
@@ -66,16 +67,21 @@ void ReadTacticalTerrain(session::ClientSession& session, const Ground& ground, 
     const int bottom = std::min(height, ground.originY + first + size);
     const std::array planes {sample.tiles.data(), sample.objects.data(), sample.attributes.data()};
     const auto cells = static_cast<std::int64_t>(width) * height;
+    if (::_fseeki64(file.get(), 0, SEEK_END) != 0 || ::_ftelli64(file.get()) < 20 + 6 * cells) return;
     for (std::size_t plane = 0; plane < planes.size(); ++plane) {
         for (int row = top; row < bottom; ++row) {
             const auto position = static_cast<std::int64_t>(plane) * cells
                 + static_cast<std::int64_t>(row) * width + left;
             if (::_fseeki64(file.get(), 20 + 2 * position, SEEK_SET) != 0) {
-                continue;
+                sample = {};
+                return;
             }
             const int offset = (row - ground.originY - first) * size + left - ground.originX - first;
-            static_cast<void>(std::fread(planes[plane] + offset, sizeof(std::uint16_t),
-                static_cast<std::size_t>(right - left), file.get()));
+            const auto count = static_cast<std::size_t>(right - left);
+            if (std::fread(planes[plane] + offset, sizeof(std::uint16_t), count, file.get()) != count) {
+                sample = {};
+                return;
+            }
         }
     }
 }

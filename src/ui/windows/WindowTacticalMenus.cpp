@@ -525,7 +525,7 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
         case tactical::kGaleSlashTech:
             return L"持剑。可先接近，连续两击，各造成 55% 物理伤害。首击击倒则结束。造成伤害后，出手位置相邻的其他友军中，生命比例最低者移动 +1 格，持续 1 次行动。";
         case tactical::kBladeStormTech:
-            return L"持剑。可先接近，蓄力锁定敌人，释放时不追身。主目标受到 135%、周围敌人受到 95% 物理伤害。命中后，出手位置相邻的其他友军回避 +10 点，持续 1 次行动。";
+            return L"持剑。原地蓄力后接近敌人，追不上时改选可达敌人。主目标受到 135%、周围敌人受到 95% 物理伤害。命中后，出手位置相邻的其他友军回避 +10 点，持续 1 次行动。";
         case tactical::kArrowRainTech:
             return L"持弓。原地蓄力，锁定地点。落箭时对圈内敌人造成物理伤害，亮色内圈 115%，外圈 90%。跨越两圈的敌人按内圈计算一次。";
         case tactical::kRallyOrderTech:
@@ -539,7 +539,7 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
         case tactical::kArmorBreakTech:
             return L"持斧，可先接近。造成 95% 物理伤害，命中后基础 85% 概率使对方防御降低 15%，持续 2 次行动。本击不享受此次降防。";
         case tactical::kMountainCleaverTech:
-            return L"持斧，可先接近。锁定敌人蓄力，释放时不再追身。造成 135% 物理伤害；实际受击者已处于降防状态时提高到 150%，不消耗降防效果。";
+            return L"持斧。原地蓄力后接近敌人，追不上时改选可达敌人。造成 135% 物理伤害；实际受击者已处于降防状态时提高到 150%，不消耗降防效果。";
         case tactical::kMountainPalmTech:
             return L"空手，可先接近。造成 90% 物理伤害，造成实际伤害后将原目标击退 1 格。受阻、免疫或被代挡时不击退，不造成碰撞伤害。";
         case tactical::kSmokeVeilTech:
@@ -578,6 +578,10 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
             return L"主动解除当前姿态。散攻姿使其他友军攻击 +12%，散守姿使其防御 +15%，各持续 2 次行动。圈内须有其他存活友军，自身不受益。";
         case tactical::kInsightTech:
             return L"向全队揭示目标最怕的属性，并列时全部显示，四系持平时显示中性。另有基础 90% 概率降低闪避 10 点。均持续目标 2 次行动，抵抗降闪不影响洞察。";
+        case tactical::kSacredSwapTech:
+            return L"原地与友军交换位置，射程等于当前移动力。双方须可移动且路径畅通。其他玩家须允许换位。固定落区不变，锁人攻击仍跟随原目标。";
+        case tactical::kRadiantVerdictTech:
+            return L"剑或枪造成95%物理伤害。按实伤40%回复出手格3格内生命比例最低的其他友军，最多为其最大生命15%。未造成实伤时不回复。";
         case tactical::kEarlyWarningTech:
             return L"选择已公开固定落区的准备敌人。落区内存活友军（含自己）防御、魔防各 +20%，持续各自 1 次行动。不打断敌人，之后进入落区不补发。";
         default: break;
@@ -639,7 +643,10 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
             const auto prepare = skill->cast > 0 ? L"基础蓄力 " + std::to_wstring(skill->cast) + L" AT" : std::wstring(L"瞬发");
             append(prepare + L" / 基础再动 " + std::to_wstring(skill->recovery) + L" AT");
         } else {
-            append(L"基础咏唱 " + std::to_wstring(skill->cast) + L" AT / 基础恢复 " + std::to_wstring(skill->recovery) + L" AT");
+            const auto timing = skill->cast == 0 ? std::wstring(L"瞬发") :
+                (skill->prepare == tactical::Preparation::Physical ? L"基础准备 " : L"基础咏唱 ") +
+                std::to_wstring(skill->cast) + L" AT";
+            append(timing + L" / 基础恢复 " + std::to_wstring(skill->recovery) + L" AT");
         }
     } else if (row.choice.kind == tactical::Kind::Interrupt) {
         append(tactical::ActionScopeText(session, row.choice));

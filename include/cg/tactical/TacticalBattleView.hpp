@@ -285,6 +285,7 @@ struct ViewState {
     std::uint64_t tick = 0;
     std::uint64_t stageStart = 0;
     std::uint64_t nextTerrainRead = 0;
+    int terrainReport = -1;
     std::uint64_t turnSequence = 0;
     ViewPoint camera, cameraGoal, edgeDirection;
     ViewPoint gamepadPan{};

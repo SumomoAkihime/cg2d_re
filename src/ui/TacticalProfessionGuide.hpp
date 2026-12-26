@@ -136,6 +136,7 @@ inline void DrawTabs(const WindowInstance& window, bool profession, int hovered,
 inline std::wstring_view Weapon(int weapon)
 {
     switch (weapon) {
+    case -3: return L"剑或枪";
     case -2: return L"空手";
     case  0: return L"持剑";
     case  1: return L"持斧";
@@ -150,6 +151,7 @@ inline std::wstring Target(const tactical::ProfessionGuideEntry& entry)
 {
     if (entry.tech == tactical::kInterruptGuideTech) return L"普攻距离";
     if (tactical::IsSelfCenteredCraft(entry.tech)) return L"自身";
+    if (entry.tech == tactical::kSacredSwapTech) return std::format(L"移动力{}格", entry.range);
     if (entry.tech == tactical::kHomeHymnTech) return std::format(L"倒地友军{}格", entry.range);
     if (entry.span < 0) return L"八方向";
     const auto* aim = entry.aim == tactical::Aim::Enemy ? L"敌方" : entry.aim == tactical::Aim::Ground ? L"地点" : L"友方";
@@ -201,7 +203,8 @@ inline void DrawDetails(const WindowInstance& window, const tactical::Profession
         std::erase(target, L' ');
     Text(window, textLeft, first, requirement, 0, textRight, font);
     Right(window, textRight, first, target, 0, font);
-    const auto mode = !entry.tech ? (unlocked ? L"自动生效" : L"解锁后生效") : entry.move ? L"可先接近" : L"原地施放";
+    const auto mode = !entry.tech ? (unlocked ? L"自动生效" : L"解锁后生效") :
+        entry.move ? (entry.cast ? L"蓄力后接近" : L"可先接近") : L"原地施放";
     Text(window, textLeft, second, mode, brown, textRight, font);
     if (entry.tech) {
         const auto cast = entry.cast ? std::format(L"蓄力 {}", entry.cast) : std::wstring(L"瞬发");

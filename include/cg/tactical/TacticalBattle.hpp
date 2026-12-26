@@ -90,7 +90,9 @@ inline constexpr int kDualFormTech = 97025;
 inline constexpr int kReturnOriginTech = 97026;
 inline constexpr int kInsightTech = 97027;
 inline constexpr int kEarlyWarningTech = 97028;
-inline constexpr bool IsJobCraftTech(int tech) { return tech >= kGaleSlashTech && tech <= kEarlyWarningTech; }
+inline constexpr int kSacredSwapTech = 97029;
+inline constexpr int kRadiantVerdictTech = 97030;
+inline constexpr bool IsJobCraftTech(int tech) { return tech >= kGaleSlashTech && tech <= kRadiantVerdictTech; }
 inline constexpr bool IsSecondJobCraftTech(int tech) { return tech >= kPinArrowTech && tech <= kShadowBindTech; }
 inline constexpr bool IsThirdJobCraftTech(int tech) { return tech >= kLanceWallTech && tech <= kNeutralOrbTech; }
 inline constexpr bool IsFourthJobCraftTech(int tech) { return tech >= kResonanceTech && tech <= kEarlyWarningTech; }
@@ -131,6 +133,8 @@ inline constexpr std::wstring_view JobCraftName(int tech)
     case kReturnOriginTech: return L"返璞归真";
     case kInsightTech: return L"洞察破绽";
     case kEarlyWarningTech: return L"抢先示警";
+    case kSacredSwapTech: return L"圣援换位";
+    case kRadiantVerdictTech: return L"辉光裁决";
     default: return {};
     }
 }
@@ -158,6 +162,7 @@ inline constexpr int kProfessionCraftCapability2 = 49;
 inline constexpr int kProfessionCraftCapability3 = 50;
 inline constexpr int kProfessionCraftCapability4 = 51;
 inline constexpr int kMercenaryCapability = 52;
+inline constexpr int kKnightCapability = 53;
 inline constexpr std::size_t kAilmentResistanceCount = 8;
 inline constexpr std::size_t kInstantDeathResistance = kAilmentResistanceCount;
 inline constexpr std::size_t kAttributeDownResistance = kAilmentResistanceCount + 1;
@@ -241,6 +246,7 @@ struct Skill {
     bool usesCp = false;
     bool eligible = true;
     MagicSchool school = MagicSchool::Unknown;
+    bool melee = false;
 };
 
 struct Stance {
@@ -281,6 +287,7 @@ struct Unit {
     bool pushImmune = false;
     bool defending = false;
     bool escaped = false;
+    bool swapConsent = false, swapTarget = false;
     bool copied = false;
     std::optional<Stance> stance;
     unsigned protection = 0;
@@ -307,6 +314,9 @@ struct Unit {
     int lanceCharges = 0; // 非零表示枪阵，所有受护者共享骑士的剩余次数。
     int dualForm = 0, formTurns = 0; // 两仪化身：1 攻、2 守，按自身行动计时。
     int insightTurns = 0, affinityMask = 0; // 洞察公开的优势系，低位起依次为地水火风，全平为 15。
+    bool melee = false;
+    int petTrait = 0; // 仅服务端确认的出战宠原型，缺省无天性。
+    int petShield = 0; // 服务端确认的天性护盾，主人及队友也可能获得。
 };
 
 std::bitset<kBoardCells> Footprint(int cell, int size);
@@ -340,6 +350,7 @@ inline bool SelectableSkillRecipient(int command, const Unit& actor, const Unit&
         || command == JobCraftCommand(kLanceWallTech) || command == JobCraftCommand(kDualFormTech)
         || command == JobCraftCommand(kReturnOriginTech))
         return actor.id == recipient.id;
+    if (command == JobCraftCommand(kSacredSwapTech)) return actor.id != recipient.id && recipient.swapTarget;
     return ((command != kGuardCommand && command != JobCraftCommand(kOathGuardTech)) || actor.id != recipient.id)
         && (command != kCopyCommand || CopyCharacter(recipient));
 }
@@ -534,6 +545,9 @@ struct Ground {
     int mapId = 0;
     int originX = 0;
     int originY = 0;
+    int arena = 0; // 0 原景，1 加宽走廊，2 侧路厅
+    int theme = 0;
+    bool passAllies = false;
 };
 
 struct ItemOption {
@@ -633,7 +647,14 @@ struct Snapshot {
     bool professionCrafts3 = false;
     bool professionCrafts4 = false;
     bool mercenaryActors = false;
+    bool knightCrafts = false;
     std::array<int, kBattleSlots> resonancePreview{}; // 本轮可选主目标的预测系别，0 表示不可选。
+    int openingSteps = 0;
+    bool strikePass = false;
+    std::vector<int> traitChoices;
+    bool traitPaths=false;
+    std::vector<int> traitMoves,traitAttacks;
+    std::vector<int> traitEvents;  // 此次修订实际触发的天性原型。
 };
 
 inline bool JobCraftEnabled(const Snapshot& state, int tech)
@@ -641,7 +662,8 @@ inline bool JobCraftEnabled(const Snapshot& state, int tech)
     return IsJobCraftTech(tech) && state.professionCrafts
         && (tech < kPinArrowTech || state.professionCrafts2)
         && (tech < kLanceWallTech || state.professionCrafts3)
-        && (tech < kResonanceTech || state.professionCrafts4);
+        && (tech < kResonanceTech || state.professionCrafts4)
+        && (tech < kSacredSwapTech || state.knightCrafts);
 }
 
 inline std::uint64_t AtBonusCursor(const Snapshot& snapshot)
@@ -708,6 +730,11 @@ struct BattleSession {
     std::array<int, 2> magicSchool{-1, -1};
     std::array<std::array<int, 7>, 2> magicSkillScroll{};
     std::wstring feedback;
+    std::uint64_t traitNoticeLease = 0, traitNoticeRevision = 0, traitNoticeUntil = 0;
+    std::wstring traitNotice;
+    // 当前波最近的触发记录。一次轮询可能跨过多个敌方行动。
+    struct TraitRecord { std::uint64_t revision; std::vector<int> events; };
+    std::deque<TraitRecord> traitHistory;
     bool announced = false;
     bool submitted = false;
     std::optional<SubmittedAction> pendingSubmission; // 只在实际发送会话跟踪请求与拒绝回复。
@@ -729,5 +756,6 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target = 
     std::uint64_t key = 0);
 bool SelectTacticalBagPage(session::ClientSession& presentation, int page);
 void RequestSync(session::ClientSession& session);
+void ToggleSwapConsent(session::ClientSession& session);
 
 } // namespace cg::tactical

@@ -67,6 +67,7 @@ constexpr int kCleanseParticleGraphic = 110011;
 constexpr int kReviveParticleGraphic = 110060;
 constexpr int kReversalStateGraphic = 110152;
 constexpr int kCastingStatusGraphic = 210100;
+constexpr int kPhysicalReadyGraphic = 210103; // v999 紫色双环，和法术的蓝色咏唱分开。
 constexpr float kCastingStatusScale = 0.75f;
 constexpr int kBattleCenterCell = kBoardCells / 2;
 constexpr int kPoisonStrikeMainSkill = 1003;
@@ -2640,6 +2641,7 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
     const bool ground = volley || action.tech == kShadowBindTech || piercing;
     if (ground && BoardCell(action.cell)) play.targetCell = action.cell;
     if (IsSelfCenteredCraft(action.tech)) play.targetCell = play.endCell;
+    if (action.tech == kSacredSwapTech) play.targetCell = UnitCell(before,action.target);
     if (!BoardCell(play.targetCell)) return;
     const bool followup = action.tech == kGaleSlashTech && std::ranges::any_of(action.contacts,
         [](const Contact& c) { return !c.counter && c.craftStep == 2; });
@@ -2778,7 +2780,8 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
         track.targets.push_back(track.aim);
     }
     if (!track.allies.empty() && track.supportAt < 0) {
-        const int at = action.tech == kGaleSlashTech ? 980 : action.tech == kBladeStormTech ? 2770 : recipe.impact;
+        const int at = action.tech == kGaleSlashTech ? 980 : action.tech == kBladeStormTech ? 2770 :
+            action.tech == kRadiantVerdictTech ? craft::kSoulDrainAt : recipe.impact;
         track.supportAt = craft::CueTime(track, std::min(recipe.duration, at), play.rate);
     }
     for (const auto& sound : recipe.sounds) {
@@ -2789,7 +2792,7 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
             : sound.anchor == craft::Anchor::Second ? secondCell
             : sound.anchor == craft::Anchor::Allies && BoardCell(track.revivalCell) ? track.revivalCell
             : sound.anchor == craft::Anchor::Allies && action.tech == kSoulReturnTech ? play.endCell
-            : sound.anchor == craft::Anchor::Allies && IsFourthJobCraftTech(action.tech) && !action.craftAllies.empty()
+            : sound.anchor == craft::Anchor::Allies && (IsFourthJobCraftTech(action.tech) || action.tech == kRadiantVerdictTech) && !action.craftAllies.empty()
                 ? cellOf(action.craftAllies.front())
             : source ? play.endCell : firstCell;
         play.sounds.push_back({sound.id, cell, craft::CueTime(track, sound.at, play.rate)});
@@ -3033,8 +3036,11 @@ void ApplyVisual(ViewState& view, Snapshot snapshot, std::uint64_t now)
     if (snapshot.ground) {
         const auto& next = *snapshot.ground;
         if (!view.ground || next.mapType != view.ground->mapType || next.mapId != view.ground->mapId
-            || next.originX != view.ground->originX || next.originY != view.ground->originY) {
+            || next.originX != view.ground->originX || next.originY != view.ground->originY
+            || next.arena != view.ground->arena || next.theme != view.ground->theme
+            || next.passAllies != view.ground->passAllies || view.visual.lease != snapshot.lease) {
             view.ground = next;
+            view.terrainReport = -1;
             view.nextTerrainRead = 0;
         }
     }
@@ -4733,6 +4739,71 @@ void PrepareFloorUnderlay(TerrainSample& sample)
     }
 }
 
+// 只补战场画面，绝不写回探索缓存。替代场地不保留旧墙、出口和可交互物件。
+void PrepareBattleGround(ViewState& view)
+{
+    auto& sample = view.terrain;
+    const auto& ground = *view.ground;
+    const auto usable = [](std::uint16_t tile) {
+        const auto* info = TerrainGraphic(tile);
+        return info && info->w > 0 && info->h > 0;
+    };
+    std::uint16_t base = static_cast<std::uint16_t>(ground.theme);
+    if (!usable(base)) base = 0;
+    int valid = 0, missing = 0, nearest = kBoardCells;
+    for (int cell = 0; cell < kBoardCells; ++cell) {
+        const int x = cell % kBoardWidth, y = cell / kBoardWidth;
+        const int i = TerrainIndex(x, y);
+        if (!sample.attributes[i]) continue;
+        const auto tile = sample.floorUnderlay[i] ? sample.floorUnderlay[i] : sample.tiles[i];
+        if (!usable(tile)) { ++missing; continue; }
+        ++valid;
+        const int distance = std::abs(x - kBoardWidth / 2) + std::abs(y - kBoardWidth / 2);
+        if (distance < nearest && !view.visual.blocked.test(cell) && !sample.objects[i]
+            && (!base || nearest < kBoardCells)) {
+            nearest = distance;
+            base = tile;
+        }
+    }
+    if (!base) base = ground.mapType == 1 ? 7623 : 1003;
+    if (!usable(base)) base = 0;
+    const bool arena = ground.arena != 0;
+    if (arena) sample = {};
+    // 战场外沿用暗化地面延展背景，绝不从模板推导世界地图或复制交互对象。
+    if (base && (arena || ground.mapType == 1)) {
+        constexpr int size = TerrainSample::size;
+        for (int i = 0; i < size * size; ++i) {
+            const int x = i % size + TerrainSample::first, y = i / size + TerrainSample::first;
+            if (!BoardXY(x, y) && !sample.attributes[i]) {
+                sample.tiles[i] = base;
+                sample.attributes[i] = 1;
+                sample.objects[i] = 0;
+            }
+        }
+    }
+    const std::uint16_t rock = usable(17955) ? 17955 : 0;
+    for (int cell = 0; cell < kBoardCells; ++cell) {
+        const int x = cell % kBoardWidth, y = cell / kBoardWidth;
+        const int i = TerrainIndex(x, y);
+        const bool wall = view.visual.blocked.test(cell);
+        if (!sample.attributes[i]) {
+            sample.attributes[i] = 1;
+            sample.tiles[i] = base;
+            sample.objects[i] = wall && (arena || ground.mapType == 1) ? rock : 0;
+        } else if (!usable(sample.floorUnderlay[i] ? sample.floorUnderlay[i] : sample.tiles[i])) {
+            sample.floorUnderlay[i] = base;
+        }
+    }
+    const int report = ground.arena * 1000000 + valid * 1000 + missing;
+    if (report != view.terrainReport) {
+        const auto& state = view.visual;
+        RecordActionLatency(arena ? "terrain-arena" : valid == 0 ? "terrain-fallback" :
+            valid < kBoardCells ? "terrain-partial" : "terrain-full",
+            state.lease, state.sequence, state.revision, -1, report);
+        view.terrainReport = report;
+    }
+}
+
 void DrawFloor(const ViewState& view, const Viewport& board, const Viewport& fullClient)
 {
     static_cast<void>(render::DrawRectangle(static_cast<std::int16_t>(fullClient.left),
@@ -5119,7 +5190,8 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         ShapeStyle(CanvasShapeType::Path, 0x38963f20u),
         ShapeStyle(CanvasShapeType::Path, 0x383c70aau),
         ShapeStyle(CanvasShapeType::Path, 0x86cf302fu),
-        ShapeStyle(CanvasShapeType::Path, 0xbaffdb79u)};
+        ShapeStyle(CanvasShapeType::Path, 0xbaffdb79u),
+        ShapeStyle(CanvasShapeType::Path, 0x8a29242au)};
     const bool resonance = interactive && highlight.resonanceElement >= 1 && highlight.resonanceElement <= 4;
     const auto aimHue = resonance ? craft::kElementHue[highlight.resonanceElement]
         : highlight.friendly ? 0xffb5e5ffu : 0xffffdf71u;
@@ -5268,6 +5340,8 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
                 AddLine(lines, marker[i], marker[(i + 1) % marker.size()], hue, 2);
             }
         }
+        if (blocked && (!covered.test(cell) || (view.ground && view.ground->arena)))
+            AddDiamond(fills[8], p, halfW, halfH);
         if (footprintOwners[cell] >= 0) AddDiamond(fills[0], p, halfW - 1.0f, halfH - 1.0f);
         if (interactive && highlight.movement.test(cell)) {
             AddDiamond(fills[1], p, halfW - 1.0f, halfH - 1.0f);
@@ -5303,8 +5377,20 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         const auto* actor = FindUnit(shown, shown.active);
         const auto offset = actor ? UnitCenterOffset(actor->size) : ViewPoint{};
         for (std::size_t i = 1; i < highlight.path.size(); ++i) {
-            AddLine(lines, ScreenPoint(view, board, CellPoint(highlight.path[i - 1]) + offset),
-                ScreenPoint(view, board, CellPoint(highlight.path[i]) + offset), 0xffa5e3ffu, 2);
+            const auto from = ScreenPoint(view, board, CellPoint(highlight.path[i - 1]) + offset);
+            const auto to = ScreenPoint(view, board, CellPoint(highlight.path[i]) + offset);
+            AddLine(lines, from, to, 0xffa5e3ffu, 2);
+            if (actor && (shown.strikePass || (shown.ground && shown.ground->passAllies)) && i + 1 < highlight.path.size() &&
+                std::ranges::any_of(shown.units, [&](const Unit& ally) {
+                    return ally.enemy == actor->enemy && ally.id != actor->id && ally.size == 1 &&
+                        ally.cell == highlight.path[i] && EligibleRecipient(ally, false);
+                })) {
+                const auto tail = Between(from, to, 0.57f);
+                const auto tip = Between(from, to, 0.82f);
+                const float dx = (tip.y - tail.y) * 0.55f, dy = (tail.x - tip.x) * 0.55f;
+                AddLine(lines, {tail.x + dx, tail.y + dy}, tip, 0xffffdf71u, 2);
+                AddLine(lines, {tail.x - dx, tail.y - dy}, tip, 0xffffdf71u, 2);
+            }
         }
         if (!highlight.earlyWarning && BoardCell(highlight.areaCenter) && highlight.circleRadius >= 0.0f) {
             const auto p = ScreenCell(view, board, highlight.areaCenter);
@@ -5686,6 +5772,16 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
                 return defeat.unit == unit.id && elapsed >= defeat.hitAt;
             })) pose.point = CellPoint(play.endCell);
         }
+        if (const auto* swap = CurrentCraft(view); swap && swap->tech == kSacredSwapTech &&
+            (unit.id == swap->actor || unit.id == swap->target)) {
+            const bool knight = unit.id == swap->actor;
+            const auto from = knight ? swap->origin : swap->aim;
+            const auto to = knight ? swap->aim : swap->origin;
+            const auto progress = ScaleProgress(swap->time - 240, 420);
+            const float t = progress * progress * (3.0f - 2.0f * progress);
+            pose.point = from + (to - from) * t - UnitCenterOffset(unit.size);
+            pose.point.y -= (knight ? 18.0f : -12.0f) * (4.0f * t * (1.0f - t));
+        }
         if (const auto& steal = play.steal; steal && unit.id == action.unit && elapsed >= steal->start) {
             if (elapsed < steal->finish) {
                 const float out = ScaleProgress(elapsed - steal->start, steal->reach - steal->start);
@@ -5920,6 +6016,10 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
         }
         if (UsesCastPose(*cast)) {
             pose.castGraphic = CasterGraphic(*cast);
+        } else if (cast->prepare == Preparation::Physical && !cast->bossWarning
+            && (cast->command == 17 || cast->command == 34 || cast->command == 2500 ||
+                cast->tech == kBladeStormTech || cast->tech == kMountainCleaverTech || cast->tech == kArrowRainTech)) {
+            pose.castGraphic = kPhysicalReadyGraphic;
         }
     }
     if (state && state->hp > 0 && pose.pose == CharacterAnimation_Stand
@@ -6686,9 +6786,10 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
             }
         }
         if (actor.castGraphic > 0) {
-            const auto* animation = Animation(kCastingStatusGraphic, 0, CharacterAnimation_Stand, false);
+            const auto statusGraphic = actor.castGraphic == kPhysicalReadyGraphic ? kPhysicalReadyGraphic : kCastingStatusGraphic;
+            const auto* animation = Animation(statusGraphic, 0, CharacterAnimation_Stand, false);
             const auto sprite = animation
-                ? ResolvePoseSprite(animation, kCastingStatusGraphic, 0, actor.castElapsed, true, false, 0xffffffffu)
+                ? ResolvePoseSprite(animation, statusGraphic, 0, actor.castElapsed, true, false, 0xffffffffu)
                 : std::nullopt;
             if (sprite) {
                 DrawPoseSprite(board, at, kCastingStatusScale * view.zoom, 11, *sprite);
@@ -7404,6 +7505,7 @@ bool DrawTacticalBattle(session::ClientSession& session)
         && (!battle.ending || view.nextTerrainRead == 0)) {
         ReadTacticalTerrain(session, *view.ground, view.terrain);
         PrepareFloorUnderlay(view.terrain);
+        PrepareBattleGround(view);
         PrepareTerrainObjects(view.terrain);
         view.nextTerrainRead = now + 1500u;
     }

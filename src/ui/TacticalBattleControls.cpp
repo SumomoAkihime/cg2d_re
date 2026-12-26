@@ -1,4 +1,7 @@
 #include "cg/tactical/TacticalBattleControls.hpp"
+#include "cg/tactical/TacticalMovePaths.hpp"
+#include "cg/tactical/PetTraits.hpp"
+#include <windows.h>
 #include "cg/tactical/TacticalBattleView.hpp"
 #include "cg/tactical/GamepadSkillBindings.hpp"
 #include "cg/platform/GamepadInput.hpp"
@@ -223,6 +226,7 @@ struct Selection {
     bool revive = false;
     bool linkedStrike = false;
     int command = -1;
+    bool melee = false;
 };
 
 Selection ReadSelection(const Snapshot& state, const Unit& actor, ActionChoice choice)
@@ -246,8 +250,9 @@ Selection ReadSelection(const Snapshot& state, const Unit& actor, ActionChoice c
         result = {skill->aim, skill->recipients, skill->area, skill->range,
             skill->radius, skill->unlimitedRange, skill->move, skill->moveBonus,
             skill->command == 45 || skill->command == 60, TargetsFallenAlly(*skill), skill->command == kWattackCommand,
-            skill->command};
+            skill->command, skill->melee};
     } else {
+        result.melee = choice.kind == Kind::Attack && actor.melee;
         result.reach = choice.kind == Kind::Attack ? actor.range : 0;
         result.move = choice.kind == Kind::Move || choice.kind == Kind::Attack || choice.kind == Kind::Interrupt;
         result.aim = choice.kind == Kind::Move ? Aim::Ground : Aim::Enemy;
@@ -266,55 +271,25 @@ Selection ReadSelection(const Snapshot& state, const Unit& actor, ActionChoice c
     return result;
 }
 
-struct Paths {
-    std::array<int, kBoardCells> distance, previous;
-};
+using Paths = battle_movement::Paths<kBoardWidth>;
 
-Paths FindPaths(const Snapshot& state, const Unit& actor, int limit)
+Paths FindPaths(const Snapshot& state, const Unit& actor, int limit, bool allowPassage)
 {
     Paths paths;
-    paths.distance.fill(-1);
-    paths.previous.fill(-1);
     auto occupied = state.blocked;
+    std::bitset<kBoardCells> friendly, available;
+    const bool pass = allowPassage && actor.size == 1;
     for (const Unit& unit : state.units) {
-        if (unit.id != actor.id && EligibleRecipient(unit, false)) occupied |= Footprint(unit);
+        if (unit.id == actor.id || !EligibleRecipient(unit, false)) continue;
+        occupied |= Footprint(unit);
+        if (pass && unit.size == 1 && unit.enemy == actor.enemy && !state.blocked.test(unit.cell))
+            friendly.set(unit.cell);
     }
-    const auto [startX, startY] = Grid(actor.cell);
-    if (!CanPlaceFootprint(startX, startY, actor.size, occupied)) return paths;
-    paths.distance[actor.cell] = 0;
-    if (limit <= 0) return paths;
-
-    std::bitset<kBoardCells> traversable;
     for (int cell = 0; cell < kBoardCells; ++cell) {
         const auto [x, y] = Grid(cell);
-        traversable.set(cell, CanPlaceFootprint(x, y, actor.size, occupied));
+        available.set(cell, CanPlaceFootprint(x, y, actor.size, occupied));
     }
-    std::array<int, kBoardCells> queue {};
-    int tail = 1;
-    queue[0] = actor.cell;
-    for (int head = 0; head < tail; ++head) {
-        const int cell = queue[head];
-        const int cost = paths.distance[cell];
-        if (cost >= limit) {
-            continue;
-        }
-        const auto [x, y] = Grid(cell);
-        for (int ny = std::max(0, y - 1); ny <= std::min(kBoardWidth - 1, y + 1); ++ny) {
-            for (int nx = std::max(0, x - 1); nx <= std::min(kBoardWidth - 1, x + 1); ++nx) {
-                const int next = ny * kBoardWidth + nx;
-                if (paths.distance[next] != -1 || !traversable.test(next)) {
-                    continue;
-                }
-                if (nx != x && ny != y
-                    && (!traversable.test(y * kBoardWidth + nx) || !traversable.test(ny * kBoardWidth + x))) {
-                    continue;
-                }
-                paths.distance[next] = cost + 1;
-                paths.previous[next] = cell;
-                queue[tail++] = next;
-            }
-        }
-    }
+    paths.search(actor.cell, limit, available, friendly);
     return paths;
 }
 
@@ -368,8 +343,14 @@ void HighlightCraftSupport(Highlight& highlight, const Snapshot& state, const Un
     const Unit* lowest = nullptr;
     for (const auto& unit : state.units) {
         if (unit.id == actor.id || unit.enemy != actor.enemy || !EligibleRecipient(unit, false)
-            || FootprintDistance(highlight.originCell, actor.size, unit.cell, unit.size) != 1) continue;
-        if (tech == kBladeStormTech) {
+            || FootprintDistance(highlight.originCell, actor.size, unit.cell, unit.size) >
+                (tech == kRadiantVerdictTech ? 3 : 1)) continue;
+        if (tech == kRadiantVerdictTech) {
+            if (unit.hp <= 0 || unit.maxHp <= unit.hp) continue;
+            if (!lowest || std::tuple{std::int64_t{unit.hp} * lowest->maxHp, unit.hp - unit.maxHp, unit.id}
+                < std::tuple{std::int64_t{lowest->hp} * unit.maxHp, lowest->hp - lowest->maxHp, lowest->id})
+                lowest = &unit;
+        } else if (tech == kBladeStormTech) {
             highlight.craftSupport.set(unit.id);
         } else if (unit.maxHp > 0 && (!lowest ||
             std::tuple{std::int64_t{unit.hp} * lowest->maxHp, unit.hp, unit.id}
@@ -471,6 +452,31 @@ void HighlightBoomerang(Highlight& highlight, const Snapshot& state, const Unit&
 int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& actor, ActionChoice choice, int hover,
     int preferredUnit = -1)
 {
+    // 追加行动只使用服务端列出的格子或敌方战斗位，不套用普通移动力和开场突进。
+    const bool petPath=state.traitPaths && state.traitChoices.empty() &&
+        (choice.kind==Kind::Move || choice.kind==Kind::Attack);
+    if (petPath || !state.traitChoices.empty()) {
+        highlight.originCell = actor.cell;
+        highlight.ground = choice.kind == Kind::Move;
+        int selected = -1;
+        const auto& options=petPath ? (highlight.ground ? state.traitMoves : state.traitAttacks) : state.traitChoices;
+        for (int id : options) {
+            if (highlight.ground) {
+                highlight.movement.set(id);
+                if (hover == id) selected = id;
+            } else if (const auto* enemy = FindUnit(state, id)) {
+                const auto cells = Footprint(*enemy);
+                highlight.range |= cells;
+                highlight.affected |= cells;
+                if (ValidCell(hover) && cells.test(hover) && (preferredUnit < 0 || preferredUnit == id)) {
+                    highlight.targetUnit = selected = id;
+                    highlight.targetCells = cells;
+                }
+            }
+        }
+        if (selected >= 0) highlight.hoverCell = hover;
+        return selected;
+    }
     const Selection selection = ReadSelection(state, actor, choice);
     const bool moveOnly = choice.kind == Kind::Move;
     const bool centered = choice.kind == Kind::Skill && IsSelfCenteredCraft(choice.tech);
@@ -489,8 +495,9 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
         preferredUnit = actor.id;
     }
     const int limit = selection.move && (!selection.unlimited || Directional(selection.area))
-        ? state.movement + selection.moveBonus : 0;
-    const Paths paths = FindPaths(state, actor, limit);
+        ? state.movement + selection.moveBonus + (selection.melee ? state.openingSteps : 0) : 0;
+    const bool passage = moveOnly ? state.ground && state.ground->passAllies : selection.melee && state.strikePass;
+    const Paths paths = FindPaths(state, actor, limit, passage);
     highlight.originCell = actor.cell;
     highlight.friendly = warning || (!relief && selection.aim == Aim::Ally) || selection.recipients == Recipients::Ally
         || selection.recipients == Recipients::Self || selection.healing;
@@ -537,10 +544,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
         if (selectedUnit) highlight.targetCells = Footprint(*selectedUnit);
         else if (moveOnly) highlight.targetCells = Footprint(origin, actor.size);
         highlight.originCell = origin;
-        for (int cell = origin; cell >= 0; cell = paths.previous[cell]) {
-            highlight.path.push_back(cell);
-        }
-        std::ranges::reverse(highlight.path);
+        highlight.path = paths.path(origin);
         if (!moveOnly) {
             const int radius = highlight.ground ? selection.legacyRadius : 0;
             const int reach = selection.unlimited ? kBoardWidth - 1 : selection.reach;
@@ -550,7 +554,11 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
                 if (choice.tech == kArrowRainTech) {
                     const Area inner{.shape = Shape::Circle, .diameter = 3, .fromTemplate = true};
                     highlight.craftCore = highlight.area & TacticalAreaCells(inner, origin, aimed, reach);
-                } else if (choice.tech == kGaleSlashTech || choice.tech == kBladeStormTech) {
+                } else if (choice.tech == kSacredSwapTech && selectedUnit) {
+                    highlight.area |= Footprint(actor) | Footprint(*selectedUnit);
+                    highlight.craftSupport.set(actor.id);
+                    highlight.craftSupport.set(selectedUnit->id);
+                } else if (choice.tech == kGaleSlashTech || choice.tech == kBladeStormTech || choice.tech == kRadiantVerdictTech) {
                     HighlightCraftSupport(highlight, state, actor, choice.tech);
                 } else if (choice.tech == kPincerStrikeTech && selectedUnit) {
                     HighlightPincerAlly(highlight, state, actor, *selectedUnit);
@@ -667,7 +675,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
                 highlight.range |= Footprint(unit);
         }
     } else if (selection.command == kCopyCommand || selection.command == kGuardCommand
-        || selection.command == JobCraftCommand(kOathGuardTech) || centered || relief
+        || selection.command == JobCraftCommand(kOathGuardTech) || selection.command == JobCraftCommand(kSacredSwapTech) || centered || relief
         || (choice.kind == Kind::Skill && choice.tech == kHomeHymnTech)) {
         for (const auto& unit : state.units) {
             if (unit.enemy == actor.enemy && SelectableSkillRecipient(selection.command, actor, unit)
@@ -880,8 +888,13 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
     }
 }
 
-bool Send(session::ClientSession& session, ControlsState& controls, ActionChoice choice, int target)
+bool Send(session::ClientSession& session, ControlsState& controls, ActionChoice choice, int target, bool physicalShift = true)
 {
+    if (const auto& latest=session.Tactical().latest;physicalShift && latest && latest->traitChoices.empty() && choice.key==0) {
+        const auto* actingPet=FindUnit(*latest,latest->active);
+        if (actingPet && PetTraitOption(actingPet->petTrait,choice.kind,choice.tech) &&
+            (::GetKeyState(VK_SHIFT)&0x8000)!=0) choice.key=86;
+    }
     if (!SubmitAction(session, choice.kind, target, choice.tech, choice.key)) return false;
     if (session.Tactical().controls.get() == &controls) {
         if (UsesOption(choice.kind)) controls.retryMenu = choice.kind;
@@ -1290,7 +1303,7 @@ std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, c
     const ControlBounds timer{platform::gWindowWidth - 83, 8, platform::gWindowWidth - 11, 33};
     const auto available = [&](const ControlBounds& rect) {
         return !controls.timeline.Overlaps(rect) && !controls.timelineDetail.Overlaps(rect)
-            && !controls.returnToController.Overlaps(rect) && !timer.Overlaps(rect)
+            && !controls.returnToController.Overlaps(rect) && !controls.swapConsent.Overlaps(rect) && !timer.Overlaps(rect)
             && !NativeWindowsObscure(session, rect.left, rect.top, rect.right, rect.bottom);
     };
     if (!targeting && previous.Contains(mouseX, mouseY) && previous.right - previous.left == width
@@ -1385,12 +1398,13 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         if (found!=visual.units.end()) unit=&*found;
     }
     if (!unit) return;
-    if (!inspecting && !partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
+    const auto trait = PetTrait(unit->petTrait);
+    if (trait.name.empty() && !inspecting && !partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
         !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->statusResistances &&
         (!unit->unifiedStatus || unit->effects.empty())) return;
     const auto statuses = OrderedStatuses(*unit);
     const int spend = PartySpend(*unit, active, cost);
-    const int width = std::min(platform::gWindowWidth - 16, statuses.empty() && !unit->intel ? 168 : 202);
+    const int width = std::min(platform::gWindowWidth - 16, !trait.name.empty() ? 230 : statuses.empty() && !unit->intel ? 168 : 202);
     constexpr int meterPitch = 15;
     constexpr int statsPitch = 16;
     constexpr int effectPitch = 21;
@@ -1412,6 +1426,18 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         if (known && value != 0) stats[statCount++] = {kAilmentNames[i], value};
     }
     std::vector<std::wstring> notes;
+    if (!trait.name.empty()) {
+        notes.push_back(std::format(L"天性 · {}", trait.name));
+        std::wstring line;
+        for (wchar_t ch : trait.description) {
+            if (!line.empty() && render::TextMeasure(line + ch, 12) > width - 20) {
+                notes.push_back(std::move(line));
+                line.clear();
+            }
+            line += ch;
+        }
+        if (!line.empty()) notes.push_back(std::move(line));
+    }
     if (const auto* guard = unit->oathGuard >= 0 ? FindUnit(visual, unit->oathGuard) : nullptr) {
         const bool nearby = FootprintDistance(unit->cell, unit->size, guard->cell, guard->size) <= 3;
         notes.push_back((unit->lanceCharges > 0 ? std::format(L"枪阵余{}次 ", unit->lanceCharges)
@@ -1651,6 +1677,8 @@ bool HasOtherCraftAlly(const Snapshot& state, const Unit& actor, const Skill& sk
 
 static bool HasCraftTarget(const Snapshot& state, const Unit& actor, const Skill& skill)
 {
+    if (skill.tech == kSacredSwapTech)
+        return std::ranges::any_of(state.units, [](const Unit& member) { return member.swapTarget; });
     if (skill.tech == kReturnOriginTech) return actor.dualForm && HasOtherCraftAlly(state, actor, skill);
     if (skill.tech == kResonanceTech || skill.tech == kEarlyWarningTech || skill.tech == kInsightTech)
         return std::ranges::any_of(state.units, [&](const Unit& member) {
@@ -1823,6 +1851,9 @@ bool ActionAvailable(session::ClientSession& session, ActionChoice choice)
     }
     const auto& state = *source->Tactical().latest;
     const auto* actor = FindUnit(state, state.active);
+    if (!state.traitChoices.empty())
+        return choice.tech == 0 && choice.key == 0 && (choice.kind == PetTraitCommand(actor->petTrait)
+            || (choice.kind == Kind::Defend && ValidPetTraitChoice(state, *actor, choice.kind, -1)));
     if (choice.kind == Kind::Item) {
         const auto* option = ItemForSlot(session, choice.tech);
         return option && option->key == choice.key && state.bagPage == choice.bagPage;
@@ -1854,7 +1885,7 @@ bool ActionAvailable(session::ClientSession& session, ActionChoice choice)
         || !forecast || !skill || !HasCraftTarget(state, *actor, *skill))) return false;
     if (choice.tech == kDualFormTech) {
         if (choice.key < 1 || choice.key > 2 || static_cast<int>(choice.key) == actor->dualForm) return false;
-    } else if (choice.key) return false;
+    } else if (choice.key && !(choice.key == 86 && PetTraitOption(actor->petTrait, choice.kind, choice.tech))) return false;
     if (choice.tech == kBloodOathTech && actor->hp <= BloodOathCost(*actor)) return false;
     return skill && skill->eligible && Affordable(forecast ? ReadCost(*forecast) : ReadCost(*skill), state, *actor);
 }
@@ -1902,6 +1933,7 @@ std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoi
         if (skill->tech == kReliefBladeTech) return L"范围内没有需要解围的友军";
         if (skill->tech == kPiercingFistTech) return L"八个方向的直线上没有敌人";
         if (skill->tech == kReturnOriginTech) return L"范围内没有其他存活友军";
+        if (skill->tech == kSacredSwapTech) return L"没有可换位的友军，请检查移动力、路径和队友许可";
         if (skill->tech == kEarlyWarningTech) return L"射程内没有覆盖友军的固定预警";
         if (skill->tech == kResonanceTech || skill->tech == kInsightTech) return L"范围内没有可选的敌人";
     }
@@ -1925,6 +1957,7 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
         return choice.key == 1 ? L"自身 · 攻姿" : L"自身 · 守姿";
     if (choice.kind == Kind::Skill && choice.tech == kEarlyWarningTech)
         return L"选准备中的敌人 · 保护落区友军 · 射程 " + std::to_wstring(selection.reach);
+    if (choice.kind == Kind::Skill && choice.tech == kSacredSwapTech) result = L"获准换位的友军";
     if (choice.kind == Kind::Skill && choice.tech == kOathGuardTech) result = L"其他友军";
     if (choice.kind == Kind::Skill && choice.tech == kHomeHymnTech) result = L"可复苏的倒地队友";
     if (choice.kind == Kind::Skill && choice.tech == kReliefBladeTech)
@@ -1942,6 +1975,9 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
     case Shape::All: result += L"全场范围"; break;
     }
     if (!centered) result += selection.unlimited ? L" · 射程不限" : L" · 射程 " + std::to_wstring(selection.reach);
+    const auto& snapshot = *source->Tactical().latest;
+    if (selection.melee && snapshot.openingSteps)
+        result += L" · 突进 +" + std::to_wstring(snapshot.openingSteps) + L" 格";
     return result;
 }
 
@@ -2003,7 +2039,8 @@ bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, i
     }
     }
 
-    return Send(session, *battle.controls, choice, target);
+    // MCP 显式传入选项，避免桌面的 Shift 状态改变自动化指令。
+    return Send(session, *battle.controls, choice, target, false);
 }
 
 static void SelectActionTarget(session::ClientSession& session, ControlsState& controls, ActionChoice choice)
@@ -2117,7 +2154,9 @@ static void CancelTargetSelection(session::ClientSession& session, ControlsState
 
 static void BackFromCurrentMenu(session::ClientSession& session, ControlsState& controls)
 {
-    if (controls.selection) {
+    if (auto* source = CommandSession(session); source && !source->Tactical().latest->traitChoices.empty()) {
+        Send(session, controls, {Kind::Defend}, -1);
+    } else if (controls.selection) {
         CancelTargetSelection(session, controls);
     } else if (controls.skills) {
         BackFromSkills(session);
@@ -2138,6 +2177,8 @@ MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction act
     auto& battle = session.Tactical();
     auto& controls = *battle.controls;
 
+    if (action != MenuAction::Back && !CommandSession(session)->Tactical().latest->traitChoices.empty())
+        return Result::Unavailable;
     switch (action) {
     case MenuAction::Commands:
         controls.commandsCollapsed = false;
@@ -2662,6 +2703,12 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left) == 0) {
         controls.pointerCaptured = false;
     }
+    if (auto* source = CommandSession(session); source && !source->Tactical().latest->traitChoices.empty()) {
+        const auto& extra = *source->Tactical().latest;
+        const auto kind = PetTraitCommand(FindUnit(extra, extra.active)->petTrait);
+        if (!controls.selection || controls.selection->kind != kind)
+            SelectActionTarget(session, controls, {kind});
+    }
     const bool pointerWasCaptured = controls.pointerCaptured;
     if (mouse) {
         const int x = mouse->mouseX.Peek();
@@ -2671,6 +2718,24 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
                 || (edges & platform::LegacyMouseEdge_LDown) != 0)) {
             controls.gamepadAimCell = controls.gamepadAimUnit = controls.gamepadOptionSlot = -1;
             controls.gamepadPointerMode = true;
+        }
+        if (controls.skipPetTrait.Contains(x, y) && platform::IsSessionInputTarget(session)
+            && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
+            && (edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured
+            && !ui::WindowRuntime_PointerDragBlocksMouse(session)
+            && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
+            if (auto* source = CommandSession(session); source && !source->Tactical().latest->traitChoices.empty())
+                Send(session, controls, {Kind::Defend}, -1);
+            controls.pointerCaptured = true;
+            return;
+        }
+        if (controls.swapConsent.Contains(x, y) && platform::IsSessionInputTarget(session)
+            && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
+            && (edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured
+            && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
+            ToggleSwapConsent(session);
+            controls.pointerCaptured = true;
+            return;
         }
         if (controls.returnToController.Contains(x, y) && platform::IsSessionInputTarget(session)
             && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
@@ -2781,6 +2846,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     }
     if (escape || ((edges & platform::LegacyMouseEdge_RDown) != 0 && !OtherPanelInFront(session,true))) {
         BackFromCurrentMenu(session, controls);
+        if (!state.traitChoices.empty()) return;
     }
     if (!controls.selection) {
         PositionMenus(session, controls, *unit);
@@ -2848,7 +2914,8 @@ static bool HudOverlaps(session::ClientSession& session, const ControlBounds& re
             || (!session.Tactical().ending && ResetCameraBounds().Overlaps(rect))
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
             || (!controls->selection && controls->statusDetail.Overlaps(rect))
-            || controls->returnToController.Overlaps(rect)
+            || controls->returnToController.Overlaps(rect) || controls->swapConsent.Overlaps(rect)
+            || controls->skipPetTrait.Overlaps(rect)
             || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.bounds.Overlaps(rect); })));
 }
 
@@ -3004,7 +3071,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     if (auto* source = CommandSession(session)) {
         const auto& state = *source->Tactical().latest;
         const auto choice = FocusedAction(*controls);
-        if (choice && ActionAvailable(session, *choice)) {
+        if (choice && state.traitChoices.empty() && ActionAvailable(session, *choice)) {
             if (choice->kind == Kind::Item) {
                 timing = &ItemForSlot(session, choice->tech)->timing;
             } else if (choice->kind == Kind::Pet) {
@@ -3176,12 +3243,20 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     DrawStatusDetails(session, visual, current, cost);
     if (controls) {
         DrawTimer(session, *controls);
+        controls->skipPetTrait = {};
         if (IsTargeting(session)) {
             const auto& highlight = controls->highlight;
             const Unit* target = battle.latest ? FindUnit(*battle.latest, highlight.targetUnit) : nullptr;
             auto hint = target ? DisplayName(*target)
+                : controls->selection->kind == Kind::Move && battle.latest && battle.latest->ground &&
+                    battle.latest->ground->passAllies ? L"选择空格 · 可借过一名友军"
                 : controls->selection->kind == Kind::Move ? L"请选择移动落点"
                 : highlight.ground ? L"请选择地面落点" : L"请选择目标";
+            if (battle.latest && actor && ReadSelection(*battle.latest, *actor, *controls->selection).melee) {
+                if (battle.latest->openingSteps)
+                    hint += L" · 开场突进 +" + std::to_wstring(battle.latest->openingSteps) + L" 格";
+                if (!target && battle.latest->strikePass) hint += L" · 可借过一名友军";
+            }
             if (controls->selection->kind == Kind::Skill) {
                 switch (controls->selection->tech) {
                 case kArrowRainTech: hint = L"选择固定落点 · 亮色内圈 115%，外圈 90%"; break;
@@ -3198,7 +3273,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     if (!target) hint = L"选择另一名友军 · 在 3 格内代挡一次";
                     break;
                 case kMountainCleaverTech:
-                    if (!target) hint = L"选择敌人蓄力 · 释放时不再追身";
+                    if (!target) hint = L"原地蓄力后接近 · 追不上时改选敌人";
                     break;
                 case kMountainPalmTech:
                     if (!target) hint = L"选择敌人 · 受阻、免疫或代挡时不击退";
@@ -3260,6 +3335,28 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     if (target && target->insightTurns) hint += L" · " + AffinityHint(target->affinityMask);
                     else hint = L"选择敌人 · 向全队揭示有利属性，并尝试降低闪避";
                     break;
+                case kSacredSwapTech: {
+                    hint = L"选择友军 · 射程等于当前移动力 · 锁人攻击仍追踪原目标";
+                    if (!target || !battle.latest) break;
+                    const auto* knight = FindUnit(*battle.latest, battle.latest->active);
+                    if (!knight) break;
+                    bool allyDanger = false, knightDanger = false, tracks = false;
+                    for (const auto& cast : battle.latest->casts) {
+                        const auto* foe = FindUnit(*battle.latest, cast.unit);
+                        if (!foe || !foe->enemy) continue;
+                        allyDanger |= cast.warningCells.test(knight->cell);
+                        knightDanger |= cast.warningCells.test(target->cell);
+                        tracks |= cast.aim == Aim::Enemy && (cast.target == knight->id || cast.target == target->id);
+                    }
+                    hint = allyDanger && knightDanger ? L"换位后双方仍在范围内" :
+                        allyDanger ? L"换位后队友进入预警区" : knightDanger ? L"换位后骑士进入预警区" : L"双方互换位置";
+                    if (tracks) hint += L" · 锁人攻击仍会追踪该目标";
+                    break;
+                }
+                case kRadiantVerdictTech:
+                    hint = !target ? L"选择敌人 · 实伤的40%回复出手格3格内的伤员" :
+                        highlight.craftSupport.any() ? L"青圈为预计受益者 · 回复上限为其最大生命的15%" : L"当前无可治疗目标 · 仍可攻击";
+                    break;
                 case kEarlyWarningTech:
                     hint = target ? std::format(L"预警区内 {} 名友军 · 防御、魔防 +20% · 不打断敌人", highlight.craftSupport.count())
                         : L"选择正在准备的敌人 · 固定落区内须有存活友军";
@@ -3267,7 +3364,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 case kBladeStormTech:
                 case kGaleSlashTech:
                     if (highlight.craftSupport.any()) hint += L" · 青圈标出可能获得支援的同伴";
-                    else if (!target && controls->selection->tech == kBladeStormTech) hint = L"选择敌人 · 蓄力时跟随目标";
+                    else if (!target && controls->selection->tech == kBladeStormTech) hint = L"原地蓄力后接近 · 以出手时的目标为中心";
                     break;
                 default: break;
                 }
@@ -3279,18 +3376,36 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 else if (item && item->type == ItemKind::Recovery && !target)
                     hint = L"选择存活友军或自己 · 可点击下方队伍栏";
             }
-            if (ValidCell(controls->gamepadAimCell) && !OtherPanelInFront(session, false)) {
+            const bool extra = battle.latest && !battle.latest->traitChoices.empty();
+            if (extra) {
+                const auto* actingPet=FindUnit(*battle.latest,battle.latest->active);
+                hint=actingPet ? std::wstring(PetTrait(actingPet->petTrait).name) : std::wstring{};
+                hint+=controls->selection->kind==Kind::Move ? L" · 选择高亮落点" : L" · 选择追击目标";
+                hint += ValidCell(controls->gamepadAimCell) ? L" · A 确认 / B 放弃" : L" · 右键放弃";
+            } else if (ValidCell(controls->gamepadAimCell) && !OtherPanelInFront(session, false)) {
                 hint += highlight.ground || controls->selection->kind == Kind::Move
                     ? L" · 方向选格 / A 确认 / B 返回"
                     : L" · LB/RB 切换目标 / A 确认 / B 返回";
             }
-            const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16,render::TextMeasure(hint,12)+20);
+            if (!extra && battle.latest) {
+                const auto* optionPet=FindUnit(*battle.latest,battle.latest->active);
+                if (optionPet && PetTraitOption(optionPet->petTrait,controls->selection->kind,controls->selection->tech))
+                    hint=std::wstring(PetTrait(optionPet->petTrait).name)+L" · 按住 Shift 确认启用，直接确认照常出手";
+            }
+            const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16-(extra ? 60 : 0),render::TextMeasure(hint,12)+20);
             if (hintWidth>20) {
                 const int left=timelineRight+8;
                 Box(left,bottom-26,hintWidth,23,0xFF916737u,204);
                 Box(left+1,bottom-25,hintWidth-2,21,0xFFFFEBC0u,205);
                 Box(left+3,bottom-23,hintWidth-6,17,0xFF336975u,206);
                 Label(left+10,bottom-21,hintWidth-18,hint);
+                if (extra) {
+                    const int bx = left + hintWidth + 4;
+                    controls->skipPetTrait = {bx, bottom - 26, bx + 54, bottom - 3};
+                    const bool hover = controls->skipPetTrait.Contains(mouseX, mouseY);
+                    Box(bx, bottom - 26, 54, 23, hover ? 0xFF8B5035u : 0xFF664934u, 206);
+                    Label(bx + 14, bottom - 21, 32, L"放弃", 4);
+                }
             }
         }
     }
@@ -3322,9 +3437,50 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         }
     }
     int warningTop = control.centralized ? 22 : 5;
+    if (controls) controls->swapConsent = {};
+    if (controls && battle.latest && !battle.ending && !visual.opening && width >= 110) {
+        const auto& live = *battle.latest;
+        const auto* owner = FindUnit(live, live.owner);
+        if (live.knightCrafts && owner && std::ranges::any_of(live.units, [&](const Unit& member) {
+            return !member.enemy && !member.escaped && member.owner == member.id && member.id != live.owner;
+        })) {
+            controls->swapConsent = {x, warningTop, x + 110, warningTop + 19};
+            const bool hovered = controls->swapConsent.Contains(mouseX,mouseY);
+            Box(x,warningTop,110,19,hovered ? 0xFF66513Au : owner->swapConsent ? 0xF4256454u : 0xF447382Cu);
+            Label(x + 5,warningTop + 2,102,owner->swapConsent ? L"允许队友换位：开" : L"允许队友换位：关",4);
+            warningTop += 21;
+        } else if (!live.knightCrafts && live.professionCrafts) {
+            Label(x,warningTop,width,L"旧版队伍 · 教团骑士沿用骑士战技",4);
+            warningTop += 17;
+        }
+    }
     if (auto* source = control.commandSession; source && !source->Tactical().feedback.empty()) {
         Label(x, warningTop, width, source->Tactical().feedback, 4);
         warningTop += 17;
+    }
+    // 跟随演出帧而非最新的网络状态，重发同一修订号不会重复提示。
+    const auto now = platform::ReadTickCount64();
+    if (battle.traitNoticeLease != visual.lease) {
+        battle.traitNoticeLease = visual.lease;
+        battle.traitNoticeRevision = 0;
+        battle.traitNoticeUntil = 0;
+        battle.traitNotice.clear();
+    }
+    if (!visual.traitEvents.empty() && (battle.traitNotice.empty() || visual.revision > battle.traitNoticeRevision)) {
+        battle.traitNoticeRevision = visual.revision;
+        battle.traitNoticeUntil = now + 2200;
+        battle.traitNotice = L"天性触发";
+        for (const int base : visual.traitEvents) {
+            const auto name = PetTrait(base).name;
+            if (battle.traitNotice.find(name) == std::wstring::npos)
+                battle.traitNotice += std::format(L" · {}", name);
+        }
+    }
+    if (now < battle.traitNoticeUntil && width > 32) {
+        const int span = std::min(width, render::TextMeasure(battle.traitNotice, 12) + 16);
+        Box(x, warningTop, span, 20, 0xFF265F57u, 205);
+        Label(x + 8, warningTop + 3, span - 14, PartyName(battle.traitNotice, span - 14), 4);
+        warningTop += 22;
     }
     DrawBossWarning(session, visual, x, warningTop, bottom);
     if (controls) DrawGamepadHints(session, *controls);

@@ -3,7 +3,8 @@
 #include "../NativeMenuSkin.hpp"
 #include "../ArcaneDialSkin.hpp"
 #include "../ArcaneButtonSkin.hpp"
-#include "cg/tactical/Arcane.hpp"
+#include "cg/tactical/ArcaneEquipment.hpp"
+#include "cg/tactical/ArcaneVariants.hpp"
 #include "cg/render/Canvas.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
@@ -449,7 +450,36 @@ int hoveredChain(const WindowInstance& window,const arcane::Snapshot& snapshot,c
     }
     return best;
 }
-std::wstring spellHint(const arcane::Spell& spell) {
+const arcane::Crystal* catalogItem(const arcane::Snapshot& snapshot,int id) {
+    const auto found=std::find_if(snapshot.exchange.begin(),snapshot.exchange.end(),
+        [id](const auto& item){return item.itemTemplate==id;});
+    return found==snapshot.exchange.end()?nullptr:&*found;
+}
+std::wstring variantDrop(const arcane::Snapshot& snapshot,const arcane::VariantSource& source) {
+    auto text=std::wstring(source.quest);
+    if(!source.chance)return text+L"随机掉落";
+    text+=L" · ";
+    text+=source.chance;
+    if(source.unlockBit) {
+        text+=L"\n";
+        if(snapshot.variantUnlocks>=0&&(snapshot.variantUnlocks&source.unlockBit))
+            text+=L"已领取原版，可掉落和装备";
+        else {
+            if(snapshot.variantUnlocks>=0)text+=L"未解锁 · ";
+            text+=arcane::VariantRequirement(source.unlockBit);
+        }
+    }
+    return text;
+}
+std::wstring variantHint(const arcane::Snapshot& snapshot,const arcane::Crystal& crystal) {
+    const auto* variant=arcane::FindQuestVariant(crystal.itemTemplate);
+    if(!variant||crystal.craftable||!crystal.enabled)return {};
+    auto hint=std::wstring(L"变异 · ")+variantDrop(snapshot,*variant)+L"\n可重复获得";
+    if(const auto* base=catalogItem(snapshot,variant->prototype))
+        hint+=L"，与"+base->name+L"同系互斥";
+    return hint;
+}
+std::wstring spellHint(const arcane::Spell& spell,const arcane::Snapshot* guide=nullptr) {
     auto area=spell.area;
     if(area==L"全场")area=L"全体";
     else if(area==L"地点圆"||area==L"目标圆")
@@ -459,6 +489,32 @@ std::wstring spellHint(const arcane::Spell& spell) {
     if(!spell.effect.empty())result+=L" "+spell.effect;
     if(spell.mp>=0)result+=L" "+std::to_wstring(spell.mp)+L"mp";
     if(!spell.available)result+=L" 需求"+pointsText(spell.required);
+    if(!guide||guide->catalog<11)return result;
+    // 图鉴只显示当前下发目录中仍满足点数、可用且不互斥的示例，不改写服务端解锁状态。
+    for(const auto& source:arcane::QuestVariants) {
+        const bool single=(source.itemTemplate==20213302&&spell.tech==96009)||
+                          (source.itemTemplate==20213303&&spell.tech==96024);
+        if(!single&&source.spell!=spell.tech&&source.alternateSpell!=spell.tech)continue;
+        const auto* variant=catalogItem(*guide,source.itemTemplate);
+        if(!variant||!variant->enabled||variant->craftable)continue;
+        auto points=variant->points;
+        auto recipe=variant->name;
+        int previousGroup=0;
+        const auto append=[&](int id){
+            const auto* item=catalogItem(*guide,id);
+            if(!item||!item->enabled||(item->exclusiveGroup>0&&
+                (item->exclusiveGroup==previousGroup||item->exclusiveGroup==variant->exclusiveGroup)))return false;
+            for(std::size_t i=0;i<points.size();++i)points[i]+=item->points[i];
+            previousGroup=item->exclusiveGroup;
+            recipe+=L" + "+item->name;
+            return true;
+        };
+        if(!single&&(!append(source.companion)||(source.second&&!append(source.second))))continue;
+        bool qualifies=true;
+        for(std::size_t i=0;i<points.size();++i)if(points[i]<spell.required[i])qualifies=false;
+        if(!qualifies)continue;
+        result+=L"\n同链示例  "+recipe+L"\n"+variant->name+L" · "+variantDrop(*guide,source);
+    }
     return result;
 }
 std::wstring fragmentAmount(int amount,int width,int font) {
@@ -511,6 +567,24 @@ const arcane::Crystal* selected(const arcane::State& state) {
     const auto& socket=state.snapshot->sockets[state.socket];
     return socket.crystal?&*socket.crystal:nullptr;
 }
+std::wstring socketMpText(const arcane::Snapshot& snapshot,int index) {
+    if(!snapshot.mpCapacity)return {};
+    const auto& mp=*snapshot.mpCapacity;
+    if(mp.native)return L"沿用职业原有 MP 计算，晶孔不增加 MP。";
+    const auto slot=static_cast<std::size_t>(index);
+    std::wstring label=index==0?L"中枢":L"外孔";
+    for(const auto& chain:snapshot.chains) {
+        const auto found=std::find(chain.begin(),chain.end(),index);
+        if(found!=chain.end()){label=L"链上第"+std::to_wstring(found-chain.begin()+1)+L"孔";break;}
+    }
+    label+=L"  基础 MP +"+std::to_wstring(mp.parts[slot]);
+    const bool open=(snapshot.openMask&(1<<index))!=0;
+    if(mp.gains[slot]>0 && (!open || snapshot.sockets[slot].grade<snapshot.maxSocketGrade)) {
+        label+=open?L"  升级 +":L"  开孔 +";
+        label+=std::to_wstring(mp.gains[slot]);
+    }
+    return label;
+}
 std::wstring socketName(int socket) {return socket==0?std::wstring(L"中枢"):L"晶孔 "+std::to_wstring(socket);}
 std::wstring_view workshopAction(const arcane::State& state) {
     if(state.tab==2)return L"制作";
@@ -527,6 +601,7 @@ std::wstring socketStatus(const arcane::Snapshot& snapshot,int index) {
     if((snapshot.openMask&(1<<index))==0)return L"未开放";
     if(socket.crystal&&!socket.crystal->enabled)return L"暂停使用";
     if(socket.crystal&&!socket.crystal->durability)return L"破损";
+    if(socket.crystal&&arcane::VariantLocked(socket.crystal->itemTemplate,snapshot.variantUnlocks))return L"原版未领取";
     if(socket.crystal&&socket.crystal->itemLevel>snapshot.maxItemLevel)return L"职业不足";
     if(socket.crystal&&socket.crystal->minimumGrade>socket.grade)return L"孔等级不足";
     if(socket.crystal&&socket.status==3) {
@@ -570,7 +645,7 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
             result.push_back(snapshot.spells.empty()?L"暂无魔法资料。":L"选择魔法查看说明和属性需求。");
             return result;
         }
-        result={spellHint(*spell)};
+        result={spellHint(*spell,state.showGuide?&snapshot:nullptr)};
         return result;
     }
     const auto* quote=arcane::CanConfirmWorkshop(state)?&*snapshot.preview:nullptr;
@@ -581,6 +656,7 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
             const auto& item=*row.item;
             result.push_back(item.name+L"　"+repairLocation(row));
             result.push_back(arcane::DurabilityText(item));
+            if(const auto hint=variantHint(snapshot,item);!hint.empty())result.push_back(hint);
             result.push_back(workshopPoints(L"修复费用",quote?quote->cost:item.repairCost,lineWidth,font));
             if(item.school>=0 && item.school<7)result.push_back(std::wstring(L"持有  ")+Schools[item.school]+L"碎片 "+std::to_wstring(snapshot.materials[item.school]));
             result.push_back(L"修复后耐久恢复至 "+std::to_wstring(item.maxDurability)+L"。");
@@ -593,6 +669,7 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
         const auto& socket=snapshot.sockets[state.socket];
         const bool open=(snapshot.openMask&(1<<state.socket))!=0;
         result.push_back(socketName(state.socket)+L"  Lv"+std::to_wstring(socket.grade)+L"  "+socketStatus(snapshot,state.socket));
+        if(snapshot.mpCapacity)result.push_back(socketMpText(snapshot,state.socket));
         if(open&&socket.grade>=snapshot.maxSocketGrade)
             result.push_back(socket.grade>=3?L"该晶孔已达到最高等级。":L"当前职业阶段无法继续升级。");
         else if(!open&&std::none_of(socket.openCost.begin(),socket.openCost.end(),[](int value){return value>0;}))
@@ -609,6 +686,7 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
         result.push_back(item->name+L"  "+std::to_wstring(item->itemLevel)+L"级魔晶");
         result.push_back(item->description);
         result.push_back(workshopPoints(L"属性值",item->points,lineWidth,font));
+        if(const auto hint=variantHint(snapshot,*item);!hint.empty())result.push_back(hint);
         result.push_back(L"需要Lv"+std::to_wstring(item->minimumGrade)+L"晶孔，职业可装备至"+std::to_wstring(snapshot.maxItemLevel)+L"级。");
         if(state.tab==2)result.push_back(workshopPoints(L"制作费用",quote?quote->cost:item->cost,lineWidth,font));
         else if(const auto reason=arcane::EquipRestriction(snapshot,*item,state.socket);!reason.empty())result.push_back(reason);
@@ -616,10 +694,11 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
         if(!offers(state).empty())result.push_back(L"选择魔晶查看属性和制作费用。");
     } else {
         result.push_back(socketName(state.socket)+L"  "+socketStatus(snapshot,state.socket));
+        if(snapshot.mpCapacity)result.push_back(socketMpText(snapshot,state.socket));
         result.push_back(snapshot.required[state.socket]>=0?
             std::wstring(L"限定属性  ")+Schools[snapshot.required[state.socket]]:L"自由孔，可装配任一属性魔晶。");
         result.push_back((snapshot.openMask&(1<<state.socket))==0?
-            L"请与法兰城教官旁的导力工房师交谈开孔。":L"选择魔晶查看属性，或从背包拖入孔位。");
+            L"请到法兰城（243，101）找导力工房师开孔。":L"背包双击自动装备，拖入已装孔可替换。");
     }
     if(snapshot.preview&&snapshot.preview->kind=="equip") {
         const auto& preview=*snapshot.preview;
@@ -635,8 +714,51 @@ void invalidatePreview(arcane::State& state) {
     if(state.workshop)state.feedback.clear();
     if(state.snapshot)state.snapshot->preview.reset();
 }
+// 晶孔拖出仅交给人物背包，避免触发普通物品移动或丢弃。松手走原窗口落点分派。
+void socketPointer(session::ClientSession& session,std::int32_t message,std::int32_t events,std::int32_t socket) {
+    auto& state=session.TacticalProtocol().arcane;
+    if(message!=0){state.drag.reset();return;}
+    const int page=session.UiFrame().native.business.bagCurrentPage;
+    const auto* owner=WindowRuntime_States(session)[WindowId_Arcane].window;
+    if(!owner || owner->scriptHidden || (owner->state&0x8000u) || (events&MouseFlag_RDownEvent) ||
+       !arcane::CanOperate(session) || !arcane::equipmentBlocked(state).empty() ||
+       !arcane::sameSocketSource(state,socket,page)) {
+        WindowDrag_Cancel(session);
+        return;
+    }
+    auto& mouse=*session.UiFrame().mouse.state;
+    const auto x=static_cast<std::int32_t>(mouse.mouseX), y=static_cast<std::int32_t>(mouse.mouseY);
+    const bool moved=arcane::socketDragMoved(x-WindowDrag_ReadX(session),y-WindowDrag_ReadY(session));
+    if((platform::ReadSessionMouseEdgeButtons(session)&platform::LegacyMouseEdge_LUp)!=0) {
+        WindowDrag_ResetMouse(session);
+        if(!moved){state.drag.reset();return;}
+        if(!WindowDrag_StartAtPosition(session,arcane::socketDragKind,socket,
+            static_cast<std::int16_t>(x),static_cast<std::int16_t>(y),socketPointer))
+            state.drag.reset();
+        return;
+    }
+    if(!(events&MouseFlag_LHoldPhysical)){WindowDrag_Cancel(session);return;}
+    if(!moved)return;
+    const auto& item=*state.snapshot->sockets[socket].crystal;
+    render::DrawArcaneCrystalIcon(item.itemTemplate,x-18,y-18,36,229,0xCCFFFFFFu,true);
+    session.UiFrame().hoverText=L"拖到人物背包空格卸下，右键取消";
+}
+void startSocketDrag(session::ClientSession& session,int socket) {
+    auto& state=session.TacticalProtocol().arcane;
+    if(!arcane::equipmentBlocked(state).empty())return;
+    const auto& item=state.snapshot->sockets[socket].crystal;
+    const int page=session.UiFrame().native.business.bagCurrentPage;
+    if(item && page>=0 && page<5 && WindowDrag_Start(session,arcane::socketDragKind,socket,socketPointer)) {
+        auto& frame=session.UiFrame();
+        frame.native.pointer.x=static_cast<std::int16_t>(frame.mouse.state->mouseX);
+        frame.native.pointer.y=static_cast<std::int16_t>(frame.mouse.state->mouseY);
+        state.drag=arcane::CrystalDrag{socket,page,item->itemTemplate,-1,item->lease,item->id};
+    }
+}
 void releaseArcaneWindow(WindowInstance& window) {
     auto& state=window.ownerSession->TacticalProtocol().arcane;
+    if(WindowDrag_ReadKind(*window.ownerSession)==arcane::socketDragKind)WindowDrag_Cancel(*window.ownerSession);
+    state.drag.reset();
     state.openRequested=false;
     state.workshop=false;
     invalidatePreview(state);
@@ -681,8 +803,15 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
     if(id==ChainSurface)return 0; // 只观察悬停，不截获晶孔点击和拖放。
     if(id>=SocketFirst&&id<SocketFirst+7&&(mouse&(MouseFlag_Dragging|MouseFlag_DragFinish))!=0) {
         const int socket=static_cast<int>(id-SocketFirst);
-        session.UiFrame().hoverText=L"将魔晶装入"+socketName(socket);
-        const bool releasedCrystal=!state.workshop&&state.drag&&WindowDrag_ReadKind(session)==2&&
+        if(WindowDrag_ReadKind(session)==arcane::socketDragKind)return 1;
+        const auto* target=state.snapshot?&state.snapshot->sockets[socket]:nullptr;
+        session.UiFrame().hoverText=target && target->crystal
+            ?L"替换"+socketName(socket)+L"的「"+target->crystal->name+L"」"
+            :L"将魔晶装入"+socketName(socket);
+        const auto source=WindowDrag_ReadSourceIndex(session);
+        const bool crystalSource=source>=8&&source<28&&session.WorldScene().playerItems[source].used&&
+            session.WorldScene().playerItems[source].itemType==240;
+        const bool releasedCrystal=!state.workshop&&(state.drag||crystalSource)&&WindowDrag_ReadKind(session)==2&&
             WindowDrag_ReadMousePhase(session)==1&&
             (platform::ReadSessionMouseEdgeButtons(session)&platform::LegacyMouseEdge_LUp)!=0;
         if((mouse&MouseFlag_DragFinish)!=0||releasedCrystal) {
@@ -718,7 +847,7 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
             const auto spells=listedSpells(state);
             const int index=state.bagPage*box.rows+static_cast<int>(id-RowFirst);
             if(index>=0&&index<static_cast<int>(spells.size()))
-                session.UiFrame().hoverText=spellHint(*spells[index]);
+                session.UiFrame().hoverText=spellHint(*spells[index],state.showGuide?&*state.snapshot:nullptr);
         } else if(id>=RowFirst&&id<RowFirst+MaximumRows&&state.tab==4&&state.snapshot) {
             const auto rows=arcane::RepairItems(*state.snapshot);
             const int index=state.bagPage*box.rows+static_cast<int>(id-RowFirst);
@@ -735,13 +864,23 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
         else if(id>=SocketFirst&&id<SocketFirst+7&&state.snapshot) {
             const int index=static_cast<int>(id-SocketFirst);const auto& socket=state.snapshot->sockets[index];
             session.UiFrame().hoverText=socketName(index)+L" Lv"+std::to_wstring(socket.grade)+L" · "+socketStatus(*state.snapshot,index);
+            if(const auto& mp=state.snapshot->mpCapacity) {
+                session.UiFrame().hoverText+=L"\n"+socketMpText(*state.snapshot,index);
+                if(!mp->native)session.UiFrame().hoverText+=L"\n星盘基础 MP "+std::to_wstring(mp->base);
+                session.UiFrame().hoverText+=L"　MP 上限 "+std::to_wstring(mp->maximum);
+            }
             if(socket.crystal) {
                 session.UiFrame().hoverText+=L"\n"+socket.crystal->name+L"  "+socket.crystal->description;
                 if(socket.crystal->enabled && socket.crystal->durability)
                     session.UiFrame().hoverText+=L"\n属性值  "+pointsText(socket.crystal->points);
                 if(state.snapshot->durabilityRules)session.UiFrame().hoverText+=L"\n"+arcane::DurabilityText(*socket.crystal);
-                if(socket.crystal->enabled&&!socket.crystal->craftable)session.UiFrame().hoverText+=L"　特殊魔晶 · 不可制作";
+                if(const auto hint=variantHint(*state.snapshot,*socket.crystal);!hint.empty())
+                    session.UiFrame().hoverText+=L"\n"+hint;
+                else if(socket.crystal->enabled&&!socket.crystal->craftable)session.UiFrame().hoverText+=L"　特殊魔晶 · 不可制作";
             }
+            if(!state.workshop)session.UiFrame().hoverText+=socket.crystal
+                ?L"\\n拖入替换 · 双击、右键或拖回背包卸下"
+                :L"\\n拖入魔晶，或双击背包魔晶自动装备";
             if(state.snapshot->required[index]>=0)session.UiFrame().hoverText+=L"\n限定属性 "+std::wstring(Schools[state.snapshot->required[index]]);
         }
     }
@@ -766,7 +905,7 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
         resetSpellPage(state);
         return 1;
     }
-    if((mouse&MouseFlag_RDownEvent)!=0&&id>=SocketFirst&&id<SocketFirst+7&&
+    if((mouse&(MouseFlag_RDownEvent|MouseFlag_LDblClickEvent))!=0&&id>=SocketFirst&&id<SocketFirst+7&&
         !state.workshop&&state.snapshot&&WindowDrag_ReadKind(session)==0) {
         state.socket=static_cast<int>(id-SocketFirst);
         if(state.snapshot->sockets[state.socket].crystal)(void)arcane::Change(session,true);
@@ -783,6 +922,7 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
     if(id==Remove){if(state.tab==0)(void)arcane::Change(session,true);return 1;}
     if(id>=SocketFirst&&id<SocketFirst+7){
         invalidatePreview(state);state.socket=static_cast<int>(id-SocketFirst);state.selectedCrystal.clear();
+        if(!state.workshop && WindowDrag_ReadKind(session)==0)startSocketDrag(session,state.socket);
         if(state.tab==4&&state.snapshot) {
             const auto rows=arcane::RepairItems(*state.snapshot);
             for(int i=0;i<static_cast<int>(rows.size());++i)if(rows[i].socket==state.socket) {
@@ -837,7 +977,7 @@ void area(WindowInstance& window,ElementId id,int x,int y,int width,int height,b
 std::int32_t update(WindowInstance& window,std::int32_t) {
     auto& session=*window.ownerSession;auto& state=session.TacticalProtocol().arcane;
     arcane::ObserveTimeout(session);
-    if(state.drag&&WindowDrag_ReadKind(session)!=2)state.drag.reset();
+    if(state.drag && WindowDrag_ReadKind(session)!=2 && WindowDrag_ReadKind(session)!=arcane::socketDragKind)state.drag.reset();
     if(!arcane::CanOperate(session)){state.openRequested=false;state.workshop=false;window.state|=0x8000u;return 1;}
     if(state.openRequested&&!state.busy&&arcane::Request(session,true))state.openRequested=false;
     const bool repairTab=state.workshop&&state.snapshot&&state.snapshot->durabilityRules==1;
@@ -965,6 +1105,13 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
     if(snapshot) {
         const auto limit=state.workshop?L"晶孔上限 Lv"+std::to_wstring(snapshot->maxSocketGrade):
             L"魔晶上限 Lv"+std::to_wstring(snapshot->maxItemLevel);
+        if(const auto& mp=snapshot->mpCapacity) {
+            const auto summary=L"MP "+std::to_wstring(mp->maximum);
+            const int begin=left+render::TextMeasure(L"魔晶配置",box.font())+8;
+            const int finish=right-36-render::TextMeasure(limit,box.font());
+            const int width=render::TextMeasure(summary,box.font());
+            if(width<=finish-begin)text(begin+(finish-begin-width)/2,captionY,summary,true,finish,box.font(),bodyColor);
+        }
         text(right-28-render::TextMeasure(limit,box.font()),captionY,
             limit,true,right-26,box.font(),bodyColor);
     }
@@ -1034,13 +1181,12 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
         int ring = chosen ? 1 : !open ? 2 : socket && socket->status == 2 ? 3 : 0;
         const auto* element = window.FindElementById(SocketFirst + i);
         if (carryingCrystal && element && element->mouseState != WindowMouseState_None) {
-            const auto found = std::find_if(snapshot->exchange.begin(), snapshot->exchange.end(),
-                [&](const auto& crystal) { return crystal.itemTemplate == state.drag->itemTemplate; });
-            if(found!=snapshot->exchange.end()) {
-                const auto* instance=arcane::InventoryCrystal(session,state.drag->slot);
-                auto candidate=instance&&instance->itemTemplate==found->itemTemplate?*instance:*found;
-                candidate.slot=state.drag->inventorySlot;
-                const auto reason=arcane::EquipRestriction(*snapshot,candidate,i);
+            if(snapshot->equipmentRules>=1) {
+                const auto reason=arcane::DropReason(session,i,state.drag->slot);
+                ring=reason.empty()?4:5;
+                if(!reason.empty())session.UiFrame().hoverText=reason;
+            } else if(const auto* instance=arcane::InventoryCrystal(session,state.drag->slot)) {
+                const auto reason=arcane::EquipRestriction(*snapshot,*instance,i);
                 ring=reason.empty()?4:5;
                 if(!reason.empty())session.UiFrame().hoverText=reason;
             }
@@ -1141,7 +1287,7 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
         const int top=window.y+box.height/2-76;
         centered(box.font(),right,top,box.rightWidth,L"星盘尚未激活",true,bodyColor);
         centered(box.font(),right,top+34,box.rightWidth,state.workshop?L"星盘线路由职业决定。":L"请找法兰城星盘技师免费激活。",true,bodyColor);
-        centered(box.font(),right,top+56,box.rightWidth,state.workshop?L"转回原职业时恢复原限定孔。":L"技师就在战棋教官身旁。",true,bodyColor);
+        centered(box.font(),right,top+56,box.rightWidth,state.workshop?L"转回原职业时恢复原限定孔。":L"工房师在法兰城（243，101）。",true,bodyColor);
         centered(box.font(),right,top+88,box.rightWidth,L"已有碎片会保留在个人星盘中。",true,bodyColor);
         if(state.workshop) {
             centered(box.font(),right,top+110,box.rightWidth,L"初始魔晶需要 "+std::to_wstring(snapshot->starterCount)+L" 个背包空位。");
@@ -1319,6 +1465,8 @@ void WindowArcane_Open(session::ClientSession& session,bool workshop) {
     window->x=std::max(0,(width-window->width)/2);
     detail::placeArcaneVertical(*window,height,standardWidth);
     window->category=workshop?2:4;
+    if(detail::WindowDrag_ReadKind(session)==arcane::socketDragKind)WindowDrag_Cancel(session);
+    state.drag.reset();
     state.workshop=workshop;state.tab=workshop?3:1;state.bagPage=0;state.detailScroll=0;
     state.showGuide=false;state.guideFilter={};state.selectedSpell=-1;
     state.selectedCrystal.clear();

@@ -3631,7 +3631,6 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         static_cast<void>(DestroyPlayerMapPresence_519D50(session));
         ClearWorldObjectsAndActions_4464D0(session);
         static_cast<void>(RestorePlayerMovementSnapshot_4681B0(session));
-        DetachPartyMapActions_51B0F0(session);
         session.WorldScene().mapNotice.startTick = 0;
         SynchronizeTimedMapNoticeWindow_455FC0(session);
         ResetTimedMapNotice_455C60(session);
@@ -5185,6 +5184,8 @@ void PropagatePartyFollowerPath_46AFE0(session::ClientSession& session, const st
 // 原函数：0x0051B0F0。
 void DetachPartyMapActions_51B0F0(session::ClientSession& session)
 {
+    // 击飞回城时队伍消息可能晚于地图清场。保留成员资料，等新地图的对象重新绑定。
+    session.WorldScene().petFollowOrder.fill(0xFFFFu);
     for (auto& slot : session.WorldScene().petMapSlots) {
         slot.action = nullptr;
     }
@@ -6259,6 +6260,9 @@ std::int8_t DestroyPlayerMapPresence_519D50(session::ClientSession& session)
 {
     cg::yobi::YobiAction* const action = session.WorldScene().player->action;
     if (action != nullptr) {
+        for (auto& slot : session.WorldScene().petMapSlots) {
+            if (slot.action == action) slot.action = nullptr;
+        }
         cg::yobi::ClearMapActorAttachments(action, true);
         cg::yobi::MarkDeath(session.WorldScene().player->action);
         session.WorldScene().player->action = nullptr;
@@ -10043,7 +10047,6 @@ void HandleBattleEntryReply_50D120(cg::network::CgConnection& networkConnection,
         static_cast<void>(detail::DestroyPlayerMapPresence_519D50(networkConnection.Owner()));
         detail::ClearWorldObjectsAndActions_4464D0(networkConnection.Owner());
         static_cast<void>(RestorePlayerMovementSnapshot_4681B0(networkConnection.Owner()));
-        detail::DetachPartyMapActions_51B0F0(networkConnection.Owner());
         session.WorldScene().mapNotice.startTick = 0;
         detail::SynchronizeTimedMapNoticeWindow_455FC0(session);
         detail::ResetTimedMapNotice_455C60(session);

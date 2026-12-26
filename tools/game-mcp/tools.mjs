@@ -138,7 +138,7 @@ const tools = [
     required: ['generation', 'request', 'target'],
   }),
   tool('game_get_inventory', 'inventory.get', '读取客户端已取得的背包、宠物和相关技能资料。', { readOnly: true }),
-  tool('game_get_battle', 'battle.get', '读取战斗身份、行动者、双方单位、AT、咏唱、资源和可用动作。', { readOnly: true }),
+  tool('game_get_battle', 'battle.get', '读取战斗身份、双方单位、AT、咏唱、资源和可用动作。pet_trait、pet_shield 为单位天性和护盾，trait_events 为已触发原型。trait_paths 为真时普通移动、攻击以 trait_moves、trait_attacks 为准。追加阶段按 trait_choice_kind 从 trait_choices 选择，或用 defend 放弃。', { readOnly: true }),
   tool('game_battle_ui', 'battle.ui', '操作当前行动者的战棋菜单、选目标预览、镜头和紧凑 HUD。', {
     properties: {
       ...battleIdentity,
@@ -152,14 +152,14 @@ const tools = [
     },
     required: [...Object.keys(battleIdentity), 'action'],
   }),
-  tool('game_battle_action', 'battle.action', '使用最新战棋快照为当前人物或宠物提交合法动作。', {
+  tool('game_battle_action', 'battle.action', '使用最新战棋快照为当前人物或宠物提交合法动作。追加阶段仅接受列出的 move 格或 attack 战位，defend 表示放弃本次追加。', {
     properties: {
       ...battleIdentity,
       control: battleControlIdentity,
       kind: choices('string', ['move', 'attack', 'skill', 'interrupt', 'defend', 'escape', 'item', 'pet', 'transform'], '当前行动者可用的动作。'),
       target: integer(-1, int32Max, '移动为棋盘格，攻击、打断和物品为单位显示位，技能按快照的目标类型，变身为快照中的模式。无需目标时省略。'),
       tech: integer(0, int32Max, '技能的 tech、物品槽 8 至 27，或宠物槽 0 至 4、255。其它动作省略。'),
-      key: uint64('物品或收换宠选项的非零 key，按快照原样传入。'),
+      key: uint64('物品或收换宠按快照传入非零 key。仅当动作带 trait_option_key 时，可传入该字符串以启用 Shift 天性，省略则照常出手。'),
     },
     required: [...Object.keys(battleIdentity), 'kind'],
   }),
