@@ -26,6 +26,7 @@ struct PlayerItemRecord {
     std::uint16_t flags; // 原成员偏移：+0xC52。
     std::uint16_t hasDescription; // 原成员偏移：+0xC54。
     std::array<std::uint8_t, 6> bytesC56; // 原成员偏移：+0xC56。
+    std::uint64_t observationVersion = 0; // 本进程收包代次，随槽位交换，不是服务端实例 ID。
 };
 
 } // namespace cg::world

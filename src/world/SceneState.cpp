@@ -1,3 +1,4 @@
+#include <atomic>
 #include "cg/network/CgConnection.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/session/ClientHost.hpp"
@@ -1890,6 +1891,8 @@ static void ApplyPlayerItemFields(
 {
     PlayerItemRecord& record = session.WorldScene().playerItems[index];
     record.used = 1;
+    static std::atomic<std::uint64_t> version{0};
+    record.observationVersion = version.fetch_add(1, std::memory_order_relaxed) + 1;
     if (std::strlen(name) <= 28) {
         record.name = cg::text::FromGbkWide(name);
     }
@@ -5609,7 +5612,7 @@ FieldRequestResult RequestNpcDialogue(session::ClientSession& session, const Nea
     return FieldSendResult(queued);
 }
 
-FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y)
+FieldRequestResult CheckFieldStep(session::ClientSession& session, int x, int y)
 {
     if (!FieldCommandReady(session)) return FieldRequestResult::Unavailable;
     auto& scene = session.WorldScene();
@@ -5628,12 +5631,19 @@ FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y)
             || IsMapCellBlocked_469810(session, x, py) != 0))) return FieldRequestResult::Blocked;
     const std::uint64_t now = platform::ReadTickCount64();
     if (scene.movement.lastMoveTargetTick + 250u > now) return FieldRequestResult::Throttled;
-    scene.movement.lastMoveTargetTick = now;
+    return FieldRequestResult::Applied;
+}
+
+FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y)
+{
+    const auto check = CheckFieldStep(session, x, y);
+    if (check != FieldRequestResult::Applied) return check;
+    session.WorldScene().movement.lastMoveTargetTick = platform::ReadTickCount64();
     PublishMovementTarget(session, x, y);
     return FieldRequestResult::Queued;
 }
 
-FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc)
+FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc, int expectedTarget)
 {
     if (direction < 0 || direction >= static_cast<int>(gDirectionDeltas55D9DC.size())
         || !FieldCommandReady(session)) return FieldRequestResult::Unavailable;
@@ -5643,6 +5653,19 @@ FieldRequestResult RequestFieldTurn(session::ClientSession& session, int directi
     const bool alreadyFacing = scene.player->action->direction == direction;
     const std::uint64_t now = platform::ReadTickCount64();
     if (activateNpc) {
+        if (expectedTarget >= 0) {
+            // 普通邻格交互只发送方向。在转向和发包前要求该格只有本次观察到的对象。
+            bool found = false;
+            const int limit = std::clamp(scene.objectUpperBound, 0, static_cast<int>(scene.objects->size()));
+            for (int i = 0; i < limit; ++i) {
+                const auto& object = (*scene.objects)[static_cast<std::size_t>(i)];
+                if (!object.used || !(object.category & 7u) || !object.action
+                    || object.action->mapX1E0.Peek() != target.x || object.action->mapY1F0.Peek() != target.y) continue;
+                if (found || object.objectIndex != expectedTarget) return FieldRequestResult::NoNpc;
+                found = true;
+            }
+            if (!found) return FieldRequestResult::NoNpc;
+        }
         if (HasWorldObjectAt_4450D0(session, target.x, target.y, 7) == 0) return FieldRequestResult::NoNpc;
         if (scene.lastAdjacentInteractionTick + 500u >= now) return FieldRequestResult::Throttled;
     }

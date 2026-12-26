@@ -132,7 +132,7 @@ std::wstring& ReadSavedAccount_533680(
     std::wstring& output,
     const std::int32_t logicalSlot);
 
-// 原函数：0x00533730。
-void SaveCredentialRecordsWithoutPasswords_533730(session::ClientSession& session);
+// 只在玩家手工登录获得成功回包后提交历史和最近账号。
+void RememberSuccessfulAccount(session::ClientSession& session, std::wstring_view account);
 
 } // namespace cg::login::detail

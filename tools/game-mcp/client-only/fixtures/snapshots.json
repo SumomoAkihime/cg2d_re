@@ -1,0 +1,2049 @@
+{
+  "schema": 1,
+  "provenance": {
+    "说明": "离线示例，取自同次隔离测试的客户端可见观察。以下三组是独立片段，跨组不可当作连续操作。未收录服务器日志、账号、真实网络位置或游戏存档。",
+    "片段": [
+      [
+        "field",
+        "moved"
+      ],
+      [
+        "nurse",
+        "dialogue"
+      ],
+      [
+        "player_turn",
+        "next_turn",
+        "attack_turn",
+        "after_battle"
+      ]
+    ],
+    "真实投影": "人物数值、地图名与坐标、八邻格检查、可见 NPC、护士菜单文字和选项、可见背包和宠物、战场格子、阻挡、单位及可用动作来自同次客户端记录。非连续帧间省略动画及等待。",
+    "脱敏": "角色与宠物改用固定别名。NPC 运行对象、窗口代次、战斗租约、波次与回合及所有连接和会话标识均为示例值，按片段保持关联。单位战位、地图号和道具模板号保留。",
+    "按源码补齐": [
+      "sessions 整体按 ClientAutomation.cpp 的 ListSessions 合成，仅用于单标签离线输入。",
+      "GameAutomation.cpp 的 PlaytestSnapshot 与同类公开快照提供 ok/status、检查能力、可操作状态、scene、面向、空窗口结构和非战斗占位。地图宽高仅补入原快照可确认的法兰城和芙蕾雅，医院宽高未采集，省略。",
+      "护士对话 value 按公开关闭按钮补齐。战斗 control、计时与修订号、属性选择空数组和反馈是合成输入。动作 available 由当时可用选项还原，其余固定命令按不可用补齐。未观察的技能、物品选择和命中预测不补造。"
+    ],
+    "边界": "动作后的客户端变化仅用于回放，不能代替服务端确认、持久化或实际接入验收。"
+  },
+  "sessions": {
+    "ok": true,
+    "status": "observed",
+    "process_id": 10001,
+    "instance_id": "11111111111111111111111111111111",
+    "current_session_id": 1,
+    "sessions": [
+      {
+        "session_id": 1,
+        "initialized": true,
+        "is_current": true,
+        "disconnected": false,
+        "scene_type": 9,
+        "scene_state": 3
+      }
+    ]
+  },
+  "snapshots": {
+    "field": {
+      "ok": true,
+      "status": "observed",
+      "phase": "field",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": -1,
+      "character": {
+        "level": 21,
+        "hp": 164,
+        "max_hp": 164,
+        "mp": 80,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 56,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 2
+      },
+      "map": {
+        "floor": 1000,
+        "name": "法兰城",
+        "x": 277,
+        "y": 88,
+        "moving": false,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 2,
+        "nearby_npcs": [],
+        "width": 300,
+        "height": 300
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "none",
+        "active": false,
+        "can_submit": false
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      },
+      "neighbors": [
+        {
+          "x": 276,
+          "y": 87,
+          "available": true
+        },
+        {
+          "x": 277,
+          "y": 87,
+          "available": true
+        },
+        {
+          "x": 278,
+          "y": 87,
+          "available": true
+        },
+        {
+          "x": 276,
+          "y": 88,
+          "available": true
+        },
+        {
+          "x": 278,
+          "y": 88,
+          "available": true
+        },
+        {
+          "x": 276,
+          "y": 89,
+          "available": true
+        },
+        {
+          "x": 277,
+          "y": 89,
+          "available": true
+        },
+        {
+          "x": 278,
+          "y": 89,
+          "available": true
+        }
+      ]
+    },
+    "moved": {
+      "ok": true,
+      "status": "observed",
+      "phase": "field",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": -1,
+      "character": {
+        "level": 21,
+        "hp": 164,
+        "max_hp": 164,
+        "mp": 80,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 56,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 2
+      },
+      "map": {
+        "floor": 1000,
+        "name": "法兰城",
+        "x": 278,
+        "y": 88,
+        "moving": false,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 2,
+        "nearby_npcs": [],
+        "width": 300,
+        "height": 300
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "none",
+        "active": false,
+        "can_submit": false
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      },
+      "neighbors": [
+        {
+          "x": 277,
+          "y": 87,
+          "available": true
+        },
+        {
+          "x": 278,
+          "y": 87,
+          "available": true
+        },
+        {
+          "x": 279,
+          "y": 87,
+          "available": true
+        },
+        {
+          "x": 277,
+          "y": 88,
+          "available": true
+        },
+        {
+          "x": 279,
+          "y": 88,
+          "available": true
+        },
+        {
+          "x": 277,
+          "y": 89,
+          "available": true
+        },
+        {
+          "x": 278,
+          "y": 89,
+          "available": true
+        },
+        {
+          "x": 279,
+          "y": 89,
+          "available": true
+        }
+      ]
+    },
+    "nurse": {
+      "ok": true,
+      "status": "observed",
+      "phase": "field",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": -1,
+      "character": {
+        "level": 21,
+        "hp": 77,
+        "max_hp": 164,
+        "mp": 47,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 100,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 0
+      },
+      "map": {
+        "floor": 1112,
+        "name": "医院",
+        "x": 8,
+        "y": 31,
+        "moving": false,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 0,
+        "nearby_npcs": [
+          {
+            "id": 701,
+            "x": 8,
+            "y": 30,
+            "name": "护士尤美儿"
+          }
+        ]
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "none",
+        "active": false,
+        "can_submit": false
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 182,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      },
+      "neighbors": [
+        {
+          "x": 7,
+          "y": 30,
+          "available": true
+        },
+        {
+          "x": 8,
+          "y": 30,
+          "available": true
+        },
+        {
+          "x": 9,
+          "y": 30,
+          "available": true
+        },
+        {
+          "x": 7,
+          "y": 31,
+          "available": true
+        },
+        {
+          "x": 9,
+          "y": 31,
+          "available": true
+        },
+        {
+          "x": 7,
+          "y": 32,
+          "available": true
+        },
+        {
+          "x": 8,
+          "y": 32,
+          "available": true
+        },
+        {
+          "x": 9,
+          "y": 32,
+          "available": true
+        }
+      ]
+    },
+    "dialogue": {
+      "ok": true,
+      "status": "observed",
+      "phase": "dialogue",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": 37,
+      "character": {
+        "level": 21,
+        "hp": 77,
+        "max_hp": 164,
+        "mp": 47,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 100,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 0
+      },
+      "map": {
+        "floor": 1112,
+        "name": "医院",
+        "x": 8,
+        "y": 31,
+        "moving": false,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 0,
+        "nearby_npcs": [
+          {
+            "id": 701,
+            "x": 8,
+            "y": 30,
+            "name": "护士尤美儿"
+          }
+        ]
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": true,
+        "reply_supported": true,
+        "kind": "ordinary",
+        "buttons": [
+          2
+        ],
+        "options": [
+          {
+            "row": 0,
+            "text": "          回复魔法(+回复生命力)生命力"
+          },
+          {
+            "row": 2,
+            "text": "                  回复生命力"
+          },
+          {
+            "row": 4,
+            "text": "            回复宠物的生命力和魔法"
+          }
+        ],
+        "lines": [
+          "",
+          "                   要回复吗?",
+          "",
+          "          回复魔法(+回复生命力)生命力",
+          "",
+          "                  回复生命力",
+          "",
+          "            回复宠物的生命力和魔法",
+          "",
+          ""
+        ],
+        "generation": 1,
+        "target": 701,
+        "type": 2,
+        "request": 328,
+        "value": 2
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "none",
+        "active": false,
+        "can_submit": false
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 182,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      }
+    },
+    "player_turn": {
+      "ok": true,
+      "status": "observed",
+      "phase": "player_turn",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": 26,
+      "character": {
+        "level": 21,
+        "hp": 164,
+        "max_hp": 164,
+        "mp": 80,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 56,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 2
+      },
+      "map": {
+        "floor": 100,
+        "name": "芙蕾雅",
+        "x": 481,
+        "y": 196,
+        "moving": true,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 2,
+        "nearby_npcs": [],
+        "width": 840,
+        "height": 610
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "tactical",
+        "active": true,
+        "actor": 5,
+        "width": 17,
+        "height": 17,
+        "movement": 4,
+        "blocked": [
+          2,
+          26,
+          28,
+          49,
+          78,
+          181,
+          256
+        ],
+        "opening": false,
+        "submitted": false,
+        "ending": false,
+        "can_submit": true,
+        "lease": "1",
+        "wave": "1",
+        "sequence": "1",
+        "revision": "1",
+        "owner": 0,
+        "mercenary_actors": false,
+        "timeout": 30000,
+        "remaining_at_snapshot": 30000,
+        "remaining_ms": 25000,
+        "feedback": "",
+        "trait_choices": [],
+        "control": {
+          "centralized": false,
+          "synchronized": true,
+          "is_controller": true,
+          "controller_session_id": "1",
+          "command_session_id": "1",
+          "command_owner": 0,
+          "identity": {
+            "server_instance": "22222222222222222222222222222222",
+            "command_session_id": "1",
+            "connection_id": "1",
+            "binding_epoch": "1",
+            "command_owner": 0,
+            "controller_session_id": "1",
+            "mode_epoch": "1",
+            "revision": "1",
+            "centralized": false
+          }
+        },
+        "units": [
+          {
+            "id": 0,
+            "owner": 0,
+            "cell": 212,
+            "size": 1,
+            "enemy": false,
+            "mercenary": false,
+            "hp": 164,
+            "max_hp": 164,
+            "mp": 80,
+            "max_mp": 80,
+            "cp": 200,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "试玩员"
+          },
+          {
+            "id": 5,
+            "owner": 0,
+            "cell": 246,
+            "size": 1,
+            "enemy": false,
+            "mercenary": false,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "cp": 120,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "随行宠物"
+          },
+          {
+            "id": 10,
+            "owner": -1,
+            "cell": 59,
+            "size": 1,
+            "enemy": true,
+            "mercenary": false,
+            "hp": 75,
+            "max_hp": 75,
+            "mp": 90,
+            "max_mp": 90,
+            "cp": 0,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "迷你蝙蝠"
+          }
+        ],
+        "actions": [
+          {
+            "kind": "move",
+            "available": true
+          },
+          {
+            "kind": "attack",
+            "available": true
+          },
+          {
+            "kind": "interrupt",
+            "available": false
+          },
+          {
+            "kind": "defend",
+            "available": true
+          },
+          {
+            "kind": "escape",
+            "available": false
+          },
+          {
+            "kind": "transform",
+            "available": false
+          }
+        ]
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      }
+    },
+    "next_turn": {
+      "ok": true,
+      "status": "observed",
+      "phase": "player_turn",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": 26,
+      "character": {
+        "level": 21,
+        "hp": 164,
+        "max_hp": 164,
+        "mp": 80,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 56,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 2
+      },
+      "map": {
+        "floor": 100,
+        "name": "芙蕾雅",
+        "x": 481,
+        "y": 196,
+        "moving": true,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 2,
+        "nearby_npcs": [],
+        "width": 840,
+        "height": 610
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "tactical",
+        "active": true,
+        "actor": 0,
+        "width": 17,
+        "height": 17,
+        "movement": 5,
+        "blocked": [
+          2,
+          26,
+          28,
+          49,
+          78,
+          181,
+          256
+        ],
+        "opening": false,
+        "submitted": false,
+        "ending": false,
+        "can_submit": true,
+        "lease": "1",
+        "wave": "1",
+        "sequence": "2",
+        "revision": "2",
+        "owner": 0,
+        "mercenary_actors": false,
+        "timeout": 30000,
+        "remaining_at_snapshot": 30000,
+        "remaining_ms": 25000,
+        "feedback": "",
+        "trait_choices": [],
+        "control": {
+          "centralized": false,
+          "synchronized": true,
+          "is_controller": true,
+          "controller_session_id": "1",
+          "command_session_id": "1",
+          "command_owner": 0,
+          "identity": {
+            "server_instance": "22222222222222222222222222222222",
+            "command_session_id": "1",
+            "connection_id": "1",
+            "binding_epoch": "1",
+            "command_owner": 0,
+            "controller_session_id": "1",
+            "mode_epoch": "1",
+            "revision": "1",
+            "centralized": false
+          }
+        },
+        "units": [
+          {
+            "id": 0,
+            "owner": 0,
+            "cell": 212,
+            "size": 1,
+            "enemy": false,
+            "mercenary": false,
+            "hp": 164,
+            "max_hp": 164,
+            "mp": 80,
+            "max_mp": 80,
+            "cp": 200,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "试玩员"
+          },
+          {
+            "id": 5,
+            "owner": 0,
+            "cell": 178,
+            "size": 1,
+            "enemy": false,
+            "mercenary": false,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "cp": 120,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "随行宠物"
+          },
+          {
+            "id": 10,
+            "owner": -1,
+            "cell": 59,
+            "size": 1,
+            "enemy": true,
+            "mercenary": false,
+            "hp": 75,
+            "max_hp": 75,
+            "mp": 90,
+            "max_mp": 90,
+            "cp": 0,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "迷你蝙蝠"
+          }
+        ],
+        "actions": [
+          {
+            "kind": "move",
+            "available": true
+          },
+          {
+            "kind": "attack",
+            "available": true
+          },
+          {
+            "kind": "interrupt",
+            "available": false
+          },
+          {
+            "kind": "defend",
+            "available": true
+          },
+          {
+            "kind": "escape",
+            "available": true
+          },
+          {
+            "kind": "transform",
+            "available": false
+          }
+        ]
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      }
+    },
+    "attack_turn": {
+      "ok": true,
+      "status": "observed",
+      "phase": "player_turn",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": 26,
+      "character": {
+        "level": 21,
+        "hp": 164,
+        "max_hp": 164,
+        "mp": 80,
+        "max_mp": 80,
+        "experience": 1491,
+        "injury": 1,
+        "gold": 56,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 2
+      },
+      "map": {
+        "floor": 100,
+        "name": "芙蕾雅",
+        "x": 481,
+        "y": 196,
+        "moving": true,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 2,
+        "nearby_npcs": [],
+        "width": 840,
+        "height": 610
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "tactical",
+        "active": true,
+        "actor": 5,
+        "width": 17,
+        "height": 17,
+        "movement": 4,
+        "blocked": [
+          2,
+          26,
+          28,
+          49,
+          78,
+          181,
+          256
+        ],
+        "opening": false,
+        "submitted": false,
+        "ending": false,
+        "can_submit": true,
+        "lease": "1",
+        "wave": "1",
+        "sequence": "3",
+        "revision": "3",
+        "owner": 0,
+        "mercenary_actors": false,
+        "timeout": 30000,
+        "remaining_at_snapshot": 30000,
+        "remaining_ms": 25000,
+        "feedback": "",
+        "trait_choices": [],
+        "control": {
+          "centralized": false,
+          "synchronized": true,
+          "is_controller": true,
+          "controller_session_id": "1",
+          "command_session_id": "1",
+          "command_owner": 0,
+          "identity": {
+            "server_instance": "22222222222222222222222222222222",
+            "command_session_id": "1",
+            "connection_id": "1",
+            "binding_epoch": "1",
+            "command_owner": 0,
+            "controller_session_id": "1",
+            "mode_epoch": "1",
+            "revision": "1",
+            "centralized": false
+          }
+        },
+        "units": [
+          {
+            "id": 0,
+            "owner": 0,
+            "cell": 145,
+            "size": 1,
+            "enemy": false,
+            "mercenary": false,
+            "hp": 135,
+            "max_hp": 164,
+            "mp": 80,
+            "max_mp": 80,
+            "cp": 200,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "试玩员"
+          },
+          {
+            "id": 5,
+            "owner": 0,
+            "cell": 178,
+            "size": 1,
+            "enemy": false,
+            "mercenary": false,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "cp": 140,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "随行宠物"
+          },
+          {
+            "id": 10,
+            "owner": -1,
+            "cell": 109,
+            "size": 1,
+            "enemy": true,
+            "mercenary": false,
+            "hp": 75,
+            "max_hp": 75,
+            "mp": 90,
+            "max_mp": 90,
+            "cp": 0,
+            "max_cp": 200,
+            "range": 1,
+            "defending": false,
+            "escaped": false,
+            "revivable": false,
+            "ailments": 0,
+            "pet_shield": 0,
+            "name": "迷你蝙蝠"
+          }
+        ],
+        "actions": [
+          {
+            "kind": "move",
+            "available": true
+          },
+          {
+            "kind": "attack",
+            "available": true
+          },
+          {
+            "kind": "interrupt",
+            "available": false
+          },
+          {
+            "kind": "defend",
+            "available": true
+          },
+          {
+            "kind": "escape",
+            "available": false
+          },
+          {
+            "kind": "transform",
+            "available": false
+          }
+        ]
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 40,
+            "next_experience": 39775,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      }
+    },
+    "after_battle": {
+      "ok": true,
+      "status": "observed",
+      "phase": "field",
+      "checked_step": true,
+      "checked_hospital": true,
+      "can_act": true,
+      "scene": {
+        "name": "world",
+        "type": 9,
+        "state": 3,
+        "pending_type": null
+      },
+      "focused_window": -1,
+      "character": {
+        "level": 21,
+        "hp": 135,
+        "max_hp": 164,
+        "mp": 80,
+        "max_mp": 80,
+        "experience": 1511,
+        "injury": 1,
+        "gold": 56,
+        "job": "游民",
+        "name": "试玩员",
+        "facing": 2
+      },
+      "map": {
+        "floor": 100,
+        "name": "芙蕾雅",
+        "x": 482,
+        "y": 196,
+        "moving": false,
+        "waiting_for_map": false,
+        "transition_pending": false,
+        "id": 0,
+        "facing": 2,
+        "nearby_npcs": [],
+        "width": 840,
+        "height": 610
+      },
+      "dialogue": {
+        "ok": true,
+        "status": "observed",
+        "active": false,
+        "reply_supported": false
+      },
+      "battle": {
+        "ok": true,
+        "status": "observed",
+        "mode": "none",
+        "active": false,
+        "can_submit": false
+      },
+      "shop": {
+        "ok": true,
+        "status": "observed",
+        "active": false
+      },
+      "inventory": {
+        "ok": true,
+        "status": "observed",
+        "available": true,
+        "bag_page": 0,
+        "bag_pages": 5,
+        "items": [
+          {
+            "slot": 8,
+            "equipment": false,
+            "name": "行动力1",
+            "id": 20213004,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 9,
+            "equipment": false,
+            "name": "MP1",
+            "id": 20213006,
+            "count": 0,
+            "type": 240,
+            "level": 1,
+            "image": 27511
+          },
+          {
+            "slot": 10,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 11,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18005,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27961
+          },
+          {
+            "slot": 12,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 13,
+            "equipment": false,
+            "name": "低级材料币",
+            "id": 802027,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 252059
+          },
+          {
+            "slot": 14,
+            "equipment": false,
+            "name": "魔石(12G)",
+            "id": 18026,
+            "count": 1,
+            "type": 26,
+            "level": 1,
+            "image": 27958
+          }
+        ],
+        "pets": [
+          {
+            "slot": 0,
+            "species_name": "红色口臭鬼",
+            "level": 21,
+            "experience": 60,
+            "next_experience": 39775,
+            "hp": 261,
+            "max_hp": 261,
+            "mp": 1169,
+            "max_mp": 1169,
+            "status": 2,
+            "following": false,
+            "name": "随行宠物",
+            "techniques": [
+              {
+                "slot": 0,
+                "tech": 7300,
+                "name": "攻击",
+                "description": "能以普通物理攻击给与打击",
+                "mp": 0
+              },
+              {
+                "slot": 1,
+                "tech": 7400,
+                "name": "防御",
+                "description": "能防守来自物理攻击的打击",
+                "mp": 0
+              }
+            ]
+          }
+        ],
+        "skills": []
+      },
+      "neighbors": [
+        {
+          "x": 481,
+          "y": 195,
+          "available": true
+        },
+        {
+          "x": 482,
+          "y": 195,
+          "available": true
+        },
+        {
+          "x": 483,
+          "y": 195,
+          "available": true
+        },
+        {
+          "x": 481,
+          "y": 196,
+          "available": true
+        },
+        {
+          "x": 483,
+          "y": 196,
+          "available": true
+        },
+        {
+          "x": 481,
+          "y": 197,
+          "available": true
+        },
+        {
+          "x": 482,
+          "y": 197,
+          "available": true
+        },
+        {
+          "x": 483,
+          "y": 197,
+          "available": true
+        }
+      ]
+    }
+  }
+}

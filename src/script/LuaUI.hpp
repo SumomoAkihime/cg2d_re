@@ -73,6 +73,8 @@ void startCopilot(session::ClientSession& session, int x, int y);
 void stopCopilot(session::ClientSession& session);
 int getAutoCopliotState(session::ClientSession& session);
 std::vector<std::pair<int,int>> getAutoCopliotRoute(session::ClientSession& session);
+std::vector<std::pair<int,int>> ShortRoute(session::ClientSession&, int x, int y, bool start);
+const char* ShortRouteStatus(session::ClientSession&, bool cancel);
 void CopilotProc(session::ClientSession& session);
 void AutoBattleProc(session::ClientSession& session);
 void InitializeAutoBattle(session::ClientSession& session);

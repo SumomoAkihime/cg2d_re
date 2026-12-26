@@ -300,6 +300,8 @@ void FinishWindowFrame(session::ClientSession& session)
     if (!tactical) {
         script::AutoBattleProc(session);
         script::CopilotProc(session);
+    } else {
+        script::ShortRouteStatus(session, true);
     }
 }
 

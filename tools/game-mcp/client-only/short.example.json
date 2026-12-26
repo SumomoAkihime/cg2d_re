@@ -1,0 +1,10 @@
+{
+  "pipe": "ai-test-1",
+  "character": "示例角色",
+  "allow": [
+    "step"
+  ],
+  "minutes": 5,
+  "max_actions": 3,
+  "permit": "replace-before-use"
+}

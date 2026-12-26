@@ -450,7 +450,7 @@ void HighlightBoomerang(Highlight& highlight, const Snapshot& state, const Unit&
 }
 
 int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& actor, ActionChoice choice, int hover,
-    int preferredUnit = -1)
+    int preferredUnit = -1, bool targetOnly = false)
 {
     // 追加行动只使用服务端列出的格子或敌方战斗位，不套用普通移动力和开场突进。
     const bool petPath=state.traitPaths && state.traitChoices.empty() &&
@@ -665,7 +665,10 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             }
         }
     }
-    if (piercing) {
+    // 射程底色只影响渲染。批量查询仍走下方相同的目标判定。
+    if (targetOnly) {
+        // 不生成整张棋盘的底色。
+    } else if (piercing) {
         highlight.range = PiercingFistRange(state, actor, selection.reach);
     } else if (warning || resonance) {
         for (const auto& unit : state.units) {
@@ -2006,38 +2009,78 @@ bool InputClockRunning(const BattleSession& battle)
     return battle.latest && !battle.latest->inputPending && Remaining(battle) > 0;
 }
 
+int CommandRemainingMs(const BattleSession& battle)
+{
+    return battle.latest ? Remaining(battle) : 0;
+}
+
+static ActionPreview::Target ControlTarget(const Snapshot& state, const Unit& actor, ActionChoice choice)
+{
+    using Target = ActionPreview::Target;
+    switch (choice.kind) {
+    case Kind::Defend:
+    case Kind::Escape:
+    case Kind::Pet: return Target::None;
+    case Kind::Transform: return Target::Mode;
+    default: {
+        const auto aim = ReadSelection(state, actor, choice).aim;
+        if (aim == Aim::Automatic) return Target::None;
+        return aim == Aim::Ground ? Target::Cell : Target::Unit;
+    }
+    }
+}
+
+static bool CheckControlTarget(const Snapshot& state, const Unit& actor, ActionChoice choice,
+    ActionPreview::Target type, int target, Highlight& highlight)
+{
+    using Target = ActionPreview::Target;
+    if (type == Target::None) return target == -1;
+    if (type == Target::Mode) return target == actor.transformMode;
+    const auto* unit = type == Target::Unit ? FindUnit(state, target) : nullptr;
+    const int cell = type == Target::Cell ? target : (unit ? unit->cell : -1);
+    return ValidCell(cell) && UpdateHighlight(highlight, state, actor, choice, cell,
+        unit ? unit->id : -1, true) == target;
+}
+
+ActionPreview PreviewControlAction(session::ClientSession& session, ActionChoice choice, std::optional<int> focus)
+{
+    ActionPreview result;
+    auto* source = CommandSession(session);
+    if (!source || !ActionAvailable(session, choice)) return result;
+    const auto& state = *source->Tactical().latest;
+    const auto* actor = FindUnit(state, state.active);
+    if (!actor || !ValidCell(actor->cell)) return result;
+    result.type = ControlTarget(state, *actor, choice);
+    const auto consider = [&](int target) {
+        Highlight highlight;
+        if (!CheckControlTarget(state, *actor, choice, result.type, target, highlight)) return;
+        result.targets.push_back(target);
+        if (focus && target == *focus) result.detail = std::move(highlight);
+    };
+    switch (result.type) {
+    case ActionPreview::Target::None: consider(-1); break;
+    case ActionPreview::Target::Mode: consider(actor->transformMode); break;
+    case ActionPreview::Target::Cell:
+        for (int cell = 0; cell < kBoardCells; ++cell) consider(cell);
+        break;
+    case ActionPreview::Target::Unit:
+        for (const auto& unit : state.units) consider(unit.id);
+        break;
+    }
+    return result;
+}
+
 bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, int target)
 {
     auto* source = CommandSession(session);
     if (!source || !ActionAvailable(session, choice)) return false;
     auto& battle = session.Tactical();
     const auto& state = *source->Tactical().latest;
-    const auto& actor = *FindUnit(state, state.active);
-    if (!ValidCell(actor.cell)) return false;
-
-    switch (choice.kind) {
-    case Kind::Defend:
-    case Kind::Escape:
-    case Kind::Pet:
-        if (target != -1) return false;
-        break;
-    case Kind::Transform:
-        if (target != actor.transformMode) return false;
-        break;
-    default: {
-        const Selection selection = ReadSelection(state, actor, choice);
-        if (selection.aim == Aim::Automatic) {
-            if (target != -1) return false;
-        } else {
-            const auto* unit = selection.aim == Aim::Ground ? nullptr : FindUnit(state, target);
-            const int cell = selection.aim == Aim::Ground ? target : (unit ? unit->cell : -1);
-            Highlight highlight;
-            if (!ValidCell(cell) || UpdateHighlight(highlight, state, actor, choice, cell,
-                unit ? unit->id : -1) != target) return false;
-        }
-        break;
-    }
-    }
+    const auto* actor = FindUnit(state, state.active);
+    Highlight highlight;
+    if (!actor || !ValidCell(actor->cell) ||
+        !CheckControlTarget(state, *actor, choice, ControlTarget(state, *actor, choice), target, highlight))
+        return false;
 
     // MCP 显式传入选项，避免桌面的 Shift 状态改变自动化指令。
     return Send(session, *battle.controls, choice, target, false);

@@ -91,6 +91,7 @@ struct LoginRequestState {
     std::int32_t openUrlAfterMessage = 0; // 原 0x9A6EA8，提示完成后的链接请求。
     std::wstring password; // 原 0xDA38DC，账号登录第2文本。
     std::wstring account; // 原 0xDA3A5C，账号登录第3文本。
+    bool rememberManualLogin = false; // 仅玩家手工选线的这次请求可更新登录偏好。
     bool autoLoginPending = false; // 命令行只为发起连接请求一次自动选角。
     std::int32_t autoLoginCharacterSlot = -1; // 后建会话不继承首会话的命令行角色槽。
     std::uint64_t characterLoginAttempt = 0; // 本会话的原角色登录请求序号。

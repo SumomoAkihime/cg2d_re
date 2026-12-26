@@ -173,6 +173,15 @@ const Unit* CommandUnit(session::ClientSession& session);
 bool ActionAvailable(session::ClientSession& session, ActionChoice choice);
 bool CommandFrameReady(session::ClientSession& session);
 bool InputClockRunning(const BattleSession& battle);
+// 查询和提交共享目标判定。结果只描述客户端当前预览，不预言服务端结算。
+struct ActionPreview {
+    enum class Target { None, Mode, Cell, Unit };
+    Target type = Target::None;
+    std::vector<int> targets;
+    std::optional<Highlight> detail;
+};
+ActionPreview PreviewControlAction(session::ClientSession& session, ActionChoice choice, std::optional<int> focus);
+int CommandRemainingMs(const BattleSession& battle);
 bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, int target);
 
 enum class MenuAction { Commands, Skills, Crafts, Magic, Back, Attack, Move, Skill, Items, Pets };

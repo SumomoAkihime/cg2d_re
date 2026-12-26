@@ -1,0 +1,23 @@
+{
+  "mode": "long",
+  "pipe": "ai-test-1",
+  "binding": {
+    "endpoint": "127.0.0.1:1",
+    "line": 0,
+    "slot": 0,
+    "registration": 0,
+    "account_tag": "0"
+  },
+  "character": "占位示例请使用绑定命令",
+  "allow": [],
+  "npcs": [],
+  "minutes": 600,
+  "interval_ms": 350,
+  "retries": 3,
+  "grant_until_ms": "manual",
+  "budget": {
+    "total": 0,
+    "once": 0,
+    "reserve": 0
+  }
+}

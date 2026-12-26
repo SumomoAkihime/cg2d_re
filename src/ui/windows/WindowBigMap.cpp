@@ -743,6 +743,27 @@ struct BigMapWindowState final {
         return false;
     }
 
+    void BeginMapWalk() {
+        auto& session=*window.ownerSession;
+        const auto it=annotations.find({targetX,targetY});
+        const bool npc=!customPointsMode && it!=annotations.end() && it->second.category==6;
+        if (npc && session.WorldScene().map.crypt) {
+            const auto& pos=*session.WorldScene().map.crypt;
+            if (std::max(std::abs(pos.playerX.Peek()-targetX),std::abs(pos.playerY.Peek()-targetY))==1) {
+                stopCopilot(session);
+                return;
+            }
+        }
+        // startCopilot 同步规划，下一帧才开始移动。让人物停在已经算出的最后一个邻格。
+        startCopilot(session,targetX,targetY);
+        if (!npc) return;
+        const auto path=getAutoCopliotRoute(session);
+        if (path.size()>=2 && path.back()==std::pair{targetX,targetY}) {
+            const auto [x,y]=path[path.size()-2];
+            if (std::max(std::abs(x-targetX),std::abs(y-targetY))==1) startCopilot(session,x,y);
+        }
+    }
+
     bool MapHit() const {
         if (!mapReady) return false;
         for (int i = CustomSource; i <= CustomTextSource; ++i) if (ElementHit(i)) return false;
@@ -1090,7 +1111,7 @@ struct BigMapWindowState final {
                         map.PanFrom(point.x, point.y, visibleCenterX - (map.x + map.w / 2), 0);
                     }
                     dragging = movingWindow = false;
-                    if (doubleClick || retarget) startCopilot(*window.ownerSession, targetX, targetY);
+                    if (doubleClick || retarget) BeginMapWalk();
                     lastListClickX = point.x; lastListClickY = point.y;
                     SyncControls();
                     RefreshText();
@@ -1126,7 +1147,7 @@ struct BigMapWindowState final {
                     case BigMapButton::CoordinateList: ToggleCoordinateList(); break;
                     case BigMapButton::Center: followPlayer = true; break;
                     case BigMapButton::Walk:
-                        startCopilot(*window.ownerSession, targetX, targetY);
+                        BeginMapWalk();
                         break;
                     }
                 } else if (index >= CategoryFirst && index < CategoryEnd) {
@@ -1147,6 +1168,11 @@ struct BigMapWindowState final {
             RefreshText();
             return 1;
         }
+        if (targetX>=0 && mapReady && Hit(32,73,56,18)) {
+            mapClickPending=false;
+            if (events & MouseFlag_LDownEvent) BeginMapWalk();
+            return 1;
+        }
         if (events & (MouseFlag_LDownEvent | MouseFlag_RDownEvent)) lastListClickX = lastListClickY = -1;
         if (!mapReady) return 1;
         const auto point = map.ScreenToMap(static_cast<int>(window.ownerSession->UiFrame().mouse.state->mouseX) - window.x - map.x,
@@ -1159,7 +1185,7 @@ struct BigMapWindowState final {
             if (valid) {
                 static_cast<void>(audio::PlaySe_52C450(*window.ownerSession, 52, 320));
                 targetX = point.first; targetY = point.second;
-                startCopilot(*window.ownerSession, targetX, targetY);
+                BeginMapWalk();
             }
         } else if (events & MouseFlag_LDownEvent) {
             mapClickPending = true;
@@ -1174,7 +1200,7 @@ struct BigMapWindowState final {
             const bool retarget = getAutoCopliotState(*window.ownerSession) && (targetX != point.first || targetY != point.second);
             targetX = point.first; targetY = point.second;
             if (retarget) {
-                startCopilot(*window.ownerSession, targetX, targetY);
+                BeginMapWalk();
             }
         }
         SyncControls();

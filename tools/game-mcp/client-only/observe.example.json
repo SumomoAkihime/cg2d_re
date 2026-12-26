@@ -1,0 +1,7 @@
+{
+  "pipe": "cg2d-pilot",
+  "character": "试玩员",
+  "allow": [],
+  "minutes": 20,
+  "max_actions": 60
+}

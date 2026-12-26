@@ -247,6 +247,7 @@ void ConsumeAutoLoginCommandLine(network::CgConnection& connection, const std::u
         connection.Owner().WorldScene().sceneType = 2;
         request.password = password;
         request.account = account;
+        request.rememberManualLogin = false;
         request.selectedServerIndex = std::bit_cast<std::int16_t>(
             static_cast<std::uint16_t>(serverIndex));
         if (groupIndex != 0) {

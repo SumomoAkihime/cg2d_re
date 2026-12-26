@@ -112,8 +112,9 @@ double GetSquaredWorldDistance_46FB80(float x, float y, float targetX, float tar
 namespace detail {
 
 enum class FieldRequestResult { Queued, Applied, Unavailable, Blocked, Throttled, NoNpc, QueueFull };
+FieldRequestResult CheckFieldStep(session::ClientSession& session, int x, int y);
 FieldRequestResult QueueFieldStep(session::ClientSession& session, int x, int y);
-FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc);
+FieldRequestResult RequestFieldTurn(session::ClientSession& session, int direction, bool activateNpc, int expectedTarget = -1);
 
 struct NearbyNpc {
     std::int32_t objectIndex;

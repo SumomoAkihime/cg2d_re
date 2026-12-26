@@ -134,6 +134,7 @@ struct SavedStateStorage final {
     SavedPhysicalRecord current {}; // 原FF4918，完整当前运行记录。
     std::int32_t autoLoginCachedPhysicalSlot = -1; // ALM02，仅标记所属记录中的内存凭据。
     std::array<bool, 10> credentialsDirty {}; // 只提交本会话实际编辑过的凭据，不能重写浏览快照。
+    std::wstring pageAccountKey; // 当前分页最后成功的手工登录，其他分页不覆盖。
     std::wstring boundAccountDirectory; // 只在角色进入时重绑，旧角色收尾不跟随登录草稿。
 };
 
@@ -746,6 +747,84 @@ static std::int32_t PersistCurrentSavedRecord_520200(session::ClientSession& ses
     return result;
 }
 
+// 只保存已有账号目录的十六进制键，不另存口令或复制角色设置。
+static std::wstring RecentAccountPath()
+{
+    return std::format(L"{}\\accounts\\last-login.txt", platform::gDataPath);
+}
+
+static std::wstring ReadRecentAccountKey()
+{
+    auto* file = _wfopen(RecentAccountPath().c_str(), L"rb");
+    if (!file) return {};
+    std::array<char, 101> bytes{};
+    const auto count = std::fread(bytes.data(), 1, bytes.size(), file);
+    const bool valid = !std::ferror(file) && count > 0 && count <= 100 && count % 2 == 0;
+    std::fclose(file);
+    if (!valid) return {};
+    const std::string_view key(bytes.data(), count);
+    if (key.find_first_not_of("0123456789ABCDEF") != std::string_view::npos) return {};
+    return std::wstring(key.begin(), key.end());
+}
+
+static bool StoreRecentAccountKey(const std::wstring& key)
+{
+    const auto path = RecentAccountPath();
+    const auto stage = std::format(L"{}.{}.tmp", path, ::GetCurrentProcessId());
+    std::string bytes;
+    for (const wchar_t ch : key) bytes.push_back(static_cast<char>(ch));
+    auto* file = _wfopen(stage.c_str(), L"wb");
+    if (!file) return false;
+    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    const int closed = std::fclose(file);
+    if (written && closed == 0 && ::MoveFileExW(stage.c_str(), path.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    static_cast<void>(::DeleteFileW(stage.c_str()));
+    return false;
+}
+
+void RememberSuccessfulAccount(session::ClientSession& session, const std::wstring_view account)
+try {
+    if (account.empty()) return;
+    auto& saved = *session.SavedLogin().data;
+    saved.autoLoginCachedPhysicalSlot = -1;
+    saved.pageAccountKey = EncodeSavedAccountName(account);
+    auto record = saved.current;
+    record.inputs04[1].clear();
+    record.inputs04[2] = account;
+    if (SaveAccountRecord(record, true) == 0 || !StoreRecentAccountKey(saved.pageAccountKey)) {
+        m_log_iw(L"无法更新最近登录记录，请检查客户端数据目录的写入权限。");
+    }
+} catch (const std::exception&) {
+    m_log_iw(L"最近登录记录保存失败，本次登录继续。");
+}
+
+static void SelectRecentAccount(session::ClientSession& session)
+try {
+    auto& saved = *session.SavedLogin().data;
+    const auto key = saved.pageAccountKey.empty() ? ReadRecentAccountKey() : saved.pageAccountKey;
+    if (key.empty()) return;
+    for (std::int32_t index = 0; index < saved.mappingCount; ++index) {
+        const auto physical = saved.logicalToPhysical[index];
+        if (EncodeSavedAccountName(saved.records[physical].inputs04[2]) == key) {
+            session.SavedLogin().selectedSlot = index;
+            return;
+        }
+    }
+    // 十槽已满时账号仍有独立存档。仅在内存中回显，不替换磁盘上的旧槽。
+    SavedPhysicalRecord recent;
+    const auto path = std::format(L"{}\\accounts\\{}\\save.dat", platform::gDataPath, key);
+    if (LoadSavedRecordFile(path, recent) != 0 && EncodeSavedAccountName(recent.inputs04[2]) == key) {
+        recent.inputs04[1].clear();
+        const auto index = saved.newPhysical >= 0 ? saved.mappingCount - 1 : 0;
+        if (index < 0 || index >= saved.mappingCount) return;
+        saved.records[saved.logicalToPhysical[index]] = std::move(recent);
+        session.SavedLogin().selectedSlot = index;
+    }
+} catch (const std::exception&) {
+    m_log_iw(L"最近登录记录不可用，沿用原登录历史。");
+}
+
 // 原 sub_533860@[0x533860,0x5338E1)：删除一组物理槽保存文件。
 static void DeleteSavedFiles_533860(
     session::ClientSession& session,
@@ -755,6 +834,9 @@ static void DeleteSavedFiles_533860(
     if (physicalSlot < 0 || physicalSlot >= 10) { return; }
     const auto account = saved.records[physicalSlot].inputs04[2];
     if (account.empty()) return;
+    const auto key = EncodeSavedAccountName(account);
+    if (saved.pageAccountKey == key) saved.pageAccountKey.clear();
+    if (ReadRecentAccountKey() == key) static_cast<void>(::DeleteFileW(RecentAccountPath().c_str()));
     if (saved.autoLoginCachedPhysicalSlot == physicalSlot) {
         saved.autoLoginCachedPhysicalSlot = -1;
     }
@@ -985,8 +1067,9 @@ std::int32_t InitializeSavedState_533300(session::ClientSession& session)
         saved.records[cachedPhysicalSlot].inputs04[1] = cachedCredentials[0];
         saved.records[cachedPhysicalSlot].inputs04[2] = cachedCredentials[1];
     }
+    if (cachedPhysicalSlot == -1) SelectRecentAccount(session);
     const std::int32_t physicalSlot =
-        saved.logicalToPhysical[0];
+        saved.logicalToPhysical[session.SavedLogin().selectedSlot];
     if (physicalSlot < 0 || physicalSlot >= 10) { return 0; }
     saved.current = saved.records[physicalSlot];
     return 1;
@@ -1312,25 +1395,6 @@ std::wstring& ReadSavedAccount_533680(
     if (physicalSlot < 0 || physicalSlot >= 10) { return output; }
     output = session.SavedLogin().data->records[physicalSlot].inputs04[2];
     return output;
-}
-
-// 原函数：0x00533730。
-void SaveCredentialRecordsWithoutPasswords_533730(session::ClientSession& session)
-{
-    auto& saved = *session.SavedLogin().data;
-
-    for (std::int32_t physicalSlot = 0;
-         physicalSlot < 10;
-         ++physicalSlot) {
-        if (saved.active[physicalSlot] != 1 || !saved.credentialsDirty[physicalSlot]) {
-            continue;
-        }
-
-        const auto& record = saved.records[physicalSlot];
-        if (record.inputs04[2].empty() || record.inputs04[1].empty()) { continue; }
-        if (SaveAccountRecord(record, true) == 0) return;
-        saved.credentialsDirty[physicalSlot] = false;
-    }
 }
 
 } // namespace cg::login::detail

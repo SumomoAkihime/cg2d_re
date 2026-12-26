@@ -1,7 +1,8 @@
+import { isObject, uint64Max, uint64Pattern, validateValue } from './validation.mjs';
+export { isObject };
+
 const int32Min = -2147483648;
 const int32Max = 2147483647;
-const uint64Max = '18446744073709551615';
-const uint64Pattern = '^(?:0|[1-9][0-9]{0,19})$';
 
 const integer = (minimum, maximum, description) => ({ type: 'integer', minimum, maximum, description });
 const string = (minLength, maxLength, description) => ({ type: 'string', minLength, maxLength, description });
@@ -116,13 +117,19 @@ const tools = [
     required: ['slot', 'name', 'attributes', 'elements'],
   }),
   tool('game_move', 'field.move', '向当前坐标相邻的一格发起移动。随后读取位置和是否遇敌。', {
-    properties: { x: integer(0, 32767, '目标地图横坐标。'), y: integer(0, 32767, '目标地图纵坐标。') },
+    properties: { x: integer(0, 32767, '目标地图横坐标。'), y: integer(0, 32767, '目标地图纵坐标。'),
+      expected_floor: integer(0, 2147483647, '起点地图编号。三个起点参数需同时提供。'),
+      expected_x: integer(0, 32767, '起点横坐标。'), expected_y: integer(0, 32767, '起点纵坐标。') },
     required: ['x', 'y'],
   }),
   tool('game_turn', 'field.turn', '改变朝向，可选与前方邻格合法 NPC 互动。', {
     properties: {
       direction: integer(0, 7, '0 至 7 依次为北、东北、东、东南、南、西南、西、西北。'),
       interact: { type: 'boolean', default: false, description: '为 true 时尝试激活前方邻格 NPC。' },
+      expected_floor: integer(0, int32Max, '交互起点地图。绑定 NPC 时四个 expected 参数必须一起提供。'),
+      expected_x: integer(0, 32767, '交互起点横坐标。'),
+      expected_y: integer(0, 32767, '交互起点纵坐标。'),
+      expected_target: integer(0, int32Max, '相邻格唯一对象的 nearby_npcs[].id。'),
     },
     required: ['direction'],
   }),
@@ -134,6 +141,9 @@ const tools = [
       target: integer(int32Min, int32Max, '对话快照 target。'),
       button: choices('integer', [1, 2, 4, 8, 16, 32], '当前窗口可用的单个按钮，与 row 二选一。'),
       row: integer(0, int32Max, '当前窗口返回的零基选择行，与 button 二选一。'),
+      expected_hp: integer(0, int32Max, '已观察的人物 HP，变化则拒绝提交。'),
+      expected_mp: integer(0, int32Max, '已观察的人物 MP，变化则拒绝提交。'),
+      expected_gold: integer(0, int32Max, '已观察的随身金币，变化则拒绝提交。'),
     },
     required: ['generation', 'request', 'target'],
   }),
@@ -195,6 +205,17 @@ const tools = [
 const dialogueSchema = tools.find(({ method }) => method === 'dialogue.reply').definition.inputSchema;
 dialogueSchema.oneOf = [{ required: ['button'] }, { required: ['row'] }];
 
+const action = tools.find(({ method }) => method === 'battle.action').definition.inputSchema;
+tools.push(
+  tool('game_get_shop', 'shop.get', '仅读取已打开的商店窗口、报价、数量限制与选择状态。货币按窗口文字解释，不默认按金币计算。', { readOnly: true }),
+  tool('game_get_playtest_snapshot', 'playtest.snapshot', '同一帧读取场景、可操作阶段、人物、地图、对话与战斗。仅供当前标签，inventory=true 附带背包、宠物与技能。', {
+    readOnly: true, properties: { inventory: { type: 'boolean', default: false } },
+  }),
+  tool('game_get_legal_actions', 'battle.preview', '查询指定动作当前可选的全部目标，不发令。传 target 可另查该目标的路径和范围。沿用战斗快照的身份、选项与 key，无目标动作返回 [-1]。', {
+    readOnly: true, properties: { ...action.properties }, required: [...action.required],
+  }),
+);
+
 const battleUiSchema = tools.find(({ method }) => method === 'battle.ui').definition.inputSchema;
 battleUiSchema.if = { properties: { action: { const: 'skill' } } };
 battleUiSchema.then = { required: ['tech'] };
@@ -208,55 +229,26 @@ battleSchema.allOf = [
   { if: { properties: { kind: { const: 'pet' } } }, then: { required: ['tech', 'key'] } },
 ];
 
+tools.find(({ method }) => method === 'battle.preview').definition.inputSchema.allOf =
+  battleSchema.allOf.slice(1).map(({ if: condition, then }) => ({
+    if: condition, then: { required: then.required.filter((name) => name !== 'target') },
+  }));
+
 export const definitions = tools.map(({ definition }) => definition);
 export const toolsByName = new Map(tools.map((entry) => [entry.definition.name, entry]));
-export const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-
-function validateValue(schema, value, path) {
-  if (schema.enum && !schema.enum.includes(value)) return `${path} 的取值不在允许列表中。`;
-
-  if (schema.type === 'object') {
-    if (!isObject(value)) return `${path} 必须是对象。`;
-    for (const key of schema.required ?? []) {
-      if (!Object.hasOwn(value, key)) return `${path}.${key} 是必填参数。`;
-    }
-    for (const key of Object.keys(value)) {
-      if (!Object.hasOwn(schema.properties, key)) return `${path} 含未声明的参数。`;
-      const error = validateValue(schema.properties[key], value[key], `${path}.${key}`);
-      if (error) return error;
-    }
-  } else if (schema.type === 'integer') {
-    if (!Number.isSafeInteger(value) || value < schema.minimum || value > schema.maximum) {
-      return `${path} 必须是允许范围内的整数。`;
-    }
-  } else if (schema.type === 'string') {
-    if (typeof value !== 'string') return `${path} 必须是字符串。`;
-    const length = [...value].length;
-    if (length < schema.minLength || length > schema.maxLength) return `${path} 的长度超出范围。`;
-    if (schema.pattern && !new RegExp(schema.pattern, 'u').test(value)) return `${path} 的格式无效。`;
-    if (schema.pattern === uint64Pattern && value.length === uint64Max.length && value > uint64Max) {
-      return `${path} 超出无符号 64 位整数范围。`;
-    }
-  } else if (schema.type === 'array') {
-    if (!Array.isArray(value) || value.length < schema.minItems || value.length > schema.maxItems) {
-      return `${path} 的项目数无效。`;
-    }
-    if (schema.uniqueItems && new Set(value).size !== value.length) return `${path} 包含重复项目。`;
-    for (const item of value) {
-      const error = validateValue(schema.items, item, path);
-      if (error) return error;
-    }
-  } else if (schema.type === 'boolean' && typeof value !== 'boolean') {
-    return `${path} 必须是布尔值。`;
-  }
-  return undefined;
-}
-
 export function validateArguments(entry, args) {
   const schema = entry.definition.inputSchema;
   const error = validateValue(schema, args, 'arguments');
   if (error) return error;
 
+  if (entry.method === 'field.move') {
+    const count = ['expected_floor', 'expected_x', 'expected_y'].filter(k => Object.hasOwn(args, k)).length;
+    if (count !== 0 && count !== 3) return '必须同时提供 expected_floor、expected_x 和 expected_y。';
+  }
+  if (entry.method === 'field.turn') {
+    const count = ['expected_floor', 'expected_x', 'expected_y', 'expected_target'].filter(k => Object.hasOwn(args, k)).length;
+    if (count && (count !== 4 || !args.interact)) return '绑定 NPC 需开启 interact 并同时提供起点及目标对象。';
+  }
   if (entry.method === 'dialogue.reply' && Object.hasOwn(args, 'button') === Object.hasOwn(args, 'row')) {
     return 'button 与 row 必须且只能提供一个。';
   }
@@ -276,7 +268,7 @@ export function validateArguments(entry, args) {
   if (entry.method === 'battle.ui' && (args.action === 'skill') !== Object.hasOwn(args, 'tech')) {
     return args.action === 'skill' ? 'action 为 skill 时必须提供 arguments.tech。' : '当前 action 不接受 arguments.tech。';
   }
-  if (entry.method === 'battle.action') {
+  if (entry.method === 'battle.action' || entry.method === 'battle.preview') {
     for (const rule of schema.allOf) {
       const kind = rule.if.properties.kind;
       if (kind.const === args.kind || kind.enum?.includes(args.kind)) {

@@ -1,4 +1,5 @@
 #include "LuaUI.hpp"
+#include "cg/ui/WindowRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "../world/WorldMapState.hpp"
@@ -28,7 +29,8 @@ struct Point {
 constexpr int kNeighborOffsetsX[] = {0, 1, 1, 1, 0, -1, -1, -1};
 constexpr int kNeighborOffsetsY[] = {-1, -1, 0, 1, 1, 1, 0, -1};
 
-constexpr int kMapBufferLimit = 2601;
+// 视口会随分辨率扩展，容量必须与当前会话的地图数组一致。
+constexpr int kMapBufferLimit = static_cast<int>(world::kMapViewportCells);
 constexpr int kMaxOptimisticDistance = 160;
 constexpr int kSearchPadding = 24;
 constexpr int kKnownWalkable = 1;
@@ -105,6 +107,12 @@ struct CopilotState {
     int cachedMapGroup = -1;
     bool hasCachedWaypoint = false;
     std::vector<Point> autoCopilotRoute;
+    std::vector<Point> shortRoute;
+    std::size_t nextStep = 0;
+    Point shortOrigin{};
+    uint64_t shortStarted = 0;
+    uint64_t stepStarted = 0;
+    const char* shortResult = "idle";
 };
 
 
@@ -1191,7 +1199,7 @@ static bool buildOptimisticPath(session::ClientSession& session, Point start, Po
     return !path.empty();
 }
 
-static bool buildPath(session::ClientSession& session, Point start, Point target, std::vector<Point>& path)
+static bool buildPath(session::ClientSession& session, Point start, Point target, std::vector<Point>& path, bool checked = false)
 {
     path.clear();
     if (!isValidMap(session)) {
@@ -1229,6 +1237,14 @@ static bool buildPath(session::ClientSession& session, Point start, Point target
     size_t head = 0;
 
 
+    const auto allowed = [&](int x, int y) {
+        if (!canWalkLocalPoint(session,x,y)) return false;
+        if (!checked) return true;
+        const auto& map=session.WorldScene().map;
+        const int cell=y*map.spanX+x;
+        return (map.data.hits[cell]&255u)!=10 && (map.data.tiles[cell]!=0 || map.data.objects[cell]>2);
+    };
+    if (checked && !exactTarget) return false;
     while (head < queue.size()) {
         int index = queue[head++];
         int cx = index % session.WorldScene().map.spanX;
@@ -1239,6 +1255,7 @@ static bool buildPath(session::ClientSession& session, Point start, Point target
             break;
         }
 
+        if (checked && steps[index] >= 32) continue;
         if (index != startIndex) {
             long long fallbackCandidateScore = distanceScore(session, cx, cy, target);
             bool currentIsRecent = isRecentPlayer(session, {session.WorldScene().map.xStart + cx, session.WorldScene().map.yStart + cy});
@@ -1257,13 +1274,23 @@ static bool buildPath(session::ClientSession& session, Point start, Point target
             bestStep = steps[index];
         }
 
-        for (int i = 0; i < 8; ++i) {
+        // 同样步数时先沿目标方向展开，避免直走廊出现多余的左右摆动。
+        std::array<int,8> directions{0,1,2,3,4,5,6,7};
+        if (checked) {
+            const auto score = [&](int i) {
+                const int dx = targetX - cx - kNeighborOffsetsX[i];
+                const int dy = targetY - cy - kNeighborOffsetsY[i];
+                return std::pair{dx*dx + dy*dy,i};
+            };
+            std::sort(directions.begin(),directions.end(),[&](int lhs,int rhs){return score(lhs)<score(rhs);});
+        }
+        for (const int i : directions) {
             int nx = cx + kNeighborOffsetsX[i];
             int ny = cy + kNeighborOffsetsY[i];
-            if (!canWalkLocalPoint(session, nx, ny)) {
+            if (!allowed(nx, ny)) {
                 continue;
             }
-            if (kNeighborOffsetsX[i] != 0 && kNeighborOffsetsY[i] != 0 && (!canWalkLocalPoint(session, cx + kNeighborOffsetsX[i], cy) || !canWalkLocalPoint(session, cx, cy + kNeighborOffsetsY[i]))) {
+            if (kNeighborOffsetsX[i] != 0 && kNeighborOffsetsY[i] != 0 && (!allowed(cx + kNeighborOffsetsX[i], cy) || !allowed(cx, cy + kNeighborOffsetsY[i]))) {
                 continue;
             }
 
@@ -1278,6 +1305,7 @@ static bool buildPath(session::ClientSession& session, Point start, Point target
         }
     }
 
+    if (checked && bestIndex != targetIndex) return false;
     Point bestPoint{session.WorldScene().map.xStart + bestIndex % session.WorldScene().map.spanX, session.WorldScene().map.yStart + bestIndex / session.WorldScene().map.spanX};
     if (isRecentPlayer(session, bestPoint) && !samePoint(bestPoint, target) && fallbackIndex != -1 && !fallbackIsRecent) {
         bestIndex = fallbackIndex;
@@ -1613,8 +1641,10 @@ void autoCopilot(session::ClientSession& session, int x, int y)
     PlanCopilot(session, x, y, false);
 }
 
-void startCopilot(session::ClientSession& session, int x, int y)
+static void SetCopilotTarget(session::ClientSession& session, int x, int y)
 {
+    auto& state = *session.Lua().copilot.data;
+    if (!state.shortRoute.empty()) { state.shortRoute.clear(); state.shortResult = "manual_override"; }
     session.Lua().copilot.data->copilotTarget = {x, y};
     session.Lua().copilot.data->copilotMapId = session.WorldScene().map.mapId;
     session.Lua().copilot.data->copilotMapFloor = session.WorldScene().map.floor;
@@ -1633,6 +1663,11 @@ void startCopilot(session::ClientSession& session, int x, int y)
     session.Lua().copilot.data->hasLastRequestedWaypoint = false;
     copilot_detail::clearCopilotRoute(session);
     m_log_iw(L"[copilot] start target=%d,%d player=%d,%d scene=%d state=%d\n", x, y, static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX), static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY), session.WorldScene().sceneType, session.WorldScene().sceneState);
+}
+
+void startCopilot(session::ClientSession& session, int x, int y)
+{
+    SetCopilotTarget(session,x,y);
     PlanCopilot(session, x, y, true);
 }
 
@@ -1641,6 +1676,8 @@ void stopCopilot(session::ClientSession& session)
     if (session.Lua().copilot.data->copilotEnabled) {
         m_log_iw(L"[copilot] stop target=%d,%d player=%d,%d\n", session.Lua().copilot.data->copilotTarget.x, session.Lua().copilot.data->copilotTarget.y, static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX), static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY));
     }
+    auto& state = *session.Lua().copilot.data;
+    if (!state.shortRoute.empty()) { state.shortRoute.clear(); state.shortResult = "cancelled"; }
     session.Lua().copilot.data->copilotEnabled = false;
     copilot_detail::resetPlanCache(session);
     copilot_detail::resetMoveProgress(session);
@@ -1666,8 +1703,82 @@ std::vector<std::pair<int, int> > getAutoCopliotRoute(session::ClientSession& se
     return route;
 }
 
+// 试玩路径只使用本帧本地寻路，不使用整图缓存、乐观搜索和不可达时的替代落点。
+std::vector<std::pair<int,int>> ShortRoute(session::ClientSession& session, int x, int y, bool start)
+{
+    auto& map = session.WorldScene().map;
+    auto& state = *session.Lua().copilot.data;
+    if (!map.crypt || state.copilotEnabled || !copilot_detail::isValidMap(session)) return {};
+    const copilot_detail::Point from{map.crypt->playerX.Peek(),map.crypt->playerY.Peek()};
+    std::vector<copilot_detail::Point> path;
+    if (!copilot_detail::buildPath(session, from, {x,y}, path, true) || path.empty() || path.size() > 32
+        || path.back().x != x || path.back().y != y) return {};
+    std::vector<std::pair<int,int>> route;
+    for (const auto& p : path) {
+        route.emplace_back(p.x,p.y);
+    }
+    if (start) {
+        // 复用大地图启动和退出；此处只授权预览过的短段，不自动改道或续走。
+        SetCopilotTarget(session,x,y);
+        state.shortRoute = path;
+        state.autoCopilotRoute = path;
+        state.shortOrigin = from;
+        state.shortStarted = copilot_detail::nowMs();
+        state.nextStep = state.stepStarted = 0;
+        state.shortResult = "walking";
+    }
+    return route;
+}
+
+const char* ShortRouteStatus(session::ClientSession& session, bool cancel)
+{
+    auto& state = *session.Lua().copilot.data;
+    if (cancel && !state.shortRoute.empty()) stopCopilot(session);
+    return state.shortResult;
+}
+
+static void TickShortRoute(session::ClientSession& session)
+{
+    auto& st = *session.Lua().copilot.data;
+    auto& s = session.WorldScene();
+    const auto stop = [&](const char* why) { stopCopilot(session); st.shortResult=why; };
+    if (!s.map.crypt || session.Disconnected() || s.map.floor!=st.copilotMapFloor ||
+        s.map.mapId!=static_cast<std::uint32_t>(st.copilotMapId) || s.map.waitingForRectangleData ||
+        s.movement.transitionRequestPending || s.movement.directionalTransitionPending) return stop("transition");
+    if (s.sceneType!=9 || s.battle.entryPending || session.Tactical().Active()) return stop("encounter");
+    const auto* focus=ui::WindowRuntime_FindInstance(session,session.UiFrame().extension.focusedWindow);
+    std::int32_t left,top,right,bottom;
+    if (s.npcDialog.type>=0 || (focus && ui::WindowRuntime_HudWindowRect(session,*focus,left,top,right,bottom)))
+        return stop("window");
+    const auto now=copilot_detail::nowMs();
+    if (now-st.shortStarted>38000) return stop("timeout");
+    if (copilot_detail::isBusy(session) || s.movement.pathRebuildPending || s.map.movementStepXBits || s.map.movementStepYBits) return;
+    const copilot_detail::Point here{s.map.crypt->playerX.Peek(),s.map.crypt->playerY.Peek()};
+    if (st.stepStarted) {
+        if (copilot_detail::samePoint(here,st.shortRoute[st.nextStep])) {
+            st.shortOrigin=here;
+            st.stepStarted=0;
+            if (++st.nextStep==st.shortRoute.size()) return stop("arrived");
+        } else if (copilot_detail::samePoint(here,st.shortOrigin) && now-st.stepStarted<1600) return;
+        else return stop("blocked");
+    }
+    if (!copilot_detail::samePoint(here,st.shortOrigin)) return stop("manual_override");
+    const auto dest=st.shortRoute[st.nextStep];
+    int lx=0,ly=0;
+    if (!copilot_detail::toLocal(session,dest,lx,ly) || !copilot_detail::canWalkLocalPoint(session,lx,ly))
+        return stop("blocked");
+    const int cell=ly*s.map.spanX+lx;
+    if ((s.map.data.hits[cell]&255u)==10 || (!s.map.data.tiles[cell] && s.map.data.objects[cell]<=2))
+        return stop("blocked");
+    const auto result=world::detail::QueueFieldStep(session,dest.x,dest.y);
+    if (result==world::detail::FieldRequestResult::Throttled) return;
+    if (result!=world::detail::FieldRequestResult::Queued) return stop("blocked");
+    st.stepStarted=now;
+}
+
 void CopilotProc(session::ClientSession& session)
 {
+    if (!session.Lua().copilot.data->shortRoute.empty()) return TickShortRoute(session);
     if (!session.Lua().copilot.data->copilotEnabled) {
         return;
     }

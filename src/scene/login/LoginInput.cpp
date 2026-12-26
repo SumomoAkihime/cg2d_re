@@ -105,7 +105,6 @@ bool CompleteInitialLoginForm(network::CgConnection& connection, InitialLoginPag
     if (page == InitialLoginPage::Capability4) {
         if (saveCredentials) {
             if (!SaveCapability4InputSlot(connection)) return false;
-            SaveCredentialRecordsWithoutPasswords_533730(session);
         }
     } else {
         cg::core::NullSub_509080();
@@ -114,7 +113,6 @@ bool CompleteInitialLoginForm(network::CgConnection& connection, InitialLoginPag
             const auto& password = reverse ? ui.context9A5678 : ui.context9A5960;
             const auto& account = reverse ? ui.context9A5960 : ui.context9A5678;
             if (!SaveInputValues(session, input::ContextText(password), input::ContextText(account))) return false;
-            static_cast<void>(SaveCurrentLoginRecord_520200(session));
         }
     }
 
@@ -622,7 +620,7 @@ void SaveAndSwitchCapability4InputSlot_465740(
         return;
     }
 
-    detail::SaveCredentialRecordsWithoutPasswords_533730(connection.Owner());
+    // 切槽只暂存本页输入，未验证的账号不能变成下次启动的默认项。
     connection.Owner().SavedLogin().selectedSlot = newSlot;
     InitializeCapability4Input_465320(connection);
 }

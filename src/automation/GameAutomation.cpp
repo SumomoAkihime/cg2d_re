@@ -14,6 +14,7 @@
 #include "cg/session/ClientHost.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/tactical/PetTraits.hpp"
+#include "cg/tactical/ArcaneEquipment.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalBattleView.hpp"
 #include "cg/text/Encoding.hpp"
@@ -23,6 +24,8 @@
 #include "../scene/character_select/CharacterSelectSceneState.hpp"
 #include "../ui/WindowExtension.hpp"
 #include "../world/WorldMapState.hpp"
+#include "../world/PlayerState.hpp"
+#include "../script/LuaUI.hpp"
 #include "../Yobi/base.hpp"
 
 #include <algorithm>
@@ -240,12 +243,18 @@ Node CharacterStatus(session::ClientSession& session)
     const auto& player = *scene.player;
     result["name"] = Wide(player.name);
     result["level"] = Integer(player.level);
+    result["experience"] = Integer(player.value58.Peek());
+    result["injury"] = Integer(player.valueF4);
+    result["gold"] = Integer(player.valueFC);
     result["hp"] = Integer(player.hp.Peek());
     result["max_hp"] = Integer(player.maxHp.Peek());
     result["mp"] = Integer(player.fp.Peek());
     result["max_mp"] = Integer(player.maxFp.Peek());
     result["facing"] = Integer(player.action->direction);
     result["job"] = Wide(scene.playerSkills.jobName);
+    result["attack"] = Integer(player.values78[8]);
+    result["defense"] = Integer(player.values78[9]);
+    result["agility"] = Integer(player.values78[10]);
     return result;
 }
 
@@ -270,6 +279,11 @@ Node MapStatus(session::ClientSession& session)
     result["waiting_for_map"] = Boolean(map.waitingForRectangleData != 0 || scene.worldEntryRepliesPendingMask != 0);
     result["transition_pending"] = Boolean(move.transitionRequestPending != 0 || move.directionalTransitionPending != 0);
     auto nearbyNpcs = Array();
+    auto visibleNpcs = Array();
+    const auto onScreen = [](int dx, int dy) {
+        return std::abs(dx+dy)*32+32 < platform::gWindowWidth/2 &&
+            std::abs(dy-dx)*24+48 < platform::gWindowHeight/2;
+    };
     if (scene.objects) {
         const int playerX = map.crypt->playerX.Peek();
         const int playerY = map.crypt->playerY.Peek();
@@ -282,16 +296,58 @@ Node MapStatus(session::ClientSession& session)
             const int y = object.action->mapY1F0.Peek();
             const auto dx = static_cast<std::int64_t>(x) - playerX;
             const auto dy = static_cast<std::int64_t>(y) - playerY;
-            if (dx < -1 || dx > 1 || dy < -1 || dy > 1 || (dx == 0 && dy == 0)) continue;
+            if ((object.category & 1u)==0 || dx < -32 || dx > 32 || dy < -32 || dy > 32 ||
+                (dx == 0 && dy == 0) || !onScreen(static_cast<int>(dx),static_cast<int>(dy))) continue;
+            const bool adjacent = dx >= -1 && dx <= 1 && dy >= -1 && dy <= 1;
             auto npc = Object();
             npc["id"] = Integer(object.objectIndex);
-            npc["name"] = Wide(object.action->displayName);
+            npc["name"] = Wide(object.action->displayName.empty() ? object.name54 : object.action->displayName);
             npc["x"] = Integer(x);
             npc["y"] = Integer(y);
-            nearbyNpcs.push_back(npc);
+            npc["adjacent"] = Boolean(adjacent);
+            npc["can_attempt_talk"] = Boolean(adjacent && !move.pathCount && scene.npcDialog.type < 0);
+            visibleNpcs.push_back(npc);
+            if (adjacent) nearbyNpcs.push_back(npc);
         }
     }
     result["nearby_npcs"] = nearbyNpcs;
+    result["visible_npcs"] = visibleNpcs;
+    auto landmarks = Array();
+    auto destinations = Array();
+    const int px = map.crypt->playerX.Peek(), py = map.crypt->playerY.Peek();
+    if (!map.waitingForRectangleData && !map.movementStepXBits && !map.movementStepYBits &&
+        map.spanX > 0 && map.spanY > 0 && map.spanX * map.spanY <= static_cast<int>(map.data.hits.size())) {
+        for (int j=0;j<map.spanY;++j) for (int i=0;i<map.spanX;++i) {
+            const int x = map.xStart+i, y = map.yStart+j, dx=x-px, dy=y-py;
+            if (x<0 || y<0 || x>=static_cast<int>(map.width) || y>=static_cast<int>(map.height) || !onScreen(dx,dy)) continue;
+            const int n = j*map.spanX+i;
+            const int obj=map.data.objects[n], hit=map.data.hits[n]&255;
+            if (obj>=10334 && obj<=10337) {
+                static constexpr int axes[][2]={{1,0},{0,-1},{-1,0},{0,1}};
+                static constexpr const char* names[]={"up_right","up_left","down_left","down_right"};
+                const int k=obj-10334;
+                auto arrow=Object();
+                arrow["kind"]=String("arrow"); arrow["x"]=Integer(x); arrow["y"]=Integer(y);
+                arrow["dx"]=Integer(axes[k][0]); arrow["dy"]=Integer(axes[k][1]);
+                arrow["screen"]=String(names[k]);landmarks.push_back(arrow);
+            } else if (hit==10 && (obj>2 || map.data.tiles[n])) {
+                auto exit=Object();
+                exit["kind"]=String(obj==12002 ? "stairs" : "visible_transition");
+                exit["source"]=String(obj>2 ? "object" : "map_tile");
+                exit["x"]=Integer(x);exit["y"]=Integer(y);landmarks.push_back(exit);
+            }
+            if (std::max(std::abs(dx),std::abs(dy))>=2 && hit!=10 && (map.data.tiles[n] || obj>2)
+                && map.data.walkability[n]!=1) {
+                auto cell=Array();cell.push_back(Integer(x));cell.push_back(Integer(y));destinations.push_back(cell);
+            }
+        }
+    }
+    result["landmarks"]=landmarks;
+    result["short_destinations"]=destinations;
+    result["route_limit"]=Integer(32);
+    result["buffer_width"]=Integer(map.spanX);result["buffer_height"]=Integer(map.spanY);
+    result["copilot"]=Boolean(script::getAutoCopliotState(session)!=0);
+    result["walk_status"]=String(script::ShortRouteStatus(session,false));
     return result;
 }
 
@@ -421,6 +477,7 @@ Node Login(session::ClientSession& session, const Node& arguments)
     platform::ComputeExecutableDigest_5202E0(login::gExecutableDigest);
     auto& request = connection.LoginRequests();
     request.account = std::move(account);
+    request.rememberManualLogin = false;
     request.password = std::move(password);
     request.selectedServerIndex = static_cast<std::int16_t>(index);
     request.selectedLoginServerGroup = index / 20;
@@ -606,20 +663,41 @@ Node FieldResult(world::detail::FieldRequestResult result)
     }
 }
 
+bool MatchesFieldOrigin(session::ClientSession& session, const Node& arguments)
+{
+    const int floor = Int(arguments["expected_floor"]);
+    const int fromX = Int(arguments["expected_x"], 0, INT16_MAX);
+    const int fromY = Int(arguments["expected_y"], 0, INT16_MAX);
+    const auto& map = session.WorldScene().map;
+    return WorldReady(session) && map.crypt && map.floor == floor
+        && map.crypt->playerX.Peek() == fromX && map.crypt->playerY.Peek() == fromY;
+}
+
 Node Move(session::ClientSession& session, const Node& arguments)
 {
-    Keys(arguments, {"x", "y"});
+    Keys(arguments, {"x", "y", "expected_floor", "expected_x", "expected_y"});
     const int x = Int(arguments["x"], 0, INT16_MAX);
     const int y = Int(arguments["y"], 0, INT16_MAX);
+    if ((arguments["expected_floor"] || arguments["expected_x"] || arguments["expected_y"])
+        && !MatchesFieldOrigin(session, arguments)) {
+        return Failure("STALE_POSITION", "地图或出发位置已变化，请重新观察。");
+    }
     return FieldResult(world::detail::QueueFieldStep(session, x, y));
 }
 
 Node Turn(session::ClientSession& session, const Node& arguments)
 {
-    Keys(arguments, {"direction", "interact"});
+    Keys(arguments, {"direction", "interact", "expected_floor", "expected_x", "expected_y", "expected_target"});
     const int direction = Int(arguments["direction"], 0, 7);
     const bool interact = OptionalBool(arguments["interact"]);
-    return FieldResult(world::detail::RequestFieldTurn(session, direction, interact));
+    int target = -1;
+    if (arguments["expected_floor"] || arguments["expected_x"] || arguments["expected_y"] || arguments["expected_target"]) {
+        if (!interact) throw InvalidArgument{};
+        target = Int(arguments["expected_target"], 0);
+        if (!MatchesFieldOrigin(session, arguments))
+            return Failure("STALE_POSITION", "地图或交互位置已变化，请重新观察。");
+    }
+    return FieldResult(world::detail::RequestFieldTurn(session, direction, interact, target));
 }
 
 bool VisibleWindow(const ui::WindowInstance* window, session::ClientSession& session)
@@ -706,7 +784,8 @@ Node Dialogue(session::ClientSession& session)
 
 Node ReplyDialogue(session::ClientSession& session, const Node& arguments)
 {
-    Keys(arguments, {"generation", "request", "target", "button", "row"});
+    Keys(arguments, {"generation", "request", "target", "button", "row",
+        "expected_hp", "expected_mp", "expected_gold"});
     const auto generation = Decimal(arguments["generation"], IntegerTag, std::uint32_t{1}, UINT32_MAX);
     const int request = Int(arguments["request"]);
     const int target = Int(arguments["target"]);
@@ -738,6 +817,13 @@ Node ReplyDialogue(session::ClientSession& session, const Node& arguments)
         || row >= message.lineCount - message.firstSelectableLine
         || message.lines[message.firstSelectableLine + row].text.empty())) {
         return Failure("OPTION_UNAVAILABLE", "该行不是当前对话的选择项。");
+    }
+    // 只比较本次报价依赖的字段，其他资源自然回复不影响无关服务。
+    const auto& player = *session.WorldScene().player;
+    if ((arguments["expected_hp"] && Int(arguments["expected_hp"], 0) != player.hp.Peek())
+        || (arguments["expected_mp"] && Int(arguments["expected_mp"], 0) != player.fp.Peek())
+        || (arguments["expected_gold"] && Int(arguments["expected_gold"], 0) != player.valueFC)) {
+        return Failure("STALE_RESOURCES", "人物资源已变化，请重新核对当前对话。");
     }
     const auto windowId = window->id;
     if (message.reply(session, button, row, message.inputTexts.data(), 0) == 0) {
@@ -774,6 +860,12 @@ Node Inventory(session::ClientSession& session)
             entry["id"] = Integer(item.itemId);
             entry["count"] = Integer(item.count);
             entry["type"] = Integer(item.itemType);
+            entry["version"] = Identity(item.observationVersion);
+            entry["quantity"] = Integer(std::max(1,item.count));
+            if (item.itemType>=0 && item.itemType<=6) {
+                entry["equip_slot"] = Integer(2);
+                entry["job_requirement"] = String("server_check");
+            }
             entry["level"] = Integer(item.level);
             entry["image"] = Integer(item.imageNo);
             items.push_back(entry);
@@ -788,6 +880,8 @@ Node Inventory(session::ClientSession& session)
                 entry["name"] = Wide(pet.name6BD.empty() ? pet.name6AC : pet.name6BD);
                 entry["species_name"] = Wide(pet.name6AC);
                 entry["level"] = Integer(pet.value08);
+                entry["experience"] = Integer(pet.values0C[4].Peek());
+                entry["next_experience"] = Integer(pet.values0C[5].Peek());
                 entry["hp"] = Integer(pet.values0C[0].Peek());
                 entry["max_hp"] = Integer(pet.values0C[1].Peek());
                 entry["mp"] = Integer(pet.values0C[2].Peek());
@@ -1055,6 +1149,7 @@ Node TacticalBattle(session::ClientSession& session)
     result["movement"] = Integer(state.movement);
     result["timeout"] = Integer(state.timeout);
     result["remaining_at_snapshot"] = Integer(state.remaining);
+    result["remaining_ms"] = Integer(tactical::CommandRemainingMs(commandBattle));
     result["opening"] = Boolean(state.opening);
 
     auto units = Array();
@@ -1310,7 +1405,7 @@ std::optional<Node> BattleCommandFailure(session::ClientSession& session, const 
     return std::nullopt;
 }
 
-Node BattleAction(session::ClientSession& session, const Node& arguments)
+Node BattleAction(session::ClientSession& session, const Node& arguments, bool preview = false)
 {
     Keys(arguments, {"lease", "wave", "sequence", "actor", "control", "kind", "target", "tech", "key"});
     const auto identity = ReadBattleCommandIdentity(arguments);
@@ -1339,6 +1434,50 @@ Node BattleAction(session::ClientSession& session, const Node& arguments)
             throw InvalidArgument{};
     }
     const auto control = TacticalControlProjection(tactical::ResolveControl(session));
+    if (preview) {
+        const tactical::ActionChoice choice{kind, tech, key, latest.bagPage.value_or(-1)};
+        auto result = Success();
+        result["control"] = control;
+        result["remaining_ms"] = Integer(tactical::CommandRemainingMs(source->Tactical()));
+        result["kind"] = String(KindName(kind));
+        result["source"] = String("client_preview");
+        const auto options = tactical::PreviewControlAction(session, choice,
+            targetArg ? std::optional<int>{target} : std::nullopt);
+        using Target = tactical::ActionPreview::Target;
+        const bool available = !options.targets.empty();
+        result["available"] = Boolean(available);
+        if (!available) {
+            const auto why = tactical::ActionUnavailableReason(session, choice);
+            result["reason"] = why.empty() ? String("NO_LEGAL_TARGET") : Wide(why);
+        }
+        result["target_type"] = !available ? Null() : String(options.type == Target::Cell ? "cell" :
+            options.type == Target::Unit ? "unit" : options.type == Target::Mode ? "mode" : "none");
+        auto targets = Array();
+        for (const auto id : options.targets) targets.push_back(Integer(id));
+        result["targets"] = targets;
+        if (targetArg) {
+            result["target_valid"] = Boolean(options.detail.has_value());
+            if (!options.detail && available) result["reason"] = String("TARGET_NOT_SELECTABLE");
+        }
+        if (options.detail && (options.type == Target::Cell || options.type == Target::Unit)) {
+            const auto& hl = *options.detail;
+            const auto cells = [](const auto& mask) {
+                auto values = Array();
+                for (int cell = 0; cell < tactical::kBoardCells; ++cell)
+                    if (mask.test(cell)) values.push_back(Integer(cell));
+                return values;
+            };
+            auto path = Array();
+            for (const int cell : hl.path) path.push_back(Integer(cell));
+            result["path"] = path;
+            result["steps"] = hl.path.empty() ? Null() : Unsigned(hl.path.size() - 1);
+            result["area"] = cells(hl.area);
+            result["affected_cells"] = cells(hl.affected);
+            result["target_cells"] = cells(hl.targetCells);
+            result["origin"] = Integer(hl.originCell);
+        }
+        return result;
+    }
     if (!tactical::SubmitControlAction(session, {kind, tech, key, latest.bagPage.value_or(-1)}, target)) {
         return Failure("ACTION_UNAVAILABLE", "原战棋界面未接受该动作或目标。");
     }
@@ -1487,6 +1626,223 @@ Node Point(tactical::ViewPoint point)
     auto result = Object();
     result["x"] = Number(point.x);
     result["y"] = Number(point.y);
+    return result;
+}
+
+Node ShopObservation(session::ClientSession& session)
+{
+    auto result = Success();
+    const auto* window = ui::WindowRuntime_FindInstance(session, ui::WindowId_Shop);
+    const auto& dialog = session.WorldScene().npcDialog;
+    const bool visible = WorldReady(session) && dialog.type >= 0 && VisibleWindow(window, session);
+    result["active"] = Boolean(visible);
+    if (!visible) return result;
+    const auto& native = session.UiFrame().native;
+    const auto& shop = native.shop;
+    result["mode"] = Integer(native.material.shopMode);
+    result["request"] = Integer(dialog.request);
+    result["target"] = Integer(dialog.target);
+    result["title"] = Wide(native.npcDialogLines[0].text);
+    result["balance_text"] = Wide(shop.moneyText);
+    result["total"] = Integer(shop.total);
+    result["scroll"] = Integer(shop.scroll);
+    auto rows = Array();
+    for (std::size_t i = 0; i < shop.items.size() && static_cast<int>(i) < shop.itemCount; ++i) {
+        const auto& item = shop.items[i];
+        if (!item.used) continue;
+        auto row = Object();
+        row["row"] = Unsigned(i);
+        row["name"] = Wide(item.name);
+        row["image"] = Integer(item.imageNo);
+        row["price"] = Integer(item.price);
+        row["maximum"] = Integer(item.maximum);
+        row["selected"] = Integer(item.selected);
+        row["allowed"] = Boolean(item.allowed != 0);
+        rows.push_back(row);
+    }
+    result["rows"] = rows;
+    return result;
+}
+
+// 聚合读取在一次客户端主线程请求内完成，避免跨帧拼接人物、对话与行动权。
+// 只供本机受限桥核对，模型侧投影不提供线路和登记号。
+Node PlaytestBinding(session::ClientSession& session)
+{
+    auto& connection = session.Connection();
+    const auto& request = connection.LoginRequests();
+    const auto slot = static_cast<std::size_t>(request.selectedCharacterIndex);
+    const auto& scene = session.WorldScene();
+    if (!Connected(session) || !connection.LoginAccepted() || slot >= request.characters.size() ||
+        !scene.player || !scene.player->action || (scene.sceneType != 9 && scene.sceneType != 10)) return Null();
+    const auto& role = request.characters[slot];
+    const auto transport = connection.PollConnection();
+    if (!transport.id || transport.id != connection.Id() || transport.endpoint.empty() ||
+        role.name.empty() || role.name != scene.player->name || role.registNumber < 0) return Null();
+    auto binding = Object();
+    binding["endpoint"] = Wide(transport.endpoint);
+    binding["line"] = Integer(request.selectedServerIndex);
+    // Local matching key only. Never forward account names or credentials to the pilot.
+    if (request.account.empty()) return Null();
+    std::uint64_t accountTag = 14695981039346656037ULL;
+    for (const auto ch : request.account) {
+        accountTag ^= static_cast<std::uint16_t>(ch);
+        accountTag *= 1099511628211ULL;
+    }
+    binding["account_tag"] = Identity(accountTag);
+    binding["registration"] = Integer(role.registNumber);
+    binding["slot"] = Integer(static_cast<int>(slot));
+    binding["connection"] = Identity(transport.id);
+    binding["entry"] = Identity(request.characterLoginAttempt);
+    return binding;
+}
+
+bool ActionFieldReady(session::ClientSession& session)
+{
+    const auto& s=session.WorldScene();
+    return WorldReady(session) && !session.Disconnected() && !session.Tactical().Active() && !s.battle.entryPending &&
+        s.npcDialog.type<0 && !s.map.waitingForRectangleData && !s.movement.transitionRequestPending &&
+        !s.movement.directionalTransitionPending && !s.movement.pathCount && !s.movement.pathRebuildPending &&
+        !s.movement.pendingDirectionCount && !s.map.movementStepXBits && !s.map.movementStepYBits &&
+        !VisibleWindow(ui::WindowRuntime_FindInstance(session,session.UiFrame().extension.focusedWindow),session) &&
+        !script::getAutoCopliotState(session);
+}
+
+Node WalkRoute(session::ClientSession& session, const Node& args)
+{
+    if (OptionalBool(args["cancel"])) {
+        Keys(args,{"cancel"});
+        script::ShortRouteStatus(session,true);
+        return Success("applied");
+    }
+    Keys(args,{"x","y","expected_floor","expected_x","expected_y","path","approach"});
+    if (!MatchesFieldOrigin(session,args) || !ActionFieldReady(session)) return Failure("STALE_POSITION","出发位置已变化");
+    const int x=Int(args["x"],0,INT16_MAX),y=Int(args["y"],0,INT16_MAX);
+    const auto& map=session.WorldScene().map;
+    const int radius=OptionalBool(args["approach"]) ? 1 : 0;
+    if (std::abs(x-map.crypt->playerX.Peek())>32+radius || std::abs(y-map.crypt->playerY.Peek())>32+radius)
+        return Failure("BLOCKED_CELL","超出本段移动距离");
+    std::vector<std::pair<int,int>> path;
+    for (int dy=-radius;dy<=radius;++dy) for (int dx=-radius;dx<=radius;++dx) {
+        if (radius && !dx && !dy) continue;
+        auto candidate=script::ShortRoute(session,x+dx,y+dy,false);
+        if (candidate.empty() || (!path.empty() && path.size()<=candidate.size())) continue;
+        if (radius && std::find(candidate.begin(),candidate.end(),std::pair{x,y})!=candidate.end()) continue;
+        path=std::move(candidate);
+    }
+    if (path.empty()) return Failure("BLOCKED_CELL","没有已知且可安全抵达的路径");
+    auto points=Array();
+    const auto expected=args["path"];
+    if (expected && (!expected.IsSequence() || expected.size()!=path.size()))
+        return Failure("STALE_POSITION","路径已变化");
+    std::size_t index=0;
+    for (const auto& [cx,cy]:path) {
+        if (expected) {
+            const auto pair=expected[index++];
+            if (!pair.IsSequence() || pair.size()!=2 || Int(pair[0])!=cx || Int(pair[1])!=cy)
+                return Failure("STALE_POSITION","路径已变化");
+        }
+        auto cell=Array();cell.push_back(Integer(cx));cell.push_back(Integer(cy));points.push_back(cell);
+    }
+    if (expected && script::ShortRoute(session,path.back().first,path.back().second,true)!=path) return Failure("BLOCKED_CELL","路径不可用");
+    auto result=Success(expected ? "queued" : "observed");
+    result["path"]=points;
+    return result;
+}
+
+Node EquipItem(session::ClientSession& session, const Node& args)
+{
+    Keys(args,{"source","target","source_version","target_version","expected_floor","expected_x","expected_y"});
+    if (!MatchesFieldOrigin(session,args) || !ActionFieldReady(session)) return Failure("STALE_POSITION","当前不可换装");
+    const auto& items=session.WorldScene().playerItems;
+    const int end=std::min(99,static_cast<int>(items.size())-1);
+    const int from=Int(args["source"],0,end),to=Int(args["target"],0,end);
+    const auto& a=items[from];const auto& b=items[to];
+    if (!((from==2 && to>=8 && !b.used) || (from>=8 && to==2)) || !a.used ||
+        !a.observationVersion || a.observationVersion!=Identity(args["source_version"]) ||
+        (b.used ? b.observationVersion : 0)!=Identity(args["target_version"]) ||
+        a.itemType<0 || a.itemType>6 || a.count>1 ||
+        (b.used && (b.itemType<0 || b.itemType>6 || !b.observationVersion || b.itemId==a.itemId)) ||
+        (from>=8 && items[3].used))
+        return Failure("STALE_EQUIPMENT","装备、槽位或副手状态已变化");
+    if (session.Connection().MoveItemStackRequest(from,to,-1)!=network::SendResult::Queued)
+        return Failure("EQUIPMENT_NOT_QUEUED","原背包装备操作未入队");
+    return Success("queued");
+}
+
+#include "GameAutomationArcane.inl"
+
+Node PlaytestSnapshot(session::ClientSession& session, const Node& arguments)
+{
+    Keys(arguments, {"inventory","arcane"});
+    auto result = Success();
+    const auto& scene = session.WorldScene();
+    const auto& move = scene.movement;
+    const auto& battle = session.Tactical();
+    const bool playing = battle.view && battle.view->playback.has_value();
+    const bool tacticalActive = battle.Active() || battle.view;
+    const bool dialog = scene.npcDialog.type >= 0;
+    const int focus = session.UiFrame().extension.focusedWindow;
+    const bool focused = VisibleWindow(ui::WindowRuntime_FindInstance(session, focus), session);
+    const char* phase = "loading";
+    bool canAct = false;
+    if (session.Disconnected()) phase = "disconnected";
+    else if (tacticalActive) {
+        if (battle.ending) phase = "battle_ending";
+        else if (playing) phase = "animation";
+        else if (tactical::CommandFrameReady(session)) { phase = "player_turn"; canAct = true; }
+        else if (battle.submitted) phase = "awaiting_result";
+        else if (battle.latest && battle.latest->active >= 0) {
+            const auto* unit = tactical::FindUnit(*battle.latest, battle.latest->active);
+            phase = unit && unit->enemy ? "enemy_turn" : "battle_wait";
+        } else phase = "battle_wait";
+    } else if (scene.sceneType == 10 || scene.battle.entryPending) phase = "battle_transition";
+    else if (CharacterSelectReady(session)) phase = "character_select";
+    else if (!Connected(session)) phase = "login";
+    else if (WorldReady(session) && !scene.map.waitingForRectangleData) {
+        if (dialog) {
+            canAct = LiveDialog(session) && ReplySupported(session);
+            phase = canAct ? "dialogue" : "window_pending";
+        } else if (move.transitionRequestPending || move.directionalTransitionPending) phase = "transition";
+        else if (move.pathRebuildPending || move.pathCount || move.pendingDirectionCount ||
+            scene.map.movementStepXBits || scene.map.movementStepYBits) phase = "moving";
+        else if (focused) phase = "window";
+        else { phase = "field"; canAct = true; }
+    }
+    result["phase"] = String(phase);
+    result["playtest_binding"] = PlaytestBinding(session);
+    result["checked_step"] = Boolean(true);
+    result["checked_hospital"] = Boolean(true);
+    result["checked_equipment"] = Boolean(true);
+    if(OptionalBool(arguments["arcane"]) && WorldReady(session) && !tacticalActive && scene.sceneType==9)
+        result["arcane"]=ArcaneStatus(session);
+    result["checked_route"] = Boolean(true);
+    result["checked_private_frame"] = Boolean(true);
+    result["window_kind"] = String(!focused ? "none" : focus==ui::WindowId_TimerNotice ? "timed_notice" : dialog ? "dialogue" : "other");
+    result["can_act"] = Boolean(canAct);
+    result["scene"] = Scene(scene);
+    result["focused_window"] = Integer(focused ? focus : -1);
+    result["character"] = CharacterStatus(session);
+    result["map"] = MapStatus(session);
+    result["dialogue"] = Dialogue(session);
+    result["battle"] = Battle(session);
+    result["shop"] = ShopObservation(session);
+    if (std::string_view(phase) == "field") {
+        auto neighbors = Array();
+        const int px = scene.map.crypt->playerX.Peek(), py = scene.map.crypt->playerY.Peek();
+        for (int dy = -1; dy <= 1; ++dy) for (int dx = -1; dx <= 1; ++dx) {
+            if (!dx && !dy) continue;
+            auto cell = Object();
+            cell["x"] = Integer(px + dx);
+            cell["y"] = Integer(py + dy);
+            const auto check = world::detail::CheckFieldStep(session, px + dx, py + dy);
+            const bool allowed = check == world::detail::FieldRequestResult::Applied;
+            cell["available"] = Boolean(allowed);
+            if (!allowed) cell["reason"] = FieldResult(check)["error"]["code"];
+            neighbors.push_back(cell);
+        }
+        result["neighbors"] = neighbors;
+    }
+    if (OptionalBool(arguments["inventory"])) result["inventory"] = Inventory(session);
     return result;
 }
 
@@ -1800,6 +2156,46 @@ YAML::Node ExecuteGameAutomation(session::ClientSession& session, std::string_vi
     const YAML::Node& arguments, const bool currentFrameReady)
 {
     try {
+        // 玩家桥只允许绑定角色的稳定野外中心区域。界面、气泡或其他玩家出现即拒绝。
+        if (method == CaptureFrameMethod && arguments["playtest_binding"]) {
+            Keys(arguments,{"playtest_binding","expected_floor","expected_x","expected_y"});
+            const auto binding=PlaytestBinding(session);
+            const auto expected=arguments["playtest_binding"];
+            if (!binding.IsMap() || !expected.IsMap() || binding.size()!=expected.size())
+                return Failure("STALE_PLAYTEST_ROLE","角色或连接已变化");
+            for (const auto& pair:binding) {
+                const auto value=expected[pair.first.Scalar()];
+                if (!value || !value.IsScalar() || value.Tag()!=pair.second.Tag() || value.Scalar()!=pair.second.Scalar())
+                    return Failure("STALE_PLAYTEST_ROLE","角色或线路已变化");
+            }
+            const int w=platform::gWindowWidth,h=platform::gWindowHeight;
+            const auto& scene=session.WorldScene();
+            if (!ActionFieldReady(session) || !MatchesFieldOrigin(session,arguments) || w<800 || h<600 ||
+                !scene.objects || (world::ReadPlayerFlags18A(session)&0x2000u))
+                return Failure("PRIVATE_FRAME_UNAVAILABLE","非稳定野外或存在气泡");
+            const int limit=std::clamp(scene.objectUpperBound,0,static_cast<int>(scene.objects->size()));
+            for(int i=0;i<limit;++i) {
+                const auto& actor=(*scene.objects)[i];
+                if (!actor.used || !actor.action) continue;
+                if ((actor.flags42 & 0x2000u) || ((actor.category&8u) && actor.action!=scene.player->action))
+                    return Failure("PRIVATE_FRAME_UNAVAILABLE","附近存在玩家或气泡");
+            }
+            const int x=w/4,y=h/4,width=w/2,height=h/2;
+            const auto uiState=Ui(session);
+            for (const auto& rect:uiState["windows"]) {
+                const int id=rect["id"].as<int>(), l=rect["x"].as<int>(), t=rect["y"].as<int>();
+                const int r=l+rect["width"].as<int>(),bottom=t+rect["height"].as<int>();
+                if ((id!=35 && id!=4 && id!=1 && id!=6 && id!=80001 && id!=66666666) ||
+                    (id==35 && (t<y+height+96 || rect["height"].as<int>()>32)) ||
+                    (r>x && l<x+width && bottom>y && t<y+height))
+                    return Failure("PRIVATE_FRAME_UNAVAILABLE","存在窗口遮挡");
+            }
+            auto crop=Object(),region=Object();
+            region["x"]=Integer(x); region["y"]=Integer(y);
+            region["width"]=Integer(width); region["height"]=Integer(height);
+            crop["scope"]=String("game"); crop["region"]=region;
+            return CaptureFrame(crop,currentFrameReady);
+        }
         if (method == CaptureFrameMethod) {
             return CaptureFrame(arguments, currentFrameReady);
         }
@@ -1812,6 +2208,7 @@ YAML::Node ExecuteGameAutomation(session::ClientSession& session, std::string_vi
             std::pair<std::string_view, Handler>{"inventory.get", Inventory},
             std::pair<std::string_view, Handler>{"battle.get", Battle},
             std::pair<std::string_view, Handler>{"ui.get", Ui},
+            std::pair<std::string_view, Handler>{"shop.get", ShopObservation},
         };
         for (const auto& [name, handler] : observations) {
             if (method == name) {
@@ -1821,15 +2218,40 @@ YAML::Node ExecuteGameAutomation(session::ClientSession& session, std::string_vi
         }
 
         const auto connectionScope = session.Connection().CaptureSession();
+        if (method == "playtest.snapshot") return PlaytestSnapshot(session, arguments);
         if (method == "session.login") return Login(session, arguments);
         if (method == "character.select") return PickCharacter(session, arguments, false);
         if (method == "character.confirm_entry") return ConfirmEntry(session, arguments);
         if (method == "character.confirm_failure") return ConfirmEntryFailure(session, arguments);
         if (method == "character.begin_create") return PickCharacter(session, arguments, true);
         if (method == "character.create") return CreateCharacter(session, arguments);
+        if ((method == "field.move" || method == "field.turn" || method == "dialogue.reply" ||
+            method == "field.route" || method == "inventory.equip" || method == "arcane.apply" ||
+            method == "battle.preview" || method == "battle.action") && arguments["playtest_binding"]) {
+            const auto expected = arguments["playtest_binding"];
+            Keys(expected, {"endpoint", "line", "registration", "slot", "connection", "entry", "account_tag"});
+            const auto current = PlaytestBinding(session);
+            if (!current.IsMap()) return Failure("STALE_PLAYTEST_ROLE", "角色或连接已经失效");
+            for (const auto& field : current) {
+                const auto value = expected[field.first.Scalar()];
+                if (!value || !value.IsScalar() || value.Tag() != field.second.Tag() ||
+                    value.Scalar() != field.second.Scalar())
+                    return Failure("STALE_PLAYTEST_ROLE", "角色或线路已经变化");
+            }
+            auto body = YAML::Clone(arguments);
+            body.remove("playtest_binding");
+            if (method == "arcane.apply") return ArcaneAction(session,body);
+            if (method == "field.route") return WalkRoute(session, body);
+            if (method == "inventory.equip") return EquipItem(session, body);
+            if (method == "field.move") return Move(session, body);
+            if (method == "field.turn") return Turn(session, body);
+            if (method == "dialogue.reply") return ReplyDialogue(session, body);
+            return BattleAction(session, body, method == "battle.preview");
+        }
         if (method == "field.move") return Move(session, arguments);
         if (method == "field.turn") return Turn(session, arguments);
         if (method == "dialogue.reply") return ReplyDialogue(session, arguments);
+        if (method == "battle.preview") return BattleAction(session, arguments, true);
         if (method == "battle.action") return BattleAction(session, arguments);
         if (method == "battle.ui") return BattleUi(session, arguments);
         if (method == "session.confirm_disconnect") {

@@ -1,0 +1,206 @@
+{
+  "tools": [
+    {
+      "name": "playtest_observe",
+      "description": "查看当前角色、可见地图、窗口、行动者及选项。可选 frame 请求稳定野外单帧，arcane_detail 查看完整魔法目录。 纯客户端，本轮 run_id=example",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "enum": [
+              "example"
+            ]
+          },
+          "frame": {
+            "type": "boolean"
+          },
+          "arcane_detail": {
+            "type": "boolean"
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "playtest_options",
+      "description": "只读预览当前选项。战棋先不传 target 查目标，再传其中一项核对格子或单位。 纯客户端，本轮 run_id=example",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "expected_version",
+          "option_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "enum": [
+              "example"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "option_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "target": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 288
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "playtest_act",
+      "description": "按本轮授权提交一次已观察选项。移动和交谈不带 target。战棋使用预览给出的 target。请查回执，不能盲重试。 纯客户端，本轮 run_id=example",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "expected_version",
+          "option_id",
+          "action_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "enum": [
+              "example"
+            ]
+          },
+          "expected_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "option_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          },
+          "target": {
+            "type": "integer",
+            "minimum": -1,
+            "maximum": 288
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": false
+      }
+    },
+    {
+      "name": "playtest_receipt",
+      "description": "查看本次动作的客户端回执。observed 仅证明有后续可见变化，未知时停止。 纯客户端，本轮 run_id=example",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "action_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "enum": [
+              "example"
+            ]
+          },
+          "action_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "playtest_wait",
+      "description": "等待 50 至 2000 毫秒，返回新观察。 纯客户端，本轮 run_id=example",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id",
+          "timeout_ms"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "enum": [
+              "example"
+            ]
+          },
+          "timeout_ms": {
+            "type": "integer",
+            "minimum": 50,
+            "maximum": 2000
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    {
+      "name": "playtest_summary",
+      "description": "查看本轮权限、动作统计、未决和停止原因。 纯客户端，本轮 run_id=example",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "run_id"
+        ],
+        "properties": {
+          "run_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 96,
+            "enum": [
+              "example"
+            ]
+          }
+        }
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  ]
+}

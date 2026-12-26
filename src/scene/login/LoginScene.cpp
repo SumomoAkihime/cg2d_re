@@ -9,6 +9,7 @@
 
 #include "LoginSceneDependencies.hpp"
 #include "LoginSceneState.hpp"
+#include "LoginSavedState.hpp"
 #include "../character_select/CharacterSelectSceneState.hpp"
 
 #include "cg/scene/login/LoginInput.hpp"
@@ -283,6 +284,7 @@ void ProcessScene_45FEA0(session::ClientSession& session)
                     platform::ComputeExecutableDigest_5202E0(gExecutableDigest);
                     ReadInputValueFF494F_5203E0(session, request.password);
                     ReadInputValueFF4982_520440(session, request.account);
+                    request.rememberManualLogin = true;
                     IncrementSceneState(session);
                     break;
                 }
@@ -297,6 +299,12 @@ void ProcessScene_45FEA0(session::ClientSession& session)
 
     if (session.WorldScene().sceneState == 3) {
         const std::int32_t result = UpdateServerConnection(connection);
+        if (result != 0 && request.rememberManualLogin) {
+            request.rememberManualLogin = false;
+            if (result == 1 && connection.LoginAccepted()) {
+                detail::RememberSuccessfulAccount(session, request.account);
+            }
+        }
         switch (result) {
         case 1:
             session.MarkConnected();
