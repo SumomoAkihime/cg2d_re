@@ -28,7 +28,7 @@ static bool gWindowDefaultImeContextCaptured = false;
 
 static HIMC ReadWindowImeContext() noexcept
 {
-    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    const HWND window = gLegacyWindow;
     const HIMC context = ImmGetContext(window);
     if (context != nullptr) {
         ImmReleaseContext(window, context);
@@ -41,7 +41,7 @@ static void ReleaseOwnedImeContext(std::uintptr_t& slot) noexcept
     const HIMC context = reinterpret_cast<HIMC>(slot);
     if (context == nullptr) return;
     if (ReadWindowImeContext() == context) {
-        ImmAssociateContext(reinterpret_cast<HWND>(gLegacyWindow), gWindowDefaultImeContext);
+        ImmAssociateContext(gLegacyWindow, gWindowDefaultImeContext);
         if (ReadWindowImeContext() == context) return;
     }
     if (ImmDestroyContext(context) != FALSE) {
@@ -94,10 +94,10 @@ bool AssociateSessionIme(session::ClientSession& session) noexcept
     if (auto* const previousSession = FindWindowImeSession()) {
         if (!CancelSessionIme(*previousSession)) return false;
     }
-    const HIMC previous = ImmAssociateContext(reinterpret_cast<HWND>(gLegacyWindow), context);
+    const HIMC previous = ImmAssociateContext(gLegacyWindow, context);
     if (ReadWindowImeContext() != context) {
         if (previous != nullptr && ReadWindowImeContext() == nullptr) {
-            ImmAssociateContext(reinterpret_cast<HWND>(gLegacyWindow), previous);
+            ImmAssociateContext(gLegacyWindow, previous);
         }
         return false;
     }
@@ -191,11 +191,11 @@ std::int32_t IsImeKeyboardLayout_459090() noexcept
 }
 
 // 原函数：0x004590A0。
-std::int32_t ResetImeOpenStatus_4590A0(session::ClientSession& session) noexcept
+void ResetImeOpenStatus_4590A0(session::ClientSession& session) noexcept
 {
     const std::int32_t isIme = IsImeKeyboardLayout_459090();
     if (isIme != 1) {
-        return isIme;
+        return;
     }
 
     const std::uintptr_t closeContext = session.UiFrame().ime.context;
@@ -204,11 +204,9 @@ std::int32_t ResetImeOpenStatus_4590A0(session::ClientSession& session) noexcept
         FALSE));
 
     const std::uintptr_t openContext = session.UiFrame().ime.context;
-    const BOOL result = ImmSetOpenStatus(
+    static_cast<void>(ImmSetOpenStatus(
         reinterpret_cast<HIMC>(openContext),
-        TRUE);
-    static_assert(sizeof(result) == sizeof(std::int32_t));
-    return std::bit_cast<std::int32_t>(result);
+        TRUE));
 }
 
 // HWT01：这是4731E0共用尾的窄平台helper；保IME查询、256B未用键表采样和描述借用顺序。
@@ -221,10 +219,9 @@ std::wstring_view QueryWindowImeDescription_4734F0(session::ClientSession& sessi
 }
 
 // 原 sub_459580@[0x459580,0x4596C8)。四个标志分支彼此独立，顺序与旧端一致。
-char HandleImeCompositionFlags_459580(session::ClientSession& session, const std::int16_t flags)
+void HandleImeCompositionFlags_459580(session::ClientSession& session, const std::int16_t flags)
 {
     const std::uint16_t flagBits = std::bit_cast<std::uint16_t>(flags);
-    std::uint8_t returnByte = static_cast<std::uint8_t>(flagBits);
     if ((flagBits & GCS_RESULTSTR) != 0u) {
         if (const auto result = ReadImeString(session, GCS_RESULTSTR)) {
             input::AppendText(session, *result);
@@ -253,10 +250,8 @@ char HandleImeCompositionFlags_459580(session::ClientSession& session, const std
         if (cursor >= 0) {
             session.UiFrame().ime.cursorPosition = static_cast<std::int32_t>(text::Prefix(session.UiFrame().ime.composition, static_cast<std::size_t>(cursor)));
             session.UiFrame().inputState.caretBlinkPhase = 20;
-            returnByte = static_cast<std::uint8_t>(session.UiFrame().ime.cursorPosition);
         }
     }
-    return std::bit_cast<char>(returnByte);
 }
 
 } // namespace cg::platform

@@ -43,7 +43,7 @@ namespace detail {
 static std::int32_t WindowProfileView_Update(WindowInstance& callbackWindow, std::int32_t unusedValue); // 窗口62更新，标关闭后仍刷新全部资料。
 
 // 原函数：0x004CAFA0。
-static std::uint32_t WindowProfileView_Refresh(WindowInstance* callbackWindow); // 四图号、八资料文本和四分行，返回末行含NUL字节数。
+static void WindowProfileView_Refresh(WindowInstance* callbackWindow); // 四图号、八资料文本和四分行。
 
 // 原函数：0x004CB530。
 static void WindowProfileView_Release(WindowInstance&); // 先清对话类型，再标记关联窗口63。
@@ -140,10 +140,10 @@ std::int32_t WindowProfileView_ReadSelection(session::ClientSession& session, co
 }
 
 // 原函数：0x004CAFA0。
-static std::uint32_t WindowProfileView_Refresh(WindowInstance* callbackWindow)
+static void WindowProfileView_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     const world::detail::ProfileRuntimeRecord& profile =
         callbackWindow->ownerSession->WorldScene().mail.data->viewedProfile;
     auto* const element15 = currentWindow->FindElementById(WindowProfileViewElementId::Element15);
@@ -177,11 +177,8 @@ static std::uint32_t WindowProfileView_Refresh(WindowInstance* callbackWindow)
     auto* const element13 = currentWindow->FindElementById(WindowProfileViewElementId::Element13);
     if (element13) {
         std::wstring& destination = element13->data.text->text;
-        const auto units = static_cast<std::uint32_t>(line.size() + 1);
         destination = line;
-        return units;
     }
-    return 0;
 }
 
 // 原函数：0x004CAF60。
@@ -193,7 +190,7 @@ static std::int32_t WindowProfileView_Update(WindowInstance& callbackWindow, con
     if (WindowProfile_CheckDistance(*callbackWindow.ownerSession, 2, 2) != 0) {
         currentWindow->state |= 0x8000u;
     }
-    static_cast<void>(WindowProfileView_Refresh(&callbackWindow));
+    WindowProfileView_Refresh(&callbackWindow);
     return 1;
 }
 

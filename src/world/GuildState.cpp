@@ -214,16 +214,16 @@ void HandleGuildRemovalReply_50F280(cg::network::CgConnection& connection, const
         return;
     }
     ResetGuildRuntimeFields(connection.Owner());
-    static_cast<void>(cg::world::detail::ClearCurrentCharacterGuildMail_5194C0(connection.Owner()));
+    cg::world::detail::ClearCurrentCharacterGuildMail_5194C0(connection.Owner());
     static_cast<void>(cg::world::detail::SaveGuildMailFile_519550(connection.Owner()));
     static_cast<void>(ui::WindowGuildDetails_RequestClose(connection.Owner()));
 }
 
 // 原函数：0x00532D80。
-std::int32_t ResetGuildStateAndCloseDetails_532D80(session::ClientSession& session)
+void ResetGuildStateAndCloseDetails_532D80(session::ClientSession& session)
 {
     ResetGuildRuntimeFields(session);
-    return ui::WindowGuildDetails_RequestClose(session);
+    static_cast<void>(ui::WindowGuildDetails_RequestClose(session));
 }
 
 // GMR01：原200排序记录W16==1计数，S32结果0..200，正文正确保持。
@@ -301,11 +301,11 @@ static std::int32_t ParseOrderedRecord_50EF70(session::ClientSession& session,
 }
 
 // 原函数：0x0050EEB0。
-std::uintptr_t UpdateOrderedRecords_50EEB0(cg::network::CgConnection& connection, std::uint32_t, const char* const text)
+void UpdateOrderedRecords_50EEB0(cg::network::CgConnection& connection, std::uint32_t, const char* const text)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0) {
-        return gate;
+        return;
     }
 
     const std::int32_t key =
@@ -314,28 +314,24 @@ std::uintptr_t UpdateOrderedRecords_50EEB0(cg::network::CgConnection& connection
         if (connection.Owner().WorldScene().guild.orderedRecords[index].value0C == key) {
             ParseOrderedRecord_50EF70(connection.Owner(), static_cast<std::int32_t>(index), text);
             connection.Owner().WorldScene().guild.orderedRecordCount = CountRecordsValue08EqualOne_50EF50(connection.Owner());
-            return static_cast<std::uintptr_t>(connection.Owner().WorldScene().guild.orderedRecordCount);
+            return;
         }
     }
     for (std::size_t index = 0; index < connection.Owner().WorldScene().guild.orderedRecords.size(); ++index) {
         if (connection.Owner().WorldScene().guild.orderedRecords[index].value0C == -1) {
             ParseOrderedRecord_50EF70(connection.Owner(), static_cast<std::int32_t>(index), text);
             connection.Owner().WorldScene().guild.orderedRecordCount = CountRecordsValue08EqualOne_50EF50(connection.Owner());
-            return static_cast<std::uintptr_t>(connection.Owner().WorldScene().guild.orderedRecordCount);
+            return;
         }
     }
-
-    return reinterpret_cast<std::uintptr_t>(connection.Owner().WorldScene().guild.orderedRecords.data())
-        + sizeof(connection.Owner().WorldScene().guild.orderedRecords)
-        + offsetof(OrderedRecord1051B14, value0C);
 }
 
 // 原函数：0x0050EC50。
-std::uintptr_t UpdateOrderedRecordBatch_50EC50(cg::network::CgConnection& connection, const char* const text)
+void UpdateOrderedRecordBatch_50EC50(cg::network::CgConnection& connection, const char* const text)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0) {
-        return gate;
+        return;
     }
     for (OrderedRecord1051B14& record : connection.Owner().WorldScene().guild.orderedRecords) {
         ResetOrderedRecord_50EF20(&record);
@@ -386,7 +382,7 @@ std::uintptr_t UpdateOrderedRecordBatch_50EC50(cg::network::CgConnection& connec
     const std::int32_t count = CountRecordsValue08EqualOne_50EF50(connection.Owner());
     const std::int16_t selected = connection.LoginRequests().selectedCharacterIndex;
     connection.Owner().WorldScene().guild.orderedRecordCount = count;
-    return world::detail::PruneGuildMailAgainstOrderedRecords_50EE4A(connection.Owner(), selected);
+    static_cast<void>(world::detail::PruneGuildMailAgainstOrderedRecords_50EE4A(connection.Owner(), selected));
 }
 
 // GML01：原200排序项W16==1首匹配，计数/返回S32，无则-1。

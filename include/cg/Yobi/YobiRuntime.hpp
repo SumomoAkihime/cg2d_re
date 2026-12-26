@@ -386,7 +386,7 @@ YobiAction* MarkDeath(YobiAction* action);
 // 原471334内联终止写的native边界；不判断空指针，不对应独立原函数。
 // void MarkDeathUnchecked(YobiAction* action);
 // 原函数：0x0043BAA0。
-std::int32_t ConsumeBattleExitMessages_43BAA0(session::ClientSession& session); // BEMS01：固定入口载荷、各次取包重取场景对象；CHT入行/BST当前玩家计时，头返回1才结束。
+void ConsumeBattleExitMessages_43BAA0(session::ClientSession& session); // BEMS01：固定入口载荷、各次取包重取场景对象；CHT入行/BST当前玩家计时，头返回1才结束。
 // 原函数：0x004383F0。
 void InitializeBattleScene_4383F0(session::ClientSession& session); // 43CBB0先清Yobi再调用；发布创建结果、清两表/六标量并生产宠物快照。
 // 原函数：0x00438550。
@@ -520,7 +520,7 @@ std::uint8_t GetYobiActionField30F(YobiAction* action);
 void SetYobiActionField30F(YobiAction* action, std::uint8_t value);
 
 // 原45E6E0：创建预览16阶段推进，仅阶段转换时读取一次+170，尾部置上次动作为-1。
-std::int32_t AdvanceCharacterPreviewAnimation(YobiAction* action);
+void AdvanceCharacterPreviewAnimation(YobiAction* action);
 
 // 原 Yobi::FrameMove@[0x517880,0x517D9D)：参数速率、严格 ==1 停播及低 W8 静图翻转开关；取样沿YFPS01 SPEC。
 // stopAtEnd见AnimationPlaybackMode，返回见AnimationFrameResult；参数及返回继续使用完整S32。

@@ -449,7 +449,7 @@ static std::int32_t WindowHotkeys_ButtonClose(WindowInstance& callbackWindow, co
         graphic->imageNo = 0x3B539;
     }
     currentWindow->state |= 0x8000u;
-    static_cast<void>(login::detail::CapturePresetChatTexts_520640(*callbackWindow.ownerSession));
+    login::detail::CapturePresetChatTexts_520640(*callbackWindow.ownerSession);
     static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 57, 320));
     return 1;
 }

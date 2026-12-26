@@ -34,7 +34,7 @@ static constexpr wchar_t kUpgradeFailedText[] =
 static constexpr wchar_t kCannotUpgradeText[] =
     L"无法更新版本。";
 // 原函数：0x0045E3D0。
-std::int32_t ProcessLegacyVersionScene_45E3D0(network::CgConnection& connection)
+void ProcessLegacyVersionScene_45E3D0(network::CgConnection& connection)
 {
     auto& scene = connection.CharacterSelectUi();
     switch (static_cast<std::uint32_t>(connection.Owner().WorldScene().sceneState)) {
@@ -134,11 +134,11 @@ std::int32_t ProcessLegacyVersionScene_45E3D0(network::CgConnection& connection)
         break;
     }
 
-    return cg::render::DrawGraphic(320, 240, 3, 22030, 0, nullptr);
+    static_cast<void>(cg::render::DrawGraphic(320, 240, 3, 22030, 0, nullptr));
 }
 
 // 原函数：0x00462330。
-std::int32_t ProcessScene_462330(network::CgConnection& connection)
+void ProcessScene_462330(network::CgConnection& connection)
 {
     auto& scene = connection.CharacterSelectUi();
     switch (static_cast<std::uint32_t>(connection.Owner().WorldScene().sceneState)) {
@@ -263,7 +263,7 @@ std::int32_t ProcessScene_462330(network::CgConnection& connection)
     cg::render::gTextQueue.tails[3] = 0;
     static_cast<void>(ProcessCharacterSlot_461B30(connection, 0, 1));
     static_cast<void>(ProcessCharacterSlot_461B30(connection, 1, 1));
-    return cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 245060, 0, -1);
+    static_cast<void>(cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 245060, 0, -1));
 }
 
 } // namespace cg::character_select

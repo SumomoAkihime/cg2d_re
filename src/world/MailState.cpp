@@ -483,7 +483,7 @@ void HandleContactUpdateReply_50D9E0(cg::network::CgConnection& connection, cons
         network::ParseDelimitedInteger_52CFA0(payload, '|', 6)));
     record.value0C = network::ParseDelimitedInteger_52CFA0(payload, '|', 7);
     if (network::ParseDelimitedInteger_52CFA0(payload, '|', 8) == 1) {
-        static_cast<void>(ClearContactMailMessages_5192C0(connection.Owner(), index));
+        ClearContactMailMessages_5192C0(connection.Owner(), index);
     }
     network::ExtractDelimitedField_52CED0(payload, '|', 9, 255, text);
     input::UnescapeLegacyTextAndNotify_52D2F0(text);
@@ -773,7 +773,7 @@ void ResetMiniMailSequenceAndSelection_4C9490(session::ClientSession& session)
 }
 
 // 原函数：0x00534520。
-std::int32_t FormatMailTimestamp_534520(session::ClientSession& session, std::wstring& destination)
+void FormatMailTimestamp_534520(session::ClientSession& session, std::wstring& destination)
 {
     __time64_t timeValue;
     timeValue = ::_time64(nullptr);
@@ -785,7 +785,6 @@ std::int32_t FormatMailTimestamp_534520(session::ClientSession& session, std::ws
     const std::int32_t month = localTime->tm_mon;
     const std::int32_t year = localTime->tm_year;
     destination = std::format(L"{:4}/{:2}/{:2} {:02}:{:02}", year + 1900, month + 1, day, hours, minutes);
-    return 0;
 }
 
 // 原函数：0x005343C0。
@@ -915,7 +914,7 @@ void HandleMiniMailConversationReply_50F9E0(cg::network::CgConnection& connectio
     network::ExtractDelimitedField_52CED0(payload, '|', 9, 1023, text);
     input::UnescapeLegacyTextAndNotify_52D2F0(text);
     std::wstring formattedTimestamp;
-    static_cast<void>(FormatMailTimestamp_534520(connection.Owner(), formattedTimestamp));
+    FormatMailTimestamp_534520(connection.Owner(), formattedTimestamp);
     const std::int16_t selected = connection.LoginRequests().selectedCharacterIndex;
     if (connection.Owner().WorldScene().mail.data->profiles[selected].value00 == key) {
         PrependMiniMailMessage_5343C0(connection.Owner(), index, 1, formattedTimestamp, cg::text::FromGbkWide(text));
@@ -928,12 +927,11 @@ void HandleMiniMailConversationReply_50F9E0(cg::network::CgConnection& connectio
 }
 
 // 原函数：0x00518C80。
-std::int32_t ClearContactAndGuildMailStorage_518C80(session::ClientSession& session)
+void ClearContactAndGuildMailStorage_518C80(session::ClientSession& session)
 {
     session.WorldScene().mail.data->messages.fill({});
     session.WorldScene().mail.data->guildMessages.fill({});
     session.WorldScene().mail.data->contactPage = 0;
-    return 0;
 }
 
 // 原函数：0x00533910。
@@ -1087,7 +1085,7 @@ network::SendResult ResendSavedPlayerProfile_534290(session::ClientSession& sess
 }
 
 // 原函数：0x0050F2A0。
-std::int32_t HandlePrimaryProfileCategoriesReply_50F2A0(cg::network::CgConnection& connection, const char* const payload)
+void HandlePrimaryProfileCategoriesReply_50F2A0(cg::network::CgConnection& connection, const char* const payload)
 {
     for (std::int32_t index = 0; index < 100; ++index) {
         connection.Owner().WorldScene().mail.data->category.records[index].used = 0;
@@ -1116,14 +1114,13 @@ std::int32_t HandlePrimaryProfileCategoriesReply_50F2A0(cg::network::CgConnectio
         ++count;
         connection.Owner().WorldScene().mail.data->category.count08 = count;
         if (status == 1) {
-            return count;
+            return;
         }
     }
-    return count;
 }
 
 // 原函数：0x0050F3A0。
-std::int32_t HandleProfileCategoryVersionsReply_50F3A0(cg::network::CgConnection& networkConnection, const char* const payload)
+void HandleProfileCategoryVersionsReply_50F3A0(cg::network::CgConnection& networkConnection, const char* const payload)
 {
     const std::int32_t first = network::ParseDelimitedInteger_52CFA0(payload, '|', 1);
     const std::int32_t second = network::ParseDelimitedInteger_52CFA0(payload, '|', 2);
@@ -1137,13 +1134,12 @@ std::int32_t HandleProfileCategoryVersionsReply_50F3A0(cg::network::CgConnection
         mask |= 2;
     }
     if (mask != 0) {
-        return static_cast<std::int32_t>(networkConnection.RequestProfileCategoryUpdates(mask));
+        static_cast<void>(networkConnection.RequestProfileCategoryUpdates(mask));
     }
-    return previous;
 }
 
 // 原函数：0x0050F8E0。
-std::int32_t HandleSecondaryProfileCategoriesReply_50F8E0(cg::network::CgConnection& connection, const char* const payload)
+void HandleSecondaryProfileCategoriesReply_50F8E0(cg::network::CgConnection& connection, const char* const payload)
 {
     for (std::int32_t index = 200; index < 300; ++index) {
         connection.Owner().WorldScene().mail.data->category.records[index].used = 0;
@@ -1165,10 +1161,9 @@ std::int32_t HandleSecondaryProfileCategoriesReply_50F8E0(cg::network::CgConnect
         ++count;
         connection.Owner().WorldScene().mail.data->category.count0C = count;
         if (status == 1) {
-            return count;
+            return;
         }
     }
-    return count;
 }
 
 // 原函数：0x004C9E40。
@@ -1239,7 +1234,7 @@ void HandleProfileSearchResultsReply_4CA330(session::ClientSession& session, con
 }
 
 // 原函数：0x004CAC60。
-std::int32_t HandleViewedPlayerProfileReply_4CAC60(session::ClientSession& session, const std::int32_t, char* const payload)
+void HandleViewedPlayerProfileReply_4CAC60(session::ClientSession& session, const std::int32_t, char* const payload)
 {
     input::UnescapeLegacyText_52D150(payload);
     ProfileRuntimeRecord& record = session.WorldScene().mail.data->viewedProfile;
@@ -1292,7 +1287,6 @@ std::int32_t HandleViewedPlayerProfileReply_4CAC60(session::ClientSession& sessi
     if (third != -1) {
         record.entries410[2].value04 = third;
     }
-    return third;
 }
 
 // 原函数：0x0050F450。
@@ -1385,7 +1379,7 @@ std::int32_t LoadProfileCategoryFile_534910(session::ClientSession& session)
 }
 
 // 原函数：0x005345A0。
-std::int32_t ResetCharacterProfile_5345A0(session::ClientSession& session, const std::int32_t index)
+void ResetCharacterProfile_5345A0(session::ClientSession& session, const std::int32_t index)
 {
     ProfileRuntimeRecord& record = session.WorldScene().mail.data->profiles[index];
     record.text08.clear();
@@ -1403,7 +1397,6 @@ std::int32_t ResetCharacterProfile_5345A0(session::ClientSession& session, const
     const std::int16_t selected = session.Connection().LoginRequests().selectedCharacterIndex;
     record.text728 = kProfileDefault58F614;
     session.WorldScene().mail.data->currentProfile = session.WorldScene().mail.data->profiles[selected];
-    return selected;
 }
 
 // 原函数：0x00534770。
@@ -1448,14 +1441,15 @@ std::int32_t LoadPlayerProfilesFile_5347F0(session::ClientSession& session)
 }
 
 // 原函数：0x00518CB0。
-std::int32_t LoadContactAndGuildMailFiles_518CB0(session::ClientSession& session)
+void LoadContactAndGuildMailFiles_518CB0(session::ClientSession& session)
 {
     const auto* const directory = login::detail::ReadSelectedSavedDirectory(session);
-    if (directory[0] == L'\0') return 0;
+    if (directory[0] == L'\0') return;
     const auto mailPath = std::format(L"{}\\mail.dat", directory);
     std::FILE* stream = _wfopen(mailPath.c_str(), L"rb");
     if (stream == nullptr) {
-        return SaveContactMailFile_519300(session);
+        static_cast<void>(SaveContactMailFile_519300(session));
+        return;
     }
     std::unique_ptr<std::FILE, decltype(&std::fclose)> file(stream, &std::fclose);
     // 先编码旧值，保留短读时未覆盖的记录部分。
@@ -1472,7 +1466,8 @@ std::int32_t LoadContactAndGuildMailFiles_518CB0(session::ClientSession& session
     const auto guildPath = std::format(L"{}\\guildmail.dat", directory);
     stream = _wfopen(guildPath.c_str(), L"rb");
     if (stream == nullptr) {
-        return SaveGuildMailFile_519550(session);
+        static_cast<void>(SaveGuildMailFile_519550(session));
+        return;
     }
     file.reset(stream);
     std::vector<GuildMailDiskEntry> guildDisk(session.WorldScene().mail.data->guildMessages.size());
@@ -1483,7 +1478,7 @@ std::int32_t LoadContactAndGuildMailFiles_518CB0(session::ClientSession& session
     for (std::size_t i = 0; i * sizeof(GuildMailDiskEntry) < guildBytes; ++i) {
         DecodeGuildMailEntry(session.WorldScene().mail.data->guildMessages[i], guildDisk[i], guildBytes - i * sizeof(GuildMailDiskEntry));
     }
-    return std::fclose(file.release());
+    static_cast<void>(std::fclose(file.release()));
 }
 
 // 原函数：0x00519300。
@@ -1523,28 +1518,25 @@ std::int32_t SaveGuildMailFile_519550(session::ClientSession& session)
 }
 
 // 原函数：0x00519290。
-std::int32_t ClearCurrentCharacterContactMail_519290(session::ClientSession& session)
+void ClearCurrentCharacterContactMail_519290(session::ClientSession& session)
 {
     const std::ptrdiff_t selected = session.Connection().LoginRequests().selectedCharacterIndex;
     std::fill_n(session.WorldScene().mail.data->messages.data() + selected * 60 * 10, 60 * 10, MailMessage{});
-    return 0;
 }
 
 // 原函数：0x005194C0。
-std::int32_t ClearCurrentCharacterGuildMail_5194C0(session::ClientSession& session)
+void ClearCurrentCharacterGuildMail_5194C0(session::ClientSession& session)
 {
     const std::ptrdiff_t selected = session.Connection().LoginRequests().selectedCharacterIndex;
     std::fill_n(session.WorldScene().mail.data->guildMessages.data() + selected * 200, 200, GuildMailEntry{});
-    return 0;
 }
 
 // 原函数：0x005192C0。
-std::int32_t ClearContactMailMessages_5192C0(session::ClientSession& session, const std::int32_t number)
+void ClearContactMailMessages_5192C0(session::ClientSession& session, const std::int32_t number)
 {
     const std::ptrdiff_t selected = session.Connection().LoginRequests().selectedCharacterIndex;
     std::fill_n(session.WorldScene().mail.data->messages.data() + selected * 60 * 10
         + static_cast<std::ptrdiff_t>(number) * 10, 10, MailMessage{});
-    return 0;
 }
 
 // GML01：原selected S16/200邮件槽W32==1最后匹配，无则-1。

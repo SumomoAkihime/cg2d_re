@@ -40,7 +40,7 @@ YobiAction* NewBattleGear_422A30(YobiAction* parent, std::int32_t imageNo);
 YobiAction* NewBattleAuxGear_422B00(
     YobiAction* parent, std::int32_t imageNo, std::int16_t sortIndex);
 // 原函数：0x004222B0。
-std::int32_t SetBattleRider_4222B0(
+void SetBattleRider_4222B0(
     YobiAction* action, std::int32_t imageNo, std::int32_t ridingImageNo);
 // 原函数：0x00422BC0。
 void SetBattleGear_422BC0(YobiAction* action, std::int32_t imageNo); // 原无模式门槛，等价422C20的index0。

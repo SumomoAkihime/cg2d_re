@@ -509,9 +509,9 @@ void ResetFontGlyphCache() noexcept
 }
 
 // 原[456190,456528)；先保证0号兜底，再按 cgmsv.yml 的 Fonts 注册字体。
-std::int32_t InitializeFont_456190(const std::int32_t)
+void InitializeFont_456190(const std::int32_t)
 {
-    static_cast<void>(ReleaseFont_456530());
+    ReleaseFont_456530();
     gFontSession = std::make_unique<FontSession>();
     auto resource = std::make_unique<FontResource>();
     resource->metrics = kFallbackFontMetrics;
@@ -519,7 +519,6 @@ std::int32_t InitializeFont_456190(const std::int32_t)
     gFonts.emplace(0, std::move(resource));
     LoadFontConfiguration();
 
-    std::int32_t result = 0;
     for (std::size_t index = 0; index < 8; ++index) {
         const FontMetrics& metrics = GetFontMetrics(static_cast<std::int32_t>(index + 6));
         const std::int32_t width = metrics.doubleWidth;
@@ -531,20 +530,17 @@ std::int32_t InitializeFont_456190(const std::int32_t)
         if (std::bit_cast<std::uint32_t>(difference) < 1U) {
             gDerived554618[index + 1] = 1;
         }
-        result = 1980 / width;
-        gDerived554618[index + 1] = result;
+        gDerived554618[index + 1] = 1980 / width;
     }
-    return result;
 }
 
 // 原[456530,456554)；FC01先清图集，再销毁字体和私有集合，最后关闭GDI+。
-std::int32_t ReleaseFont_456530()
+void ReleaseFont_456530()
 {
     ResetFontGlyphCache();
     gPresentationFontAttempted = {};
     gFonts.clear();
     gFontSession.reset();
-    return 0;
 }
 
 static bool RenderGlyphChain(const std::uint32_t headToken, FontGlyphCache& cache, const TexturePass pass)

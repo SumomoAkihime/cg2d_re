@@ -41,7 +41,7 @@ std::int32_t ShouldPlayBattleResultSound_4ED670(session::ClientSession& session)
 // 原函数：0x00504A50。
 void OpenPendingBattleResultWindow_504A50(session::ClientSession& session); // S16结果模式分派30/31或既有BGM控制，原唯一caller弃返回。
 // 原函数：0x0043C8F0。
-std::int32_t ResetBattleCommandSelection_43C8F0(session::ClientSession& session);                 // 原 [0x43C8F0,0x43C90A)，四槽顺序写入并返回 -1。
+void ResetBattleCommandSelection_43C8F0(session::ClientSession& session);                 // 原 [0x43C8F0,0x43C90A)，四槽顺序写入。
 // 原函数：0x0043C4E0。
 void BeginBattleCommandSelection_43C4E0(session::ClientSession& session); // 完整命令计时初始化、对象标志与技能选择同步。
 // 原函数：0x0043CBB0。

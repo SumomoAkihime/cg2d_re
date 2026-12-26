@@ -2858,7 +2858,7 @@ void ProcessLuaMouseWheel(session::ClientSession& session)
         if (LuaProcessWinMgrMouseWheel(session, wheel)) continue;
         // 未消费消息沿原双累计合同发布；不清除此前已放行的滚轮。
         ui::WindowAddMouseWheelDelta(session, wheel.delta);
-        static_cast<void>(platform::AddLegacyMouseWheelDelta_506DB0(session, -wheel.delta));
+        platform::AddLegacyMouseWheelDelta_506DB0(session, -wheel.delta);
     }
 }
 void ShutdownLuaUIEvents(session::ClientSession& session)

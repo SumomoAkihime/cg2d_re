@@ -221,7 +221,7 @@ static void WindowProfile_RouteReply(
         static_cast<void>(WindowRuntime_CreateAnimation(session, WindowId_ProfileSearch, 1, 0, nullptr));
         return;
     case 40:
-        static_cast<void>(world::detail::HandleViewedPlayerProfileReply_4CAC60(session, value, text));
+        world::detail::HandleViewedPlayerProfileReply_4CAC60(session, value, text);
         static_cast<void>(WindowRuntime_CreateAnimation(session, WindowId_ProfileView, 1, 0, nullptr));
         return;
     default:

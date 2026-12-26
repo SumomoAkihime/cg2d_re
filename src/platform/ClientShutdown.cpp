@@ -29,12 +29,12 @@ namespace cg::platform {
 namespace shutdown_detail {
 
 
-// 原 [0x4705F0,0x4705FF)：两个调用后尾透传窗口关闭结果。
-static std::int32_t SaveUiAndAlbumThenCloseWindows_4705F0(session::ClientSession& session)
+// 原 [0x4705F0,0x4705FF)：保存界面和图鉴后关闭窗口。
+static void SaveUiAndAlbumThenCloseWindows_4705F0(session::ClientSession& session)
 {
     static_cast<void>(ui::detail::WindowRuntime_SaveSettings(session));
     world::SaveAlbumData_5186A0(session);
-    return ui::WindowRuntime_CloseAll(session);
+    static_cast<void>(ui::WindowRuntime_CloseAll(session));
 }
 } // namespace shutdown_detail
 
@@ -46,7 +46,7 @@ void ShutdownSessionRuntime(session::ClientSession& session, const bool save)
     script::ShutdownLua(session);
     if (save) {
         static_cast<void>(login::detail::SaveCurrentClientPreferences_520160(session.Connection()));
-        static_cast<void>(shutdown_detail::SaveUiAndAlbumThenCloseWindows_4705F0(session));
+        shutdown_detail::SaveUiAndAlbumThenCloseWindows_4705F0(session);
     } else {
         static_cast<void>(ui::WindowRuntime_CloseAll(session));
     }
@@ -60,7 +60,7 @@ void ShutdownSessionRuntime(session::ClientSession& session, const bool save)
 }
 
 // 原函数：0x00457A40；NSM01先完整释放各会话，再销毁唯一共享设备和资源。
-int ShutdownClient_457A40()
+void ShutdownClient_457A40()
 {
     RetryResolutionSave();
     ShutdownSessionWindow();
@@ -80,10 +80,10 @@ int ShutdownClient_457A40()
     cg::resource::animation::ShutdownAnimationResources();
     cg::resource::CloseGraphicFiles();
     cg::resource::FreePrimaryGraphicResourceTables_457670();
-    static_cast<void>(render::ReleaseFont_456530());
+    render::ReleaseFont_456530();
     const INT element = COLOR_BACKGROUND;
     const COLORREF color = static_cast<COLORREF>(gDesktopColor);
-    return SetSysColors(1, &element, &color);
+    SetSysColors(1, &element, &color);
 }
 
 } // namespace cg::platform

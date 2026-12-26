@@ -495,12 +495,11 @@ int BuildResourcePaths()
 }
 
 // 原函数：0x0045A130。
-std::int32_t LoadAutoMapColor_45A130(wchar_t* const* const graphicInfoPaths)
+void LoadAutoMapColor_45A130(wchar_t* const* const graphicInfoPaths)
 {
     // BLM01：旧缓存不记录配置组列表和后组覆盖关系，启动时直接重建共享色表。
     static_cast<void>(graphicInfoPaths);
     detail::RebuildAutoMapColors_45A190();
-    return 1;
 }
 
 } // namespace cg::resource

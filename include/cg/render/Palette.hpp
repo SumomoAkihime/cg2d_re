@@ -111,11 +111,11 @@ std::int32_t ReadSessionPaletteChanging(session::ClientSession& session) noexcep
 void InvalidatePalettePresentation() noexcept;
 bool PrepareSessionPalette(session::ClientSession& session);
 
-// 原 0x450BB0：按活动索引加载目标并逐帧过渡；保持原 EAX 各路径值。
+// 原 0x450BB0：按活动索引加载目标并逐帧过渡。
 // NSM01：切回时直接完成；普通当前会话保持原逐帧算法。
-int UpdatePalette_450BB0(bool completeImmediately = false);
+void UpdatePalette_450BB0(bool completeImmediately = false);
 
-// 原 0x451220；非零索引的纯黑映射为 1，索引 0 最后单独清零；返回 0x400。
-int RebuildPalette32() noexcept;
+// 原 0x451220；非零索引的纯黑映射为 1，索引 0 最后单独清零。
+void RebuildPalette32() noexcept;
 
 } // namespace cg::render

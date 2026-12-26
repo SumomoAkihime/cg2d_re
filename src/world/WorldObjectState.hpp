@@ -59,7 +59,7 @@ void TurnPlayerAndSendDirection_46B4B0(session::ClientSession& session, std::int
 // 原函数：0x00444FA0。
 std::int32_t FindWorldObjectSlot_444FA0(session::ClientSession& session, std::int32_t objectIndex); // WOL01：两段编号查槽，命中更新查找游标。
 // 原函数：0x00449C90。
-std::uint16_t EnableWorldActorModeMarker_449C90(cg::yobi::YobiAction* action); // 同一次W16 flags42取样/条件置100并返低W16结果；NULL返0。
+void EnableWorldActorModeMarker_449C90(cg::yobi::YobiAction* action); // 空指针直接退出；单次读取 W16 flags42 并按条件置 0x100。
 // 原函数：0x00449CC0。
 void ClearWorldActorModeMarkerUnlessLeader_449CC0(cg::yobi::YobiAction* action); // marker44为0才清flags42的100。
 // 原函数：0x00442C40。

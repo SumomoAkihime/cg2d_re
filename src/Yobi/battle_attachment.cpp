@@ -438,7 +438,7 @@ YobiAction* NewBattleAuxGear_422B00(
 }
 
 // 原函数：0x004222B0。
-std::int32_t SetBattleRider_4222B0(
+void SetBattleRider_4222B0(
     YobiAction* const action, const std::int32_t imageNo, const std::int32_t ridingImageNo)
 {
     auto* const payload = action->payload.battleActor;
@@ -458,7 +458,7 @@ std::int32_t SetBattleRider_4222B0(
             payload->rider13C8->imageNo = mapped;
         }
         action->imageNo = ridingImageNo;
-        return ridingImageNo;
+        return;
     }
     YobiAction* const rider = payload->rider13C8;
     if (rider != nullptr) {
@@ -468,7 +468,6 @@ std::int32_t SetBattleRider_4222B0(
         payload->rider13C8 = nullptr;
     }
     action->imageNo = imageNo;
-    return imageNo;
 }
 
 // 原函数：0x00422BC0。

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Windows.h>
+
 #include "cg/platform/SdlAudioBackend.hpp"
 
 #include <array>
@@ -87,7 +89,7 @@ std::int32_t LoadAndPlayBGM(session::ClientSession& session, std::uint32_t bgmId
 // L04：按现有512项BGM映射播放，不修改场景的切曲请求状态。
 std::int32_t LoadMappedBgm(session::ClientSession& session, std::int32_t index);
 // 原454C30、454EE0：固定音乐初始化与关闭，由平台生命周期调用。
-std::int32_t InitializeMusic_454C30(session::ClientSession& session, std::uintptr_t window);
+std::int32_t InitializeMusic_454C30(session::ClientSession& session, HWND window);
 std::int32_t ShutdownFixedMusic_454EE0();
 // 原52CCA0：更新音频播放状态。
 void UpdateAudioPlayback_52CCA0(session::ClientSession& session);
@@ -114,9 +116,9 @@ void ShutdownAudio_52B630(); // 原退出入口；先处理流式 BGM，再按�
 // 原函数：0x0052C9C0。
 std::int32_t SelectBgmTarget_52C9C0(session::ClientSession& session, std::int32_t index);
 // 原函数：0x0052C910。
-std::int32_t UpdateBgmRequest_52C910(session::ClientSession& session); // 原四阶段跳表，完整透传各分支返回。
+void UpdateBgmRequest_52C910(session::ClientSession& session); // 按原四阶段推进背景音乐请求。
 // 原函数：0x0052C3D0。
-std::int32_t ApplyBgmVolume_52C3D0(session::ClientSession& session); // 同步共享音量到各BGM，返回发起会话原结果。
+void ApplyBgmVolume_52C3D0(session::ClientSession& session); // 同步各会话的背景音乐音量。
 
 // 宿主发布当前项后静音切出普通/固定流，再恢复当前流；失败释放对应实际播放。
 void SelectBgmOutput() noexcept;
@@ -145,7 +147,7 @@ void StopFileSounds(session::ClientSession& session) noexcept;
 std::uint64_t FileSoundEpoch(const session::ClientSession& session) noexcept;
 
 // 原 52CB50 消费请求；52C680 更新同一通道并返回 0/-1。
-std::int32_t __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& session);
+void __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& session);
 // 原函数：0x0052C680。
 std::int32_t __cdecl ApplySpatialSoundRequest_52C680(
     session::ClientSession& session, std::int32_t requestIndex, std::int32_t isNew);

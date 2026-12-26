@@ -40,8 +40,8 @@ float* ProjectScreenToWorld_46CE80(session::ClientSession& session,
 // 原 sub_51C770@0x51C770；先清当前场景状态，再写当前场景类型，返回 sceneType。
 std::int32_t SetCurrentSceneType(session::ClientSession& session, std::int32_t sceneType);
 
-// 原 sub_51C790@0x51C790；依次写当前场景类型、状态，返回 sceneType。
-std::int32_t SetCurrentSceneTypeAndState(session::ClientSession& session, std::int32_t sceneType, std::int32_t sceneState);
+// 原 sub_51C790@0x51C790；依次写当前场景类型、状态。
+void SetCurrentSceneTypeAndState(session::ClientSession& session, std::int32_t sceneType, std::int32_t sceneState);
 
 // 原 sub_51C7B0@0x51C7B0；先清待切换场景状态，再写待切换场景类型，返回 sceneType。
 std::int32_t SetPendingSceneType(session::ClientSession& session, std::int32_t sceneType);
@@ -56,16 +56,16 @@ bool PrepareSessionBackground(session::ClientSession& session);
 void InvalidateSessionViewport(session::ClientSession& session, int oldWidth, int oldHeight) noexcept;
 bool PrepareResizedMap(session::ClientSession& session);
 
-// 原 sub_468FF0@0x468FF0；按原指令顺序把世界投影当前值复制到帧末快照，返回 D。
-std::uint32_t CopyWorldProjectionState_468FF0(session::ClientSession& session);
+// 原 sub_468FF0@0x468FF0；按原指令顺序把世界投影当前值复制到帧末快照。
+void CopyWorldProjectionState_468FF0(session::ClientSession& session);
 
-// 原 46FB20；一次 RAND 旋转写 100 项，返回 100，不清消费游标。
-std::int32_t InitializeRotationTable_46FB20(session::ClientSession& session);
+// 原 46FB20；一次 RAND 旋转写 100 项，不清消费游标。
+void InitializeRotationTable_46FB20(session::ClientSession& session);
 // 原 455C70 + 独占尾块 46FB50；清两状态槽后取表、推进游标。
 std::int32_t NextRotationValue_455C70(session::ClientSession& session);
 
-// 原 518C20：清唯一相册区后复制 CCA 含 NUL 四字节，返回 4；不执行文件读写。
-std::uint32_t InitializeAlbum_518C20(session::ClientSession& session);
+// 原 518C20：清唯一相册区后复制 CCA 含 NUL 四字节；不执行文件读写。
+void InitializeAlbum_518C20(session::ClientSession& session);
 
 // 已完成断线转场并显示原确认按钮时，允许确认并返回服务器选择。
 bool DisconnectNoticeReady(session::ClientSession& session);

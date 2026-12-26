@@ -833,7 +833,7 @@ std::int32_t WindowBattleItems_HandleInventory(WindowInstance& callbackWindow, c
                 223, hoverColor, 0);
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     static_cast<void>(render::DrawText_456780(
         0, 0, 3, 1, 0, L"", 0, 0));
     for (std::int32_t position = 0; position < 20; ++position) {

@@ -25,13 +25,13 @@ void ShutdownIme_459040(session::ClientSession& session);
 [[nodiscard]] std::int32_t IsImeKeyboardLayout_459090() noexcept;
 
 // 原 sub_4590A0@[0x4590A0,0x4590C6)：IME 时依次关闭、重新打开 context。
-[[nodiscard]] std::int32_t ResetImeOpenStatus_4590A0(session::ClientSession& session) noexcept;
+void ResetImeOpenStatus_4590A0(session::ClientSession& session) noexcept;
 
 // 原4734F0..473500的窄平台边界；保留IME查询及未使用键表采样后再借用描述。
 // HWT01：这是4731E0共用尾的窄平台helper；保IME查询、256B未用键表采样和描述借用顺序。
 [[nodiscard]] std::wstring_view QueryWindowImeDescription_4734F0(session::ClientSession& session) noexcept;
 
 // 原 sub_459580@[0x459580,0x4596C8)：处理 WM_IME_COMPOSITION 标志。
-char HandleImeCompositionFlags_459580(session::ClientSession& session, std::int16_t flags);
+void HandleImeCompositionFlags_459580(session::ClientSession& session, std::int16_t flags);
 
 } // namespace cg::platform

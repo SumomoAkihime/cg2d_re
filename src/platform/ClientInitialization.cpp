@@ -59,7 +59,7 @@ static std::int32_t gLoadingGraphicImageNo = 0;
 static void AdvanceLoadingFadeFrame(session::ClientSession& session)
 {
     render::SortTextures_520790();
-    static_cast<void>(render::UpdatePalette_450BB0());
+    render::UpdatePalette_450BB0();
     ClearKeyFlags_459760(session);
     const double threshold = gFrameThreshold + gLastRenderDt;
     const std::uint64_t tick = ReadTickCount64();
@@ -77,7 +77,7 @@ static void AdvanceLoadingFadeFrame(session::ClientSession& session)
         render::gPaletteFrameVersion = std::bit_cast<std::int32_t>(
             std::bit_cast<std::uint32_t>(render::gPaletteFrameVersion) + 1u);
     }
-    static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+    render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
     render::DrawAllQueued_520DD0(session);
     if (gPendingPaletteReload == 1) {
         auto* palette = render::GetRendererPalette(render::gRenderer);
@@ -118,7 +118,7 @@ static std::int32_t FadeInLoading_458390(session::ClientSession& session)
     bool keepRunning = true;
     for (;;) {
         if (PumpWindowMessages() == 0) {
-            static_cast<void>(ShutdownClient_457A40());
+            ShutdownClient_457A40();
             return 0;
         }
         if (firstFrame) {
@@ -138,7 +138,7 @@ static std::int32_t FadeInLoading_458390(session::ClientSession& session)
         if (!keepRunning) {
             static_cast<void>(render::StretchGraphicToScreen(cg::render::DrawGraphic(
                 320, 240, 255, gLoadingGraphicImageNo, 0, nullptr)));
-            static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+            render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
             render::DrawAllQueued_520DD0(session);
             render::Flip_44C560();
             return 1;
@@ -154,7 +154,7 @@ static std::int32_t FadeOutLoading_4585F0(session::ClientSession& session)
     bool keepRunning = true;
     for (;;) {
         if (PumpWindowMessages() == 0) {
-            static_cast<void>(ShutdownClient_457A40());
+            ShutdownClient_457A40();
             return 0;
         }
         if (firstFrame) {
@@ -181,11 +181,11 @@ static std::int32_t FadeOutLoading_4585F0(session::ClientSession& session)
 // 原函数：0x004576B0。
 int InitializeClient_4576B0(session::ClientSession& session)
 {
-    static_cast<void>(ResetSystemLog_44B5A0());
+    ResetSystemLog_44B5A0();
     const std::int8_t rendererResult = render::RendererInit_44B630();
     if (rendererResult != 0) {
         ShowWideMessage(L"DirectDraw初期化失败。", kConfirmCaption, kErrorMessageFlags);
-        ::PostMessageW(reinterpret_cast<HWND>(gLegacyWindow), 0x10, 0, 0);
+        ::PostMessageW(gLegacyWindow, 0x10, 0, 0);
     }
 
     // 原失败提示/PostMessage 之后仍继续，不在此插入返回或清理。
@@ -241,10 +241,10 @@ int InitializeClient_4576B0(session::ClientSession& session)
     static_cast<void>(render::InvalidateGraphicRefs_523350());
     static_cast<void>(resource::InitializeIndependentPalettes_522B30());
     SeedRandom_53B4BF(std::random_device()() ^ static_cast<std::uint32_t>(ReadTickCount64()));
-    static_cast<void>(world::InitializeRotationTable_46FB20(session));
-    static_cast<void>(ResetLegacyMouseState_506870(session));
+    world::InitializeRotationTable_46FB20(session);
+    ResetLegacyMouseState_506870(session);
     static_cast<void>(cg::yobi::InitializeYobiActionList_404A40(session));
-    static_cast<void>(render::InitializeFont_456190(0));
+    render::InitializeFont_456190(0);
     if (InitializeIme_458FD0(session) != 0) {
         ShowWideMessage(L"输入法初始化失败。", kConfirmCaption, kErrorMessageFlags);
         return 0;
@@ -272,7 +272,7 @@ int InitializeClient_4576B0(session::ClientSession& session)
     }
 
     login::detail::AppendSystemLog_44B5C0(L"initAutoMapColor Start");
-    static_cast<void>(resource::LoadAutoMapColor_45A130(resource::gGraphicInfoPaths));
+    resource::LoadAutoMapColor_45A130(resource::gGraphicInfoPaths);
     if (resource::BinPackFailed()) {
         ShowWideMessage(L"资源包读取失败，请校验当前资源包。", kConfirmCaption, kErrorMessageFlags);
         return 0;
@@ -281,7 +281,7 @@ int InitializeClient_4576B0(session::ClientSession& session)
     static_cast<void>(audio::InitializeAudio_5241A0(session));
     static_cast<void>(cg::audio::InitializeMusic_454C30(session, gLegacyWindow));
     login::detail::AppendSystemLog_44B5C0(L"initAlbumStartUp Start");
-    static_cast<void>(world::InitializeAlbum_518C20(session));
+    world::InitializeAlbum_518C20(session);
 
     const double initialFrameTime = static_cast<double>(ReadTickCount64());
     session.WorldScene().pendingSceneType = -1;
@@ -292,7 +292,7 @@ int InitializeClient_4576B0(session::ClientSession& session)
     }
     render::gRenderQueueMode103CF10 = 1;
     login::detail::AppendSystemLog_44B5C0(L"initGame OK");
-    static_cast<void>(ui::detail::WindowRuntime_Initialize(session));
+    ui::detail::WindowRuntime_Initialize(session);
     // Lua 不在启动/登录阶段加载：进入线路选择（场景 2）时统一 reload，进图后不再重建。
     return 1;
 }
@@ -308,8 +308,8 @@ static bool InitializeAdditionalClientSession(session::ClientSession& session, c
     failure = L"S04 窗口布局初始化失败";
     ui::InitializeSessionWindowLayout(session);
     world::CenterBattleLayoutToWindow(session);
-    static_cast<void>(world::InitializeRotationTable_46FB20(session));
-    static_cast<void>(ResetLegacyMouseState_506870(session));
+    world::InitializeRotationTable_46FB20(session);
+    ResetLegacyMouseState_506870(session);
     static_cast<void>(cg::yobi::InitializeYobiActionList_404A40(session));
     failure = L"S05 输入法上下文创建失败";
     if (InitializeIme_458FD0(session) != 0) {
@@ -319,11 +319,11 @@ static bool InitializeAdditionalClientSession(session::ClientSession& session, c
     static_cast<void>(login::detail::RestoreSessionSavedInputContexts(session));
     audio::InitializeSessionSoundRequests(session);
     static_cast<void>(audio::ResetSpatialSoundSources_52CD40(session));
-    static_cast<void>(world::InitializeAlbum_518C20(session));
+    world::InitializeAlbum_518C20(session);
     session.WorldScene().sceneType = 1;
     session.WorldScene().sceneState = 0;
     session.WorldScene().pendingSceneType = -1;
-    static_cast<void>(ui::detail::WindowRuntime_Initialize(session));
+    ui::detail::WindowRuntime_Initialize(session);
     // 附加会话同样不在启动阶段加载 Lua，交给场景 2 的 reload 入口。
     return true;
 }

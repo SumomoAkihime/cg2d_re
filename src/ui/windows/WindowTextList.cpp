@@ -416,7 +416,7 @@ static std::int32_t WindowTextList_DrawConfirmation(WindowInstance& callbackWind
     cg::yobi::DrawNineGrid_49BE00(
         245300, 155, 155, 330, 110, 226, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 

@@ -70,7 +70,7 @@ static std::int32_t WindowChat_HandleButtons(WindowInstance& callbackWindow, Ele
 static std::int32_t WindowChat_ResetScroll(session::ClientSession& session); // 不清日志正文或写指针。
 
 // 原函数：0x004A82E0。
-static std::int32_t WindowChat_RefreshCompactHeight(session::ClientSession& session); // 窗口57高度循环调整并清两个请求。
+static void WindowChat_RefreshCompactHeight(session::ClientSession& session); // 窗口57高度循环调整并清两个请求。
 
 // 原函数：0x004A6DD0。
 static std::int32_t WindowChat_Update(WindowInstance& callbackWindow, std::int32_t value); // CWC01：见聊天窗口控制完整合同。
@@ -185,7 +185,7 @@ static std::int32_t& WindowChat_PreviousFont(session::ClientSession& session, co
 }
 
 // 原函数：0x004A6D80。
-std::int32_t WindowChat_ResetState(session::ClientSession& session)
+void WindowChat_ResetState(session::ClientSession& session)
 {
     auto& chatDisplay = session.WorldScene().chatDisplay;
     auto& chatWindow = session.UiFrame().native.chat;
@@ -196,11 +196,10 @@ std::int32_t WindowChat_ResetState(session::ClientSession& session)
     chatWindow.widthRequest = 0;
     chatWindow.heightRequest = 0;
     inputs.chat.color = 0;
-    return 0;
 }
 
 // 原函数：0x004A6DB0。
-std::int32_t WindowChat_ResetScrollRequests(session::ClientSession& session)
+void WindowChat_ResetScrollRequests(session::ClientSession& session)
 {
     auto& chatDisplay = session.WorldScene().chatDisplay;
     auto& chatWindow = session.UiFrame().native.chat;
@@ -208,7 +207,6 @@ std::int32_t WindowChat_ResetScrollRequests(session::ClientSession& session)
     chatWindow.widthRequest = 0;
     chatDisplay.count = 0;
     chatWindow.heightRequest = 0;
-    return 0;
 }
 
 // 原函数：0x004A8330。
@@ -780,7 +778,7 @@ static std::int32_t WindowCompactChat_Update(WindowInstance& callbackWindow, con
         input::SetContext_44B330(*callbackWindow.ownerSession, &inputs.chat);
     } else {
         static_cast<void>(WindowInput_ActivateElement(*callbackWindow.ownerSession, &inputs.chatPrototype, x, y, 2));
-        static_cast<void>(WindowChat_RefreshCompactHeight(*callbackWindow.ownerSession));
+        WindowChat_RefreshCompactHeight(*callbackWindow.ownerSession);
     }
     return 1;
 }
@@ -895,7 +893,7 @@ void WindowChat_RequestWidthDecrease(session::ClientSession& session)
 }
 
 // 原函数：0x004A82E0。
-static std::int32_t WindowChat_RefreshCompactHeight(session::ClientSession& session)
+static void WindowChat_RefreshCompactHeight(session::ClientSession& session)
 {
     auto& chatWindow = session.UiFrame().native.chat;
     const std::int32_t height = WindowRuntime_Settings(session).chatHeightUnits + chatWindow.heightRequest;
@@ -907,7 +905,6 @@ static std::int32_t WindowChat_RefreshCompactHeight(session::ClientSession& sess
     }
     chatWindow.heightRequest = 0;
     chatWindow.widthRequest = 0;
-    return 0;
 }
 
 // CIG01：IME测量后先字体宽度再聊天单位取样；见doc/cg2d_input_scroll_draw_spec.md。

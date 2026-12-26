@@ -216,7 +216,7 @@ static std::int32_t WindowTradeTarget_Draw(WindowInstance& callbackWindow, const
     cg::yobi::DrawNineGrid_49BE00(
         0x3BE34, x, y, width, height, 0xDF, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 

@@ -44,6 +44,6 @@ bool FindNextAutoLoginSessionIndex(std::uint64_t& groupIndex) noexcept;
 // 向指定会话发布该组参数并从gCommandLine消费；0同时接受无编号别名，不跨组继承。
 void ConsumeAutoLoginCommandLine(network::CgConnection& connection, std::uint64_t groupIndex);
 
-// ParseCommandOptions 的唯一函数声明复用 Startup.hpp，返回类型为 int。
+// ParseCommandOptions 的唯一函数声明复用 Startup.hpp。
 
 } // namespace cg::platform

@@ -452,7 +452,7 @@ void CompleteResolutionChange(const WindowResolution& target)
 
 // 原 ParseCmdOpt@0x465F00；原参数见 doc/cg2d_command_options.md，A08扩展见ALM01 SPEC。
 __declspec(noinline)
-int ParseCommandOptions(network::CgConnection& connection)
+void ParseCommandOptions(network::CgConnection& connection)
 {
     VM_LIGHT_START
     wchar_t savedata[128] = L"";
@@ -478,9 +478,9 @@ int ParseCommandOptions(network::CgConnection& connection)
     // 原 0x46605C-0x46606B 不使用 savedata 或 gDataPath，固定拼接该路径。
     cg::render::gGraphicQueue.pending.savedPath = L"data\\0\\save.dat";
 
-    HDC deviceContext = GetDC(reinterpret_cast<HWND>(gLegacyWindow));
+    HDC deviceContext = GetDC(gLegacyWindow);
     gDeviceBitsPerPixel = GetDeviceCaps(deviceContext, BITSPIXEL);
-    ReleaseDC(reinterpret_cast<HWND>(gLegacyWindow), deviceContext);
+    ReleaseDC(gLegacyWindow, deviceContext);
 
     if (const_cast<wchar_t*>(std::wcsstr(gCommandLine.c_str(), L"nodelay"))) {
         gNoDelay = 0;
@@ -516,7 +516,6 @@ int ParseCommandOptions(network::CgConnection& connection)
     ConsumeAutoLoginCommandLine(connection, 0);
     // /sz 需等 cgmsv.yml 的 Resolution 列表就绪后再解析。
     VM_LIGHT_END
-    return 0;
 }
 
 } // namespace cg::platform

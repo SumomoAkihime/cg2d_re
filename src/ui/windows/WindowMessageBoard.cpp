@@ -66,7 +66,7 @@ static std::int32_t WindowMessageBoard_HandleButtons(WindowInstance& callbackWin
 static void WindowMessageBoard_RefreshRecords(WindowInstance* callbackWindow); // 四条记录刷新元素及输入位置；唯一caller弃用原地址低字节返回。
 
 // 原函数：0x004B6C20。
-static std::int32_t WindowMessageBoard_Close(WindowInstance* callbackWindow); // 清对话类型、关闭入口时实例并透传SE57结果。
+static void WindowMessageBoard_Close(WindowInstance* callbackWindow); // 清对话类型，关闭入口时的窗口实例并播放SE57。
 
 // 原函数：0x004B5AD0。
 static std::int32_t WindowMessageBoard_Update(WindowInstance& callbackWindow, std::int32_t value);
@@ -195,7 +195,7 @@ static std::int32_t WindowMessageBoard_Update(WindowInstance& callbackWindow, co
     }
     WindowMessageBoard_RefreshRecords(&callbackWindow);
     if (WindowProfile_CheckDistance(*callbackWindow.ownerSession, 2, 2) != 0) {
-        static_cast<void>(WindowMessageBoard_Close(&callbackWindow));
+        WindowMessageBoard_Close(&callbackWindow);
     }
     return 1;
 }
@@ -272,7 +272,7 @@ static std::int32_t WindowMessageBoard_HandleButtons(WindowInstance& callbackWin
             }
         }
         if ((state & MouseFlag_LDownEvent) != 0) {
-            static_cast<void>(WindowMessageBoard_Close(&callbackWindow));
+            WindowMessageBoard_Close(&callbackWindow);
         }
         return consumed;
     }
@@ -303,7 +303,7 @@ static std::int32_t WindowMessageBoard_HandleButtons(WindowInstance& callbackWin
         const std::int32_t x =
             static_cast<std::int32_t>(callbackWindow.ownerSession->WorldScene().map.crypt->playerX);
         static_cast<void>(callbackWindow.ownerSession->Connection().SendDialogResponse(x, y, request, target, 64, escaped));
-        static_cast<void>(WindowMessageBoard_Close(&callbackWindow));
+        WindowMessageBoard_Close(&callbackWindow);
         return 1;
     }
     case WindowMessageBoardElementId::HandleButtons_31: {
@@ -332,7 +332,7 @@ static std::int32_t WindowMessageBoard_HandleButtons(WindowInstance& callbackWin
                 static_cast<std::int32_t>(callbackWindow.ownerSession->WorldScene().map.crypt->playerX);
             static_cast<void>(callbackWindow.ownerSession->Connection().SendDialogResponse(x, y, request, target, 1, escapedText));
             inputs.messageBoardPrototype.input.context->clearText();
-            static_cast<void>(WindowMessageBoard_Close(&callbackWindow));
+            WindowMessageBoard_Close(&callbackWindow);
         } else {
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
         }
@@ -363,7 +363,7 @@ static std::int32_t WindowMessageBoard_HandleButtons(WindowInstance& callbackWin
                 const std::int32_t x =
                     static_cast<std::int32_t>(callbackWindow.ownerSession->WorldScene().map.crypt->playerX);
                 static_cast<void>(callbackWindow.ownerSession->Connection().SendDialogResponse(x, y, request, target, elementId == static_cast<ElementId>(WindowMessageBoardElementId::HandleButtons_33) ? 32 : 16, escaped));
-                static_cast<void>(WindowMessageBoard_Close(&callbackWindow));
+                WindowMessageBoard_Close(&callbackWindow);
                 consumed = 1;
             }
             if ((state & MouseFlag_LHoldPhysical) != 0) {
@@ -437,19 +437,19 @@ static void WindowMessageBoard_RefreshRecords(WindowInstance* callbackWindow)
 }
 
 // 原函数：0x004B6C20。
-static std::int32_t WindowMessageBoard_Close(WindowInstance* callbackWindow)
+static void WindowMessageBoard_Close(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& npcDialog = callbackWindow->ownerSession->WorldScene().npcDialog;
     WindowInstance* const window = currentWindow;
     npcDialog.type = -1;
     window->state |= 0x8000u;
-    return audio::PlaySe_52C450(*callbackWindow->ownerSession, 57, 320);
+    static_cast<void>(audio::PlaySe_52C450(*callbackWindow->ownerSession, 57, 320));
 }
 
 // 原函数：0x004B6970。
-std::int32_t WindowMessageBoard_ReceiveRecords(session::ClientSession& session, const std::int32_t flags, char* const text)
+void WindowMessageBoard_ReceiveRecords(session::ClientSession& session, const std::int32_t flags, char* const text)
 {
     auto& npcLines = session.UiFrame().native.npcDialogLines;
     auto& business = session.UiFrame().native.business;
@@ -511,7 +511,6 @@ std::int32_t WindowMessageBoard_ReceiveRecords(session::ClientSession& session, 
         }
         offset += 0x40C;
     } while (offset < 0x1030);
-    return offset;
 }
 
 } // namespace detail

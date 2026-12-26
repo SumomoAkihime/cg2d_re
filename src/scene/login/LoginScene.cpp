@@ -219,7 +219,7 @@ std::int32_t GetServerAddressInfo_507D90(
 } // namespace detail
 
 // 原函数：0x0045FEA0。
-std::int32_t ProcessScene_45FEA0(session::ClientSession& session)
+void ProcessScene_45FEA0(session::ClientSession& session)
 {
     auto& connection = session.Connection();
     auto& request = connection.LoginRequests();
@@ -246,7 +246,7 @@ std::int32_t ProcessScene_45FEA0(session::ClientSession& session)
         if ((cg::ui::QueryUiControlInputState_45F100(session, &gCloseUi) & 1) != 0) {
             detail::PlaySe(session, 54, 320, 240);
             ::PostMessageW(
-                reinterpret_cast<HWND>(platform::gLegacyWindow), 0x10, 0, 0);
+                platform::gLegacyWindow, 0x10, 0, 0);
         } else if ((cg::ui::QueryUiControlInputState_45F100(session, &gSwitchSceneUi) & 1) != 0) {
             world::SetPendingSceneType(session, 1);
             static_cast<void>(render::SelectSessionPalette(session, 20, 1));
@@ -453,7 +453,7 @@ std::int32_t ProcessScene_45FEA0(session::ClientSession& session)
     if (session.WorldScene().sceneState == 101 && UpdateLoginMessage(connection, request.sceneMessage) != 0) {
         if (request.openUrlAfterMessage != 0) {
             // ::ShellExecuteA(
-            //     reinterpret_cast<HWND>(platform::gLegacyWindow),
+            //     platform::gLegacyWindow,
             //     nullptr,
             //     "http://www.softstar.com.tw/Game/Index.aspx",
             //     nullptr,
@@ -498,7 +498,7 @@ std::int32_t ProcessScene_45FEA0(session::ClientSession& session)
     static_cast<void>(render::HasLegacy3DDevice_44B610());
     cg::render::QueueOriginalPaletteGraphic_45F090(49, 67, 3, 0x3BEA3, 0, -1);
     cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 0x3BEA2, 0, -1), true);
-    return DrawClientVersion(540, 424, 0);
+    static_cast<void>(DrawClientVersion(540, 424, 0));
 }
 
 } // namespace cg::login

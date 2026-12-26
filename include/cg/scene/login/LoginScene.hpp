@@ -53,7 +53,7 @@ extern std::wstring gExecutableDigest;       // 原DA3A1C，可执行文件摘�
 void SynchronizeLoginServerSelection(network::CgConnection& connection);
 
 // 原 LoginScene::Process@0x45FEA0。
-std::int32_t ProcessScene_45FEA0(session::ClientSession& session);
+void ProcessScene_45FEA0(session::ClientSession& session);
 
 // 原 sub_45C2D0@[0x45C2D0,0x45C566)：登录入口外层子状态机。
 void ProcessOuterScene_45C2D0(network::CgConnection& connection);

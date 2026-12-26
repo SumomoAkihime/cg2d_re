@@ -110,7 +110,7 @@ const detail::CoordinateEntry* FindAnimationCoordinate(std::int32_t index, std::
 
 // 原退出链；BLM01动画文件扩为32槽，同时关闭坐标共享句柄，再清理活动槽。
 // 原函数：0x0045BEF0。
-std::int32_t AnimeUnload_45BEF0(); // 32槽文件关闭后256主槽清理，真实末返回。
+void AnimeUnload_45BEF0(); // 32槽文件关闭后256主槽清理。
 // 原函数：0x0045BF20。
 std::int32_t CloseFlaggedAnimationFilesAndClearCache_45BF20(); // 32槽flag关闭后256P4槽清理，已批FILE引用清空保。
 // NSM01：进程退出兼容启动前缀；文件按实际owner关闭，未分配的表不遍历槽。

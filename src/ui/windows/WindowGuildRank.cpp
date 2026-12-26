@@ -60,7 +60,7 @@ static std::int32_t WindowGuildRank_ButtonOk(WindowInstance& callbackWindow, Ele
 static std::int32_t WindowGuildRank_HandleScrollButtons(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 上下滚动先发声，只修各自一侧边界。
 
 // 原函数：0x004A4540。
-static std::uint32_t WindowGuildRank_Refresh(WindowInstance* callbackWindow); // 十行职级/成员姓名刷新，返回含NUL姓名长度。
+static void WindowGuildRank_Refresh(WindowInstance* callbackWindow); // 刷新十行职级和成员姓名。
 
 // 原函数：0x004A45E0。
 static std::int32_t WindowGuildRank_Scroll(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 非零滚轮推进，恒返回0。
@@ -146,7 +146,7 @@ static std::int32_t WindowGuildRank_Draw(WindowInstance& callbackWindow, const s
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
-    static_cast<void>(WindowGuildRank_Refresh(&callbackWindow));
+    WindowGuildRank_Refresh(&callbackWindow);
     WindowRuntime_DrawCurrent(callbackWindow);
     auto* const handleVerticalScrollElement = currentWindow->FindElementById(WindowGuildRankElementId::HandleVerticalScroll);
     if (handleVerticalScrollElement) {
@@ -159,7 +159,7 @@ static std::int32_t WindowGuildRank_Draw(WindowInstance& callbackWindow, const s
     const std::int16_t x = static_cast<std::int16_t>(window->x);
     cg::yobi::DrawNineGrid_49BE00(0x3BE3E, x, y, width, height, 223, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 
@@ -294,10 +294,10 @@ static std::int32_t WindowGuildRank_HandleScrollButtons(WindowInstance& callback
 }
 
 // 原函数：0x004A4540。
-static std::uint32_t WindowGuildRank_Refresh(WindowInstance* callbackWindow)
+static void WindowGuildRank_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
     for (std::int32_t row = 0; row < 10; ++row) {
         const std::int32_t scroll = business.mailRankScrollCA0474;
@@ -313,11 +313,9 @@ static std::uint32_t WindowGuildRank_Refresh(WindowInstance* callbackWindow)
     if (element11) {
         auto* const data = element11->data.text;
         const wchar_t* const name = callbackWindow->ownerSession->WorldScene().guild.orderedRecords[member].name18.c_str();
-        const std::uint32_t length = static_cast<std::uint32_t>(cg::text::ToGbk(name).size() + 1);
+        static_cast<void>(cg::text::ToGbk(name));
         data->text = name;
-        return length;
     }
-    return 0;
 }
 
 // 原函数：0x004A45E0。

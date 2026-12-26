@@ -1195,15 +1195,14 @@ void UpdateBattleAction98_40D1D0(YobiAction* const action)
     }
 }
 
-// BCPY01：rate25/推进后清帧索引和剩余帧，返回0而不清事件/播放。
+// BCPY01：rate25/推进后清帧索引和剩余帧，保留事件/播放。
 // 原函数：0x0040D390。
-std::int32_t UpdateBattleAction99_40D390(YobiAction* const action)
+void UpdateBattleAction99_40D390(YobiAction* const action)
 {
     action->framePlayingRate = 25;
     AdvanceBattleCastState_439340(action);
     action->frameIndex = 0;
     action->frameRemain = 0;
-    return 0;
 }
 
 // BCPY01：position-frameIndex-目标取样，S8序列/fresh共享游标与保存BYTE分档。
@@ -2287,8 +2286,8 @@ void UpdateBattleAction139_410000(YobiAction* const action)
                         if (riderTarget->payload.battleActor->rider13C8 != nullptr) {
                             const std::int32_t riderImage = riderEffect.position4;
                             if (riderImage != 0) {
-                                static_cast<void>(SetBattleRider_4222B0(
-                                    riderTarget, riderTarget->imageNo, riderImage));
+                                SetBattleRider_4222B0(
+                                    riderTarget, riderTarget->imageNo, riderImage);
                             }
                         }
                         static_cast<void>(AdvanceBattleEffect_439470(action));

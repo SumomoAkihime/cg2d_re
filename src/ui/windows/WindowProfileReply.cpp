@@ -36,7 +36,7 @@ namespace detail {
 static std::int32_t WindowProfileReply_Update(WindowInstance& callbackWindow, std::int32_t unusedValue); // 窗口64每帧完整刷新，返回1。
 
 // 原函数：0x004CB9F0。
-static std::uint32_t WindowProfileReply_Refresh(WindowInstance* callbackWindow); // 图号转换、八文本及256B四行提取，返回末行含NUL长度。
+static void WindowProfileReply_Refresh(WindowInstance* callbackWindow); // 图号转换、八文本及256B四行提取。
 
 // 控件载荷、窗口状态、组件表与原型。
 
@@ -112,10 +112,10 @@ WindowPrototype gWindowPrototypeProfileReply {0, 4, 15, 97, 317, 250, 0x80000080
 // 窗口函数实现。
 
 // 原函数：0x004CB9F0。
-static std::uint32_t WindowProfileReply_Refresh(WindowInstance* callbackWindow)
+static void WindowProfileReply_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     const world::detail::ProfileRuntimeRecord& profile =
         callbackWindow->ownerSession->WorldScene().mail.data->receivedProfile;
     const std::int32_t image = character_select::detail::ResolveCompatibleCharacterGraphic_51BC50(*callbackWindow->ownerSession, profile.value10C);
@@ -146,17 +146,14 @@ static std::uint32_t WindowProfileReply_Refresh(WindowInstance* callbackWindow)
     auto* const element12 = currentWindow->FindElementById(WindowProfileReplyElementId::Element12);
     if (element12) {
         std::wstring& destination = element12->data.text->text;
-        const auto units = static_cast<std::uint32_t>(line.size() + 1);
         destination = line;
-        return units;
     }
-    return 0;
 }
 
 // 原函数：0x004CB9E0。
 static std::int32_t WindowProfileReply_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
-    static_cast<void>(WindowProfileReply_Refresh(&callbackWindow));
+    WindowProfileReply_Refresh(&callbackWindow);
     return 1;
 }
 

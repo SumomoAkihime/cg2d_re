@@ -654,7 +654,7 @@ static std::int32_t WindowDialog_Draw(WindowInstance& callbackWindow, const std:
         static_cast<std::int16_t>(window->y), static_cast<std::int16_t>(window->width),
         static_cast<std::int16_t>(window->height), 223, -1,
         std::bit_cast<std::int32_t>(0x80FFFFFFu), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 
@@ -1072,7 +1072,7 @@ static void WindowDialog_Route(
             const std::int32_t x =
                 static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
             static_cast<void>(WindowProfile_SaveOrigin(session, x, y));
-            static_cast<void>(WindowMessageBoard_ReceiveRecords(session, value, text));
+            WindowMessageBoard_ReceiveRecords(session, value, text);
             static_cast<void>(WindowRuntime_CreateAnimation(session, WindowId_MessageBoard, 1, 0, nullptr));
             break;
         }
@@ -1164,7 +1164,7 @@ static void WindowDialog_Route(
         static_cast<void>(WindowShop_OpenIdentify(session, text));
         return;
     case 21:
-        static_cast<void>(WindowMessageBoard_ReceiveRecords(session, value, text));
+        WindowMessageBoard_ReceiveRecords(session, value, text);
         static_cast<void>(WindowRuntime_CreateAnimation(session, WindowId_MessageBoard, 1, 0, nullptr));
         return;
     case 22:

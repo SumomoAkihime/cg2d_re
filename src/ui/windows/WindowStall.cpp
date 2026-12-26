@@ -206,7 +206,7 @@ static std::int32_t WindowStall_ScrollPetCandidates(WindowInstance& callbackWind
 static std::int32_t WindowStall_TabCategory(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 类别页签及七项候选控件原序显隐。
 
 // 原函数：0x004CFE70。
-static std::int32_t WindowStall_SubmitListings(WindowInstance* callbackWindow); // 槽序上架组包、转义发送及同源保存记录回写，返回0。
+static void WindowStall_SubmitListings(WindowInstance* callbackWindow); // 槽序上架组包、转义发送及同源保存记录回写。
 
 // 原函数：0x004D0230。
 static std::int32_t WindowStall_DrawTooltipOverlay(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 共用提示覆盖层，只返回hover位。
@@ -256,11 +256,11 @@ static std::int32_t WindowStall_DrawCandidateAttributes(
     std::int32_t petIndex, std::int32_t attribute, std::int32_t x, std::int32_t y); // 候选属性条，透传末绘制返回。
 
 // 原函数：0x004D0990。
-static std::int32_t WindowStall_DrawPetSkills(session::ClientSession& session,
+static void WindowStall_DrawPetSkills(session::ClientSession& session,
     std::int32_t x, std::int32_t y, std::int32_t petIndex, std::int32_t skillPosition); // 浏览宠物技能，使用独立浏览记录。
 
 // 原函数：0x004D0A80。
-static std::int32_t WindowStall_DrawPetDetails(
+static void WindowStall_DrawPetDetails(
     session::ClientSession& session,
     std::int32_t x, std::int32_t y, std::int32_t index); // 完整浏览宠物详情，复用D67B84预览。
 
@@ -913,7 +913,7 @@ static std::int32_t WindowStall_HandleButtons(WindowInstance& callbackWindow, co
                 callbackWindow.ownerSession->UiFrame().native.stall.openForBusiness = gate == 0 ? 1 : 0;
                 callbackWindow.ownerSession->UiFrame().native.stall.itemSelection = -1;
                 callbackWindow.ownerSession->UiFrame().native.stall.petSelection = -1;
-                static_cast<void>(WindowStall_SubmitListings(&callbackWindow));
+                WindowStall_SubmitListings(&callbackWindow);
             }
             break;
         case WindowStallElementId::HandleButtons_32:
@@ -1035,10 +1035,10 @@ static std::int32_t WindowStall_HandleButtons(WindowInstance& callbackWindow, co
 }
 
 // 原函数：0x004CFE70。
-static std::int32_t WindowStall_SubmitListings(WindowInstance* callbackWindow)
+static void WindowStall_SubmitListings(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     std::wstring buffer;
     std::wstring name = L"无名店铺";
@@ -1111,7 +1111,6 @@ static std::int32_t WindowStall_SubmitListings(WindowInstance* callbackWindow)
     callbackWindow->ownerSession->UiFrame().native.stall.messageMode = 0;
     callbackWindow->ownerSession->UiFrame().native.stall.messageValue = 0;
     if (auto* const drawTooltipOverlayElement = window->FindElementById(WindowStallElementId::DrawTooltipOverlay); drawTooltipOverlayElement) drawTooltipOverlayElement->visible = 1;
-    return 0;
 }
 
 // 原函数：0x004D0230。
@@ -1158,7 +1157,7 @@ static std::int32_t WindowStall_DrawTooltipOverlay(WindowInstance& callbackWindo
 }
 
 // 原函数：0x004D0990。
-static std::int32_t WindowStall_DrawPetSkills(session::ClientSession& session,
+static void WindowStall_DrawPetSkills(session::ClientSession& session,
     const std::int32_t x, const std::int32_t y,
     const std::int32_t petIndex, const std::int32_t skillPosition)
 {
@@ -1171,7 +1170,7 @@ static std::int32_t WindowStall_DrawPetSkills(session::ClientSession& session,
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
     const wchar_t* const text = pet.techniquesD8[skillIndex].name.data();
     if (*text != '\0') {
-        static_cast<void>(render::ClearTextQueueTail_456D50(5));
+        render::ClearTextQueueTail_456D50(5);
         static_cast<void>(render::DrawText_456780(
             0, 0, 5, 1, 0, L"", 0, 0));
         static_cast<void>(render::DrawText_456780(
@@ -1180,11 +1179,11 @@ static std::int32_t WindowStall_DrawPetSkills(session::ClientSession& session,
     }
     const std::int32_t shortY = static_cast<std::int16_t>(y);
     const std::int32_t shortX = static_cast<std::int16_t>(x);
-    return cg::render::DrawGraphic(shortX + 105, shortY + 8, 230, 243100, 0, &descriptor);
+    static_cast<void>(cg::render::DrawGraphic(shortX + 105, shortY + 8, 230, 243100, 0, &descriptor));
 }
 
 // 原函数：0x004D0A80。
-static std::int32_t WindowStall_DrawPetDetails(
+static void WindowStall_DrawPetDetails(
     session::ClientSession& session,
     const std::int32_t x, const std::int32_t y, const std::int32_t index)
 {
@@ -1193,16 +1192,16 @@ static std::int32_t WindowStall_DrawPetDetails(
     const auto byteIndex = static_cast<std::uint8_t>(index);
     const std::int32_t shortIndex = std::bit_cast<std::int8_t>(byteIndex);
     if (shortIndex < 0 || shortIndex > 5) {
-        return byteIndex;
+        return;
     }
     const auto& pet = session.UiFrame().native.stall.browse->pets[shortIndex];
     if (pet.used == 0) {
-        return shortIndex;
+        return;
     }
     const std::uint32_t color = 0xFFFFFFFFu;
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    static_cast<void>(render::ClearTextQueueTail_456D50(5));
+    render::ClearTextQueueTail_456D50(5);
     static_cast<void>(render::DrawText_456780(
         0, 0, 5, 1, 0, L"", 0, 0));
     const wchar_t* const title = pet.name6AC.data();
@@ -1253,11 +1252,11 @@ static std::int32_t WindowStall_DrawPetDetails(
     }
     const std::int32_t skillPage = WindowPetSkills_GetPreviewPage(session, &pet);
     for (std::int32_t row = 0; row < 10; ++row) {
-        static_cast<void>(WindowStall_DrawPetSkills(session, shortX + 10, shortY + 141 + row * 16, shortIndex, skillPage * 10 + row));
+        WindowStall_DrawPetSkills(session, shortX + 10, shortY + 141 + row * 16, shortIndex, skillPage * 10 + row);
     }
     static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(shortX + 10), static_cast<std::int16_t>(shortY + 303), 5, 12, 0,
         skillPage == 0 ? L"第1/2页 按PageDown键看下一页" : L"第2/2页 按PageUp键看上一页", 0, 0));
-    return render::DrawGraphic3_520970(shortX, shortY, 230, 244373, 0, 1, 0, &descriptor);
+    static_cast<void>(render::DrawGraphic3_520970(shortX, shortY, 230, 244373, 0, 1, 0, &descriptor));
 }
 
 // 原函数：0x004D0EB0。
@@ -1419,7 +1418,7 @@ static std::int32_t WindowStall_HandlePetRow(WindowInstance& callbackWindow, con
             static_cast<void>(WindowTrade_DrawOwnPetTooltip(*callbackWindow.ownerSession, x, y, petIndex));
         } else {
             const auto petIndex = static_cast<std::uint8_t>(callbackWindow.ownerSession->UiFrame().native.stall.petPage + row);
-            static_cast<void>(WindowStall_DrawPetDetails(*callbackWindow.ownerSession, x, y, petIndex));
+            WindowStall_DrawPetDetails(*callbackWindow.ownerSession, x, y, petIndex);
         }
     }
     return consumed;

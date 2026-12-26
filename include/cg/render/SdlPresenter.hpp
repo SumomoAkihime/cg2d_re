@@ -1,4 +1,7 @@
 #pragma once
+
+#include <Windows.h>
+
 #include <string>
 
 #include <cstdint>
@@ -38,7 +41,7 @@ public:
     // driver 必须显式传入：nullptr 交由 SDL 选择，非空字符串原样传给 SDL。
     // 已创建时返回 false 并保留当前实例；其他失败不留下部分创建的资源。
     [[nodiscard]] bool Create(
-        std::uintptr_t nativeWindow, int width, int height, const char* driver) noexcept;
+        HWND nativeWindow, int width, int height, const char* driver) noexcept;
     [[nodiscard]] bool ResizeFrame(int width, int height) noexcept;
     void FinishResize(bool commit) noexcept;
 

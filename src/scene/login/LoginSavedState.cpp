@@ -308,7 +308,7 @@ void EncodeLegacyBytes_52D310(
 }
 
 // 原 sub_52D460@[0x52D460,0x52D569)：解码旧保存数据字节流。
-std::int32_t DecodeLegacyBytes_52D460(
+void DecodeLegacyBytes_52D460(
     const std::uint8_t* const source,
     const std::int32_t sourceBytes,
     const std::int32_t mode,
@@ -346,7 +346,7 @@ std::int32_t DecodeLegacyBytes_52D460(
     std::int32_t lastDecodedBytes = *decodedBytes;
     std::int32_t index = 0;
     if (lastDecodedBytes <= 0) {
-        return lastDecodedBytes;
+        return;
     }
 
     const std::int32_t modeModulo7 = mode % 7;
@@ -366,7 +366,6 @@ std::int32_t DecodeLegacyBytes_52D460(
         lastDecodedBytes = *decodedBytes;
         ++index;
     } while (index < lastDecodedBytes);
-    return lastDecodedBytes;
 }
 
 // 原532ED0的文件/编解码正文；实际记录作为参数，不借会话挑选临时存储。
@@ -393,7 +392,7 @@ static std::int32_t LoadSavedRecordFile(
     std::fclose(file);
     if (bytesRead <= 1 || bytesRead > sizeof(SavedDiskRecord) + 1) { return 0; }
     auto disk = EncodeSavedRecord(record);
-    (void)cg::login::detail::DecodeLegacyBytes_52D460(
+    cg::login::detail::DecodeLegacyBytes_52D460(
         encoded,
         static_cast<std::int32_t>(bytesRead),
         0,
@@ -587,7 +586,7 @@ static void InitializeSavedPhysicalRecord_5331A0(
 }
 
 // 原 sub_533360@[0x533360,0x5333CF)：复位保存状态。
-static std::int32_t ResetSavedState_533360(session::ClientSession& session)
+static void ResetSavedState_533360(session::ClientSession& session)
 {
     auto& saved = *session.SavedLogin().data;
     saved.newPhysical = -1;
@@ -601,7 +600,6 @@ static std::int32_t ResetSavedState_533360(session::ClientSession& session)
         saved.logicalToPhysical[index] = -1;
         saved.records[0] = {};
     }
-    return 0;
 }
 
 // 原 sub_5333D0@[0x5333D0,0x533461)：探测当前与旧版保存位置。
@@ -691,7 +689,7 @@ static std::int32_t RebuildSavedSlotMap_533470(session::ClientSession& session)
 }
 
 // 原 sub_533530@[0x533530,0x533563)：迁移三份旧保存文件。
-static std::int32_t MigrateLegacySavedFiles_533530()
+static void MigrateLegacySavedFiles_533530()
 {
     (void)::CopyFileW(
         L"data\\save.dat",
@@ -701,38 +699,32 @@ static std::int32_t MigrateLegacySavedFiles_533530()
         L"data\\mail.dat",
         L"data\\0\\mail.dat",
         FALSE);
-    return static_cast<std::int32_t>(::CopyFileW(
+    (void)::CopyFileW(
         L"data\\guildmail.dat",
         L"data\\0\\guildmail.dat",
-        FALSE));
+        FALSE);
 }
 
 // 原 sub_5336D0@[0x5336D0,0x5336F5)：载入当前选中物理记录。
-static std::int32_t LoadSelectedPhysicalRecord_5336D0(session::ClientSession& session)
+static void LoadSelectedPhysicalRecord_5336D0(session::ClientSession& session)
 {
     auto& saved = *session.SavedLogin().data;
     const std::int32_t selected = session.SavedLogin().selectedSlot;
-    const std::uint32_t resultBits =
-        std::bit_cast<std::uint32_t>(selected) * 9U;
-    if (selected < 0 || selected >= 10) { return -1; }
+    if (selected < 0 || selected >= 10) { return; }
     const auto physicalSlot = saved.logicalToPhysical[selected];
-    if (physicalSlot < 0 || physicalSlot >= 10) { return -1; }
+    if (physicalSlot < 0 || physicalSlot >= 10) { return; }
     saved.current = saved.records[physicalSlot];
-    return std::bit_cast<std::int32_t>(resultBits);
 }
 
 // 原 sub_533700@[0x533700,0x533725)：把当前记录写回选中物理记录。
-static std::int32_t StoreCurrentRecordToSelectedPhysical_533700(session::ClientSession& session)
+static void StoreCurrentRecordToSelectedPhysical_533700(session::ClientSession& session)
 {
     auto& saved = *session.SavedLogin().data;
     const std::int32_t selected = session.SavedLogin().selectedSlot;
-    const std::uint32_t resultBits =
-        std::bit_cast<std::uint32_t>(selected) * 9U;
-    if (selected < 0 || selected >= 10) { return -1; }
+    if (selected < 0 || selected >= 10) { return; }
     const auto physicalSlot = saved.logicalToPhysical[selected];
-    if (physicalSlot < 0 || physicalSlot >= 10) { return -1; }
+    if (physicalSlot < 0 || physicalSlot >= 10) { return; }
     saved.records[physicalSlot] = saved.current;
-    return std::bit_cast<std::int32_t>(resultBits);
 }
 
 // 原 sub_520200@[0x520200,0x5202DE)：持久化当前保存记录。
@@ -749,20 +741,20 @@ static std::int32_t PersistCurrentSavedRecord_520200(session::ClientSession& ses
     if (credentialsOnly && !saved.credentialsDirty[physicalSlot]
         && saved.current.inputs04 == saved.records[physicalSlot].inputs04) return 0;
     const auto result = SaveAccountRecord(saved.current, credentialsOnly);
-    (void)StoreCurrentRecordToSelectedPhysical_533700(session);
+    StoreCurrentRecordToSelectedPhysical_533700(session);
     if (result != 0) saved.credentialsDirty[physicalSlot] = false;
     return result;
 }
 
 // 原 sub_533860@[0x533860,0x5338E1)：删除一组物理槽保存文件。
-static std::int32_t DeleteSavedFiles_533860(
+static void DeleteSavedFiles_533860(
     session::ClientSession& session,
     const std::int32_t physicalSlot)
 {
     auto& saved = *session.SavedLogin().data;
-    if (physicalSlot < 0 || physicalSlot >= 10) { return 0; }
+    if (physicalSlot < 0 || physicalSlot >= 10) { return; }
     const auto account = saved.records[physicalSlot].inputs04[2];
-    if (account.empty()) return 0;
+    if (account.empty()) return;
     if (saved.autoLoginCachedPhysicalSlot == physicalSlot) {
         saved.autoLoginCachedPhysicalSlot = -1;
     }
@@ -775,14 +767,12 @@ static std::int32_t DeleteSavedFiles_533860(
             static_cast<void>(::DeleteFileW(path.c_str()));
         }
     }
-    std::int32_t result = 0;
     const auto directory = MakeSavedAccountDirectory(account);
     for (const auto* const name : {L"save.dat", L"mail.dat", L"guildmail.dat"}) {
         const auto path = std::format(L"{}\\{}", directory, name);
-        result = static_cast<std::int32_t>(::DeleteFileW(path.c_str()));
+        static_cast<void>(::DeleteFileW(path.c_str()));
     }
     saved.credentialsDirty[physicalSlot] = false;
-    return result;
 }
 
 // 存档无参调用适配；原4A4210不读取参数，共用窗口侧真实实现。
@@ -792,7 +782,7 @@ static std::int32_t ReturnOne_4A4210() noexcept
 }
 
 // 原 sub_5204C0@[0x5204C0,0x520502)：从记录恢复音频设置。
-static std::int32_t RestoreAudioSettings_5204C0(
+static void RestoreAudioSettings_5204C0(
     const SavedPhysicalRecord& current)
 {
     cg::platform::gUseStereo =
@@ -802,12 +792,10 @@ static std::int32_t RestoreAudioSettings_5204C0(
     cg::platform::gMusicVolume =
         static_cast<std::int32_t>(current.music9F);
 
-    std::int32_t index = 0;
-    for (; index < 16; ++index) {
+    for (std::int32_t index = 0; index < 16; ++index) {
         const std::uint8_t value = current.frequenciesA0[index];
         cg::platform::gBgmFrequencySelectionPrefix[index] = value;
     }
-    return index;
 }
 
 // 原 sub_5205E0@[0x5205E0,0x52063B)：从记录恢复六项标量设置。
@@ -847,23 +835,21 @@ std::int32_t RestoreSessionSavedInputContexts(session::ClientSession& session)
 }
 
 // 原 sub_520700@[0x520700,0x520712)：从记录恢复单字节状态。
-static std::uint32_t RestoreSavedByteState_520700(
+static void RestoreSavedByteState_520700(
     const SavedPhysicalRecord& current)
 {
     const std::uint32_t value =
         static_cast<std::uint32_t>(current.sort313);
     cg::platform::gContactSortMode_D67CD0 = value;
-    return value;
 }
 
 // 原 sub_520730@[0x520730,0x520744)：从当前记录恢复条件式单字节值。
-static std::uint8_t RestoreCurrentSavedValue_520730(const SavedPhysicalRecord& current)
+static void RestoreCurrentSavedValue_520730(const SavedPhysicalRecord& current)
 {
     const std::uint8_t value = current.value315;
     if (value != 0) {
         cg::platform::gValue553438 = static_cast<std::int32_t>(value);
     }
-    return value;
 }
 
 static bool gSharedPreferencesRestored = false;
@@ -892,8 +878,8 @@ static void LoadSharedClientPreferences(SavedPhysicalRecord& current)
     }
     SavedDiskRecord disk {};
     std::int32_t decodedBytes = 0;
-    static_cast<void>(DecodeLegacyBytes_52D460(encoded.data(), static_cast<std::int32_t>(bytes),
-        0, reinterpret_cast<std::uint8_t*>(&disk), &decodedBytes));
+    DecodeLegacyBytes_52D460(encoded.data(), static_cast<std::int32_t>(bytes),
+        0, reinterpret_cast<std::uint8_t*>(&disk), &decodedBytes);
     if (decodedBytes != static_cast<std::int32_t>(sizeof(SavedDiskRecord)) || disk.version != 0x7002) {
         m_log_iw(L"进程共享设置版本不符，沿用启动记录。");
         return;
@@ -960,10 +946,10 @@ std::int32_t RestoreCurrentSavedState_5201B0(session::ClientSession& session)
         platform::gShowMapNpcNames = configured ? (names & SharedMapName_Npc) != 0 : shared.overhead314 > 0;
         platform::gShowMapOtherNames = (names & SharedMapName_OtherConfigured) != 0
             ? (names & SharedMapName_Other) != 0 : shared.overhead314 > 0;
-        (void)RestoreAudioSettings_5204C0(shared);
+        RestoreAudioSettings_5204C0(shared);
         (void)RestoreSavedScalarSettings_5205E0(shared);
-        (void)RestoreSavedByteState_520700(shared);
-        (void)RestoreCurrentSavedValue_520730(shared);
+        RestoreSavedByteState_520700(shared);
+        RestoreCurrentSavedValue_520730(shared);
         platform::gValue55463C = shared.display30A[2];
         platform::gChatNotificationSoundEnabled_554644 = shared.display30A[6];
         gSharedPreferencesRestored = true;
@@ -983,12 +969,12 @@ std::int32_t InitializeSavedState_533300(session::ClientSession& session)
         cachedCredentials[0] = saved.records[cachedPhysicalSlot].inputs04[1];
         cachedCredentials[1] = saved.records[cachedPhysicalSlot].inputs04[2];
     }
-    (void)ResetSavedState_533360(session);
+    ResetSavedState_533360(session);
     const std::int32_t location = ProbeSavedStateLocation_5333D0();
     if (location == 0) {
         (void)RebuildSavedSlotMap_533470(session);
     } else if (location == 1) {
-        (void)MigrateLegacySavedFiles_533530();
+        MigrateLegacySavedFiles_533530();
         (void)RebuildSavedSlotMap_533470(session);
     } else if (location == 2) {
         (void)WriteDefaultSavedFile_532FC0(L"data\\0\\save.dat");
@@ -1007,11 +993,11 @@ std::int32_t InitializeSavedState_533300(session::ClientSession& session)
 }
 
 // 原 [0x520510,0x520545)：四项显示状态交错读写当前保存记录。
-std::int32_t CaptureCharacterDisplaySettings_520510(session::ClientSession& session, const std::int32_t selected)
+void CaptureCharacterDisplaySettings_520510(session::ClientSession& session, const std::int32_t selected)
 {
     auto& chatDisplay = session.WorldScene().chatDisplay;
     auto& inputs = session.UiFrame().native.inputs;
-    if (selected < 0 || selected >= 2) { return -1; }
+    if (selected < 0 || selected >= 2) { return; }
     auto& current = session.SavedLogin().data->current;
     const volatile std::int32_t& color =
         inputs.chat.color;
@@ -1026,43 +1012,39 @@ std::int32_t CaptureCharacterDisplaySettings_520510(session::ClientSession& sess
     const std::uint8_t thirdByte = static_cast<std::uint8_t>(third);
     current.display30A[4 + selected] = secondByte;
     current.display30A[6 + selected] = thirdByte;
-    return selected;
 }
 
 // 原 [0x520550,0x52058D)：按两组读取、零扩展并发布四项显示状态。
-std::int32_t RestoreCharacterDisplaySettings_520550(session::ClientSession& session, const std::int32_t selected)
+void RestoreCharacterDisplaySettings_520550(session::ClientSession& session, const std::int32_t selected)
 {
     auto& chatDisplay = session.WorldScene().chatDisplay;
     auto& inputs = session.UiFrame().native.inputs;
-    if (selected < 0 || selected >= 2) { return -1; }
+    if (selected < 0 || selected >= 2) { return; }
     auto& current = session.SavedLogin().data->current;
     const std::int32_t color = current.display30A[0 + selected];
     inputs.chat.color = color;
     const std::int32_t second = current.display30A[4 + selected];
     chatDisplay.range = second;
-    return selected;
 }
 
-// 原 [0x520750,0x520764)：只存 BGM 目标低 W16，返回原索引。
-std::int32_t CaptureCharacterBgmTarget_520750(session::ClientSession& session, const std::int32_t selected)
+// 原 [0x520750,0x520764)：只存 BGM 目标低 W16。
+void CaptureCharacterBgmTarget_520750(session::ClientSession& session, const std::int32_t selected)
 {
-    if (selected < 0 || selected >= 2) { return -1; }
+    if (selected < 0 || selected >= 2) { return; }
     auto& current = session.SavedLogin().data->current;
     const std::uint16_t target =
         static_cast<std::uint16_t>(session.Audio().bgmTarget);
     current.bgm316[selected] = target;
-    return selected;
 }
 
 // 原 [0x520770,0x520784)：从当前记录的 W16 零扩展恢复同一 BGM 目标。
-std::int32_t RestoreCharacterBgmTarget_520770(session::ClientSession& session, const std::int32_t selected)
+void RestoreCharacterBgmTarget_520770(session::ClientSession& session, const std::int32_t selected)
 {
-    if (selected < 0 || selected >= 2) { return -1; }
+    if (selected < 0 || selected >= 2) { return; }
     auto& current = session.SavedLogin().data->current;
     std::uint16_t target;
     target = current.bgm316[selected];
     session.Audio().bgmTarget = target;
-    return target;
 }
 
 // 原 sub_520470@[0x520470,0x5204BF)：将音频设置写入当前保存记录。
@@ -1082,7 +1064,7 @@ void CaptureAudioPreferences_520470(session::ClientSession& session)
 }
 
 // 原 sub_520590@[0x520590,0x5205D5)：将六项标量低字节写入当前记录。
-std::uint8_t CaptureClientPreferenceBytes_520590(session::ClientSession& session)
+void CaptureClientPreferenceBytes_520590(session::ClientSession& session)
 {
     auto& current = session.SavedLogin().data->current;
     const std::uint8_t show =
@@ -1103,45 +1085,39 @@ std::uint8_t CaptureClientPreferenceBytes_520590(session::ClientSession& session
     current.overhead314 = value5F974C;
     current.scanline31A = scanlineSyncMode;
     current.value31B = valueD68858;
-    return value5F974C;
 }
 
 // 原 sub_520640@[0x520640,0x520681)：保存 24 个输入上下文的零结尾文本。
-std::uint32_t CapturePresetChatTexts_520640(session::ClientSession& session)
+void CapturePresetChatTexts_520640(session::ClientSession& session)
 {
     auto& inputs = session.UiFrame().native.inputs;
     std::array<std::wstring, 24> texts;
-    std::uint32_t result = 0;
     for (std::size_t i = 0; i < texts.size(); ++i) {
         texts[i] = cg::input::ContextText(inputs.hotkeys[i]);
         const auto bytes = cg::text::ToGbk(texts[i]).size();
         if (bytes >= 0x19) {
             throw cg::text::GbkStorageError(122, std::system_category(), "快捷文字超过原存档字段容量");
         }
-        result = static_cast<std::uint32_t>(bytes + 1);
     }
     session.SavedLogin().data->current.presetsB2 = std::move(texts);
-    return result;
 }
 
-// 原 sub_5206F0@[0x5206F0,0x5206FB)：保存单字节状态并返回 AL。
-std::uint8_t CaptureContactSortMode_5206F0(session::ClientSession& session)
+// 原 sub_5206F0@[0x5206F0,0x5206FB)：保存单字节状态。
+void CaptureContactSortMode_5206F0(session::ClientSession& session)
 {
     const std::uint8_t value =
         static_cast<std::uint8_t>(cg::platform::gContactSortMode_D67CD0);
     auto& current = session.SavedLogin().data->current;
     current.sort313 = value;
-    return value;
 }
 
-// 原 sub_520720@[0x520720,0x52072B)：保存 +0x315 的低字节并返回 AL。
-std::uint8_t Sub_520720(session::ClientSession& session)
+// 原 sub_520720@[0x520720,0x52072B)：保存 +0x315 的低字节。
+void Sub_520720(session::ClientSession& session)
 {
     const std::uint8_t value =
         static_cast<std::uint8_t>(cg::platform::gValue553438);
     auto& current = session.SavedLogin().data->current;
     current.value315 = value;
-    return value;
 }
 
 // 原 [0x520160,0x5201A8)：各保存叶按序执行，末尾透传持久化返回。
@@ -1150,20 +1126,20 @@ try {
     const volatile std::int16_t& selectedCharacter =
         connection.LoginRequests().selectedCharacterIndex;
     CaptureAudioPreferences_520470(connection.Owner());
-    static_cast<void>(CaptureClientPreferenceBytes_520590(connection.Owner()));
+    CaptureClientPreferenceBytes_520590(connection.Owner());
 
     const std::int32_t ignoredSelected = selectedCharacter;
     static_cast<void>(ignoredSelected);
     cg::core::NullSub_509080();
 
     const std::int32_t selectedForDisplay = selectedCharacter;
-    static_cast<void>(CaptureCharacterDisplaySettings_520510(connection.Owner(), selectedForDisplay));
-    static_cast<void>(CapturePresetChatTexts_520640(connection.Owner()));
-    static_cast<void>(CaptureContactSortMode_5206F0(connection.Owner()));
+    CaptureCharacterDisplaySettings_520510(connection.Owner(), selectedForDisplay);
+    CapturePresetChatTexts_520640(connection.Owner());
+    CaptureContactSortMode_5206F0(connection.Owner());
 
     const std::int32_t selectedForAudio = selectedCharacter;
-    static_cast<void>(CaptureCharacterBgmTarget_520750(connection.Owner(), selectedForAudio));
-    static_cast<void>(Sub_520720(connection.Owner()));
+    CaptureCharacterBgmTarget_520750(connection.Owner(), selectedForAudio);
+    Sub_520720(connection.Owner());
     return SaveCurrentLoginRecord_520200(connection.Owner());
 }
 catch (const cg::text::GbkStorageError&) {
@@ -1213,22 +1189,22 @@ bool BindSessionSavedAccount(session::ClientSession& session)
     }
     saved.current.inputs04[1] = request.password;
     saved.current.inputs04[2] = request.account;
-    static_cast<void>(StoreCurrentRecordToSelectedPhysical_533700(session));
+    StoreCurrentRecordToSelectedPhysical_533700(session);
     static_cast<void>(RestoreSessionSavedInputContexts(session));
     return changed;
 }
 
 // 原函数：0x005336D0。
-std::int32_t LoadSelectedLoginRecord_5336D0(session::ClientSession& session)
+void LoadSelectedLoginRecord_5336D0(session::ClientSession& session)
 {
-    return LoadSelectedPhysicalRecord_5336D0(session);
+    LoadSelectedPhysicalRecord_5336D0(session);
 }
 
 // 原函数：0x00533860。
-std::int32_t DeleteSavedAccountFiles_533860(
+void DeleteSavedAccountFiles_533860(
     session::ClientSession& session, const std::int32_t physicalSlot)
 {
-    return DeleteSavedFiles_533860(session, physicalSlot);
+    DeleteSavedFiles_533860(session, physicalSlot);
 }
 
 void RestoreCapability4CurrentSavedRecord(session::ClientSession& session)

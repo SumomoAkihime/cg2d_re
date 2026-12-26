@@ -1,5 +1,7 @@
 #pragma once
 
+#include <Windows.h>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -38,8 +40,8 @@ void DestroyCpuBackSurface() noexcept;
 // CPU 镜像的非拥有视图；GPU 绘制后像素消费者须先显式同步，未创建时返回空。
 std::span<const std::uint32_t> ReadCpuBackPixels() noexcept;
 
-// 原 4512C0／GRT01：共享GPU Back按当次0x00RRGGBB清屏；失败返回非零。
-std::int32_t ClearSurface_4512C0(std::uint32_t backgroundColor) noexcept;
+// 原 4512C0／GRT01：按当次 0x00RRGGBB 清屏，SDL 后端的成功与失败分别映射到 S_OK 和 E_FAIL。
+HRESULT ClearSurface_4512C0(std::uint32_t backgroundColor) noexcept;
 
 // 原 452840：一次锁定同一 Back，按 world 活动链绘制 kind 1/2/3/4 后解锁。
 std::int32_t DrawMapEffects32_452840(session::ClientSession& session);
@@ -65,8 +67,8 @@ std::int32_t DrawColorAutoMap_44FEB0(
     std::int32_t width, std::int32_t height);
 
 // 原 Back→Temp 的 BltFast：空源 RECT 复制完整 Back，不拉伸或使用色键。
-// 源/目标尚未创建，或目标无法容纳完整源面时，返回原正常资源失败。
-bool CopyBackToTemp() noexcept;
+// 复制成功返回 0，资源不可用、目标过小、同步或复制失败返回 -1。
+int CopyBackToTemp() noexcept;
 
 // 同一Temp的非拥有指针；同步使用，不延长其生命周期。
 extern TextureSurface* gCpuTempSurface;

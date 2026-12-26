@@ -27,14 +27,14 @@ struct SavedLoginRuntimeState {
     std::uint8_t loadErrorCode = 0; // 原FF4E28，载入入口清零、初始化读取。
 };
 
-// 原 sub_45D980@0x45D980；依次清零两个 16 位存储并返回 0。
-std::int32_t ResetValues_45D980(network::CgConnection& connection);
+// 原 sub_45D980@0x45D980；清零连接提示阶段。
+void ResetValues_45D980(network::CgConnection& connection);
 
 // 原 sub_45D990@0x45D990；推进服务器连接阶段并按条件绘制连接提示。
 std::int32_t UpdateServerConnection(network::CgConnection& connection);
 
 // 原 sub_45E960@0x45E960；顺序处理当前场景子状态 0、1、100、101。
-std::int32_t ProcessState_45E960(network::CgConnection& connection);
+void ProcessState_45E960(network::CgConnection& connection);
 
 // 只接受已显示的原角色登录失败提示，要求匹配当前会话的角色登录尝试。
 [[nodiscard]] bool CharacterLoginFailureNoticeReady(network::CgConnection& connection);

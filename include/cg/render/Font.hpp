@@ -40,9 +40,9 @@ inline constexpr std::int32_t kMaxFontId = 32; // cgmsv-display.yml 可配置的
 void SetFontConfiguration(const YAML::Node& entries);
 
 // 原456190/456530；FC01统一管理字体、私有集合和GDI+会话，支持重复初始化/释放。
-std::int32_t InitializeFont_456190(std::int32_t family);
+void InitializeFont_456190(std::int32_t family);
 // 原函数：0x00456530。
-std::int32_t ReleaseFont_456530();
+void ReleaseFont_456530();
 
 // R06：字体或渲染器重建／释放时清除字形图集及栅格化资源。
 void ResetFontGlyphCache() noexcept;

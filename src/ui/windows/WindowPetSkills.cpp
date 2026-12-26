@@ -378,11 +378,11 @@ static std::int32_t WindowPetSkills_HandleScroll(WindowInstance& callbackWindow,
 }
 
 // 原函数：0x004920F0。
-static std::int32_t WindowPetSkills_DrawDraggedSkillTooltip(session::ClientSession& session)
+static void WindowPetSkills_DrawDraggedSkillTooltip(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     if (business.petTechniqueDragD460CC == 0) {
-        return 0;
+        return;
     }
     const std::int32_t x = (session.UiFrame().mouse.state->mouseX - 105);
     const std::int32_t y = (session.UiFrame().mouse.state->mouseY - 8);
@@ -390,7 +390,7 @@ static std::int32_t WindowPetSkills_DrawDraggedSkillTooltip(session::ClientSessi
     const std::uint32_t color = 0x80FFFFFFu;
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    static_cast<void>(render::ClearTextQueueTail_456D50(5));
+    render::ClearTextQueueTail_456D50(5);
     static_cast<void>(render::DrawText_456780(0, 0, 5, 12, 0, L"", 0, 0));
     const auto namePet = std::bit_cast<std::int16_t>(
         session.WorldScene().petPairs[business.selectedPetCC3E5C].index);
@@ -412,7 +412,7 @@ static std::int32_t WindowPetSkills_DrawDraggedSkillTooltip(session::ClientSessi
         5, 12, 0, buffer, 0, 0));
     const auto graphicY = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y));
     const auto graphicX = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x));
-    return cg::render::DrawGraphic(graphicX + 105, graphicY + 8, 230, 0x3B5B7, 0, &descriptor);
+    static_cast<void>(cg::render::DrawGraphic(graphicX + 105, graphicY + 8, 230, 0x3B5B7, 0, &descriptor));
 }
 
 // 原函数：0x0048DBB0。
@@ -424,7 +424,7 @@ static std::int32_t WindowPetSkills_Update(WindowInstance& callbackWindow, const
     if (!currentWindow) return 0;
     if (value == -1) {
         gPetTechniqueScroll = 0;
-        static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
+        WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession);
         WindowPetDetail_InitializeDraft(&callbackWindow);
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 56, 320));
         return 1;
@@ -436,7 +436,7 @@ static std::int32_t WindowPetSkills_Update(WindowInstance& callbackWindow, const
     }
     business.previousPetCC4888 = business.selectedPetCC3E5C;
     if (WindowPetDetail_HasPetSequenceChanges(*callbackWindow.ownerSession) != 0 || WindowPetDetail_ReadDraftFlag(*callbackWindow.ownerSession) != 0) {
-        static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
+        WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession);
         WindowPetDetail_InitializeDraft(&callbackWindow);
         WindowPetDetail_ResetDraftFlag(*callbackWindow.ownerSession);
         WindowInstance* const window = currentWindow;
@@ -458,7 +458,7 @@ static std::int32_t WindowPetSkills_Update(WindowInstance& callbackWindow, const
 // 原函数：0x0048DCB0。
 static std::int32_t WindowPetSkills_Draw(WindowInstance& callbackWindow, const std::int32_t)
 {
-    static_cast<void>(WindowPetSkills_DrawDraggedSkillTooltip(*callbackWindow.ownerSession));
+    WindowPetSkills_DrawDraggedSkillTooltip(*callbackWindow.ownerSession);
     WindowRuntime_DrawCurrent(callbackWindow);
     return 1;
 }
@@ -653,12 +653,12 @@ static void WindowPetSkills_HandleDrag(session::ClientSession& session, const st
 }
 
 // 原函数：0x0048F690。
-static std::int32_t WindowPetSkills_StartDrag(session::ClientSession& session, const std::int32_t source)
+static void WindowPetSkills_StartDrag(session::ClientSession& session, const std::int32_t source)
 {
     auto& business = session.UiFrame().native.business;
     business.petTechniqueD2D66C = source;
     business.petTechniqueDragD460CC = 1;
-    return WindowDrag_Start(session, 11, source, WindowPetSkills_HandleDrag);
+    static_cast<void>(WindowDrag_Start(session, 11, source, WindowPetSkills_HandleDrag));
 }
 
 // 原函数：0x0048F6C0。
@@ -715,7 +715,7 @@ static std::int32_t WindowPetSkills_HandleSkillRow(WindowInstance& callbackWindo
     auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(index - 24));
     if (indexedElement) {
         if ((events & MouseFlag_RDownEvent) != 0 && hover && indexedElement->visible != 0) {
-            static_cast<void>(WindowPetSkills_StartDrag(*callbackWindow.ownerSession, gPetTechniqueScroll + index - 37));
+            WindowPetSkills_StartDrag(*callbackWindow.ownerSession, gPetTechniqueScroll + index - 37);
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         }
     }

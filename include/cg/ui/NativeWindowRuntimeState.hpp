@@ -1128,6 +1128,14 @@ struct TradeTargetWindowRuntimeState {
     std::int32_t offset = 0; // 原0xCC3EF4。
 };
 
+// 窗口9按会话保存筛选结果，滚动位置沿用valuesCF4E50[1]。
+struct PlayerTitleListState {
+    static constexpr std::int32_t visibleRows = 6;
+    std::wstring keyword;
+    std::int32_t maxOffset = 0;
+    std::array<std::int32_t, visibleRows> visibleIds {}; // 与当前绘制的六行对应，空行为-1。
+};
+
 // 窗口51自有正文、请求与选择，选择在背包换位时保留原单向重映射。
 struct TextListWindowRuntimeState {
     std::vector<std::wstring> lines; // 原0xD67B70。
@@ -1447,6 +1455,7 @@ struct NativeWindowRuntimeState {
     StorageWindowRuntimeState storage {};
     WindowInteractionRuntimeState interaction {};
     InventoryWindowRuntimeState inventory {};
+    PlayerTitleListState playerTitleList {};
     TextListWindowRuntimeState textList {};
     BigMapWindowRuntimeState bigMap {};
     StallWindowRuntimeState stall {};

@@ -62,7 +62,7 @@ void UpdateSystemCursorLocation(const bool overGameClient) noexcept
 bool IsPointerInGameClient() noexcept
 {
     if (IsAutomationInputScopeActive()) return true;
-    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    const HWND window = gLegacyWindow;
     POINT point {};
     if (window == nullptr || !GetCursorPos(&point) || WindowFromPoint(point) != window
         || !ScreenToClient(window, &point)) {
@@ -179,8 +179,8 @@ static void UpdateNativeCursor(session::ClientSession& session)
         // 原端未检查 API 结果且会继续读取未初始化局部；新端只将局部清零以避免 UB。
         POINT point {};
         GetCursorPos(&point);
-        ScreenToClient(reinterpret_cast<HWND>(gLegacyWindow), &point);
-        const RECT clientRect = SessionGameRect(reinterpret_cast<HWND>(gLegacyWindow));
+        ScreenToClient(gLegacyWindow, &point);
+        const RECT clientRect = SessionGameRect(gLegacyWindow);
 
         if (PtInRect(&clientRect, point)) {
             const std::uint32_t handleState = session.UiFrame().mouse.requestedCursor;

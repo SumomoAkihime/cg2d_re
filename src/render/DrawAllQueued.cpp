@@ -537,7 +537,7 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
             case 5: {
                 const std::int32_t y = graphic->y;
                 const std::int32_t x = graphic->x;
-                static_cast<void>(world::DrawCurrentAutoMap_46C760(session, x, y, submitPixels));
+                world::DrawCurrentAutoMap_46C760(session, x, y, submitPixels);
                 break;
             }
             case 6:
@@ -564,11 +564,11 @@ void DrawAllQueued_520DD0(session::ClientSession& session)
                 break;
             case 7:
                 if (submitPixels && session.WorldScene().map.surfaceCacheEnabled != 0) {
-                    static_cast<void>(CopyBackToTemp());
+                    CopyBackToTemp();
                 }
                 break;
             case 8:
-                static_cast<void>(ApplyScreenRipple_521870(session, submitPixels));
+                ApplyScreenRipple_521870(session, submitPixels);
                 break;
             case 9:
                 world::DrawPendingMapEffects_46E480(session, submitPixels && !session.Tactical().Active());

@@ -142,7 +142,7 @@ static void WindowCraft_HandleMaterialDrag(
     std::int32_t message, std::int32_t unused, std::int32_t sourceIndex); // 材料/单选拖动与释放。
 
 // 原函数：0x0047DF30。
-static std::int32_t WindowCraft_StartMaterialDrag(session::ClientSession& session, std::int32_t sourceIndex); // 安装类型10的47DE00拖动回调。
+static void WindowCraft_StartMaterialDrag(session::ClientSession& session, std::int32_t sourceIndex); // 安装类型10的47DE00拖动回调。
 
 // 原函数：0x00482270。
 static std::int32_t WindowCraft_ButtonExecute(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 执行资格、五等待及刻印直接发送。
@@ -473,8 +473,8 @@ static WindowAnimationData* WindowCraft_FinishWait(session::ClientSession& sessi
     if (auto* const buttonExecuteElement = window ? window->FindElementById(WindowCraftElementId::ButtonExecute) : nullptr; buttonExecuteElement) buttonExecuteElement->visible = 0;
     craft.displayImage = -1;
     skillOperation.previewTick = platform::ReadTickCount64();
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     if (skillOperation.sendMode != 0) {
         return WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5);
     }
@@ -899,8 +899,8 @@ static WindowAnimationData* WindowCraft_InitializeDecoration(session::ClientSess
         }
     }
     WindowCraft_PrepareMaterialElements(session, window);
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const result = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5);
     craft.selectionMode = 6;
     return result;
@@ -923,8 +923,8 @@ static WindowAnimationData* WindowCraft_InitializePetDecoration(session::ClientS
         }
     }
     WindowCraft_PrepareMaterialElements(session, window);
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const result = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5);
     craft.selectionMode = 15;
     return result;
@@ -941,8 +941,8 @@ static WindowAnimationData* WindowCraft_InitializePacking(session::ClientSession
     if (auto* const element13 = window ? window->FindElementById(WindowCraftElementId::Element13) : nullptr; element13) element13->data.text->text = L"                        布料" /* 原常量参考：0x005867BC。 */;
     if (auto* const element14 = window ? window->FindElementById(WindowCraftElementId::Element14) : nullptr; element14) element14->data.text->text = L"";
     WindowCraft_PrepareMaterialElements(session, window);
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const result = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5);
     craft.selectionMode = 12;
     return result;
@@ -963,8 +963,8 @@ static WindowAnimationData* WindowCraft_InitializeRefining(session::ClientSessio
     }
     WindowCraft_PrepareMaterialElements(session, window);
     skillOperation.previewTick = platform::ReadTickCount64();
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const result = skillOperation.sendMode != 0
         ? WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5)
         : WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 0, 10, 5);
@@ -1224,7 +1224,7 @@ static std::int32_t WindowCraft_HandleMaterialSlot(WindowInstance& callbackWindo
     }
     const bool hovered = (events & MouseFlag_Hover) != 0;
     if (hovered && craft.selectedSlots[destination] >= 0 && (events & MouseFlag_LDownEvent) != 0) {
-        static_cast<void>(WindowCraft_StartMaterialDrag(*callbackWindow.ownerSession, destination));
+        WindowCraft_StartMaterialDrag(*callbackWindow.ownerSession, destination);
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         consumed = 1;
     }
@@ -1379,8 +1379,8 @@ static WindowAnimationData* WindowCraft_InitializeRecipe(session::ClientSession&
     if (auto* const element8 = window ? window->FindElementById(WindowCraftElementId::Element8) : nullptr; element8) element8->visible = 0;
     if (auto* const buttonExecuteElement = window ? window->FindElementById(WindowCraftElementId::ButtonExecute) : nullptr; buttonExecuteElement) buttonExecuteElement->visible = 0;
     craft.displayImage = -1;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const result = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5);
     craft.selectionMode = 0;
     return result;
@@ -1787,9 +1787,9 @@ static void WindowCraft_HandleMaterialDrag(
 }
 
 // 原函数：0x0047DF30。
-static std::int32_t WindowCraft_StartMaterialDrag(session::ClientSession& session, const std::int32_t sourceIndex)
+static void WindowCraft_StartMaterialDrag(session::ClientSession& session, const std::int32_t sourceIndex)
 {
-    return WindowDrag_Start(session, 10, sourceIndex, WindowCraft_HandleMaterialDrag);
+    static_cast<void>(WindowDrag_Start(session, 10, sourceIndex, WindowCraft_HandleMaterialDrag));
 }
 
 // 原函数：0x00482F70。
@@ -2545,7 +2545,7 @@ static std::int32_t WindowCraft_HandleInventory(WindowInstance& callbackWindow, 
             craft.materialHoveredItem = hovered + 8;
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
     descriptor.color = color;
     std::wstring countText;
@@ -2709,7 +2709,7 @@ static std::int32_t WindowCraft_DrawInputNotice(
     cg::yobi::DrawNineGrid_49BE00(
         0x3BE34, 115, 155, 410, 150, 226, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 
@@ -2837,7 +2837,7 @@ static std::int32_t WindowCraft_HandleSingleMaterial(WindowInstance& callbackWin
     }
     const bool hovered = (events & MouseFlag_Hover) != 0;
     if (hovered && craft.selectedItem >= 0 && (events & MouseFlag_LDownEvent) != 0) {
-        static_cast<void>(WindowCraft_StartMaterialDrag(*callbackWindow.ownerSession, 6));
+        WindowCraft_StartMaterialDrag(*callbackWindow.ownerSession, 6);
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         consumed = 1;
     }
@@ -2982,8 +2982,8 @@ static WindowAnimationData* WindowCraft_InitializeItemWork(session::ClientSessio
     if (auto* const element8 = window ? window->FindElementById(WindowCraftElementId::Element8) : nullptr; element8) element8->visible = 0;
     if (auto* const buttonExecuteElement = window ? window->FindElementById(WindowCraftElementId::ButtonExecute) : nullptr; buttonExecuteElement) buttonExecuteElement->visible = 0;
     craft.displayImage = -1;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const result = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, 0, 5);
     craft.selectionMode = 3;
     return result;
@@ -3181,8 +3181,8 @@ static std::int32_t WindowCraft_Update(WindowInstance& callbackWindow, const std
                 : mode == 12 && WindowCraft_HasMaterialCrystalLevel(*callbackWindow.ownerSession) != 0;
             if (matches) {
                 matchingCrystal = true;
-                static_cast<void>(WindowCraft_SetPreviewPositions(
-                    currentWindow, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+                WindowCraft_SetPreviewPositions(
+                    currentWindow, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
                 configureCrystal();
             }
         }
@@ -3191,8 +3191,8 @@ static std::int32_t WindowCraft_Update(WindowInstance& callbackWindow, const std
             if (matchingCrystal) {
                 const std::int32_t imageNo = WindowSkill_ReadBattlePetImage(*callbackWindow.ownerSession);
                 static_cast<void>(WindowCraft_SetPreviewImages(currentWindow, 3, 5, imageNo));
-                static_cast<void>(WindowCraft_SetPreviewPositions(
-                    currentWindow, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+                WindowCraft_SetPreviewPositions(
+                    currentWindow, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
             } else {
                 static_cast<void>(WindowCraft_SetPreviewImages(currentWindow, 3, 5, 0));
             }
@@ -3540,7 +3540,7 @@ static std::int32_t WindowCraft_Draw(WindowInstance& callbackWindow, const std::
 }
 
 // 原函数：0x0047D170。
-std::int32_t WindowCraft_SetPreviewPositions(
+void WindowCraft_SetPreviewPositions(
     WindowInstance* const window, const std::int32_t anchor,
     const std::int32_t first, const std::int32_t second,
     const std::int32_t dx, const std::int32_t dy)
@@ -3557,12 +3557,11 @@ std::int32_t WindowCraft_SetPreviewPositions(
     if (auto* const indexedElement9 = elementsWindow ? elementsWindow->FindElementById(NativeElementKey(second)) : nullptr, * const indexedElement10 = elementsWindow ? elementsWindow->FindElementById(NativeElementKey(anchor)) : nullptr; indexedElement9 && indexedElement10) indexedElement9->y = indexedElement10->y + dy;
     elementsWindow = window;
     auto* const dataElement = elementsWindow ? elementsWindow->FindElementById(NativeElementKey(first)) : nullptr;
-    if (!dataElement) { return 0; }
+    if (!dataElement) { return; }
     auto* const data = dataElement->data.animation;
     if (cg::yobi::GetYobiActionField2A8(data->action) > 0) {
         if (auto* const indexedElement11 = elementsWindow ? elementsWindow->FindElementById(NativeElementKey(dy > 0 ? first : second)) : nullptr; indexedElement11) indexedElement11->visible = 1;
     }
-    return first * 36;
 }
 
 // 原函数：0x0047D220。
@@ -3748,8 +3747,8 @@ static WindowAnimationData* WindowCraft_ShowRecipeResult(session::ClientSession&
     if (auto* const handleEngravingInputElement = window ? window->FindElementById(WindowCraftElementId::HandleEngravingInput) : nullptr; handleEngravingInputElement) handleEngravingInputElement->visible = 0;
     if (auto* const element8 = window ? window->FindElementById(WindowCraftElementId::Element8) : nullptr; element8) element8->visible = 0;
     if (auto* const buttonExecuteElement = window ? window->FindElementById(WindowCraftElementId::ButtonExecute) : nullptr; buttonExecuteElement) buttonExecuteElement->visible = 0;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* last;
     if (skillOperation.sendMode != 0) {
         last = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, craft.result != 0 ? 6 : 8, 5);
@@ -4019,8 +4018,8 @@ static WindowAnimationData* WindowCraft_ShowItemWorkResult(session::ClientSessio
     if (auto* const handleEngravingInputElement = window ? window->FindElementById(WindowCraftElementId::HandleEngravingInput) : nullptr; handleEngravingInputElement) handleEngravingInputElement->visible = 0;
     if (auto* const element8 = window ? window->FindElementById(WindowCraftElementId::Element8) : nullptr; element8) element8->visible = 0;
     if (auto* const buttonExecuteElement = window ? window->FindElementById(WindowCraftElementId::ButtonExecute) : nullptr; buttonExecuteElement) buttonExecuteElement->visible = 0;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 4, 3, 5, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* last;
     if (skillOperation.sendMode != 0) {
         last = WindowCraft_ConfigurePreviews_47D220(window, 3, 5, 1, craft.itemWorkResult != 0 ? 6 : 8, 5);
@@ -4117,7 +4116,7 @@ WindowAnimationData* WindowCraft_AnimatePreviewPositions(
                 (to[1] - from[1]) * remainder / interval + from[1]);
             const std::int32_t x = static_cast<std::int32_t>(
                 (to[0] - from[0]) * remainder / interval + from[0]);
-            static_cast<void>(WindowCraft_SetPreviewPositions(currentWindow, anchor, first, second, x, y));
+            WindowCraft_SetPreviewPositions(currentWindow, anchor, first, second, x, y);
             return WindowCraft_ConfigurePreviews_47D220(currentWindow, first, second, 1, 1, to[2]);
         }
         std::int32_t index = static_cast<std::int32_t>(phase / 2 + 1);
@@ -4125,11 +4124,11 @@ WindowAnimationData* WindowCraft_AnimatePreviewPositions(
             index = 0;
         }
         const auto& point = kSkillPreviewPoints57D7D0[index];
-        static_cast<void>(WindowCraft_SetPreviewPositions(currentWindow, anchor, first, second, point[0], point[1]));
+        WindowCraft_SetPreviewPositions(currentWindow, anchor, first, second, point[0], point[1]);
         return WindowCraft_ConfigurePreviews_47D220(currentWindow, first, second, 1, 0, 5);
     }
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        currentWindow, anchor, first, second, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        currentWindow, anchor, first, second, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     return WindowCraft_ConfigurePreviews_47D220(currentWindow, first, second, 1, 0, 5);
 }
 

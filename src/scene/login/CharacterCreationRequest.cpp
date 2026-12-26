@@ -17,7 +17,7 @@ namespace cg::login {
 static constexpr std::uint32_t kRequestTimeoutMilliseconds = 600000;
 
 // 原函数：0x00508E00。
-std::uint32_t StartCharacterCreationRequest(network::CgConnection& connection)
+void StartCharacterCreationRequest(network::CgConnection& connection)
 {
     auto& submission = connection.CharacterSelectUi().creationSubmission;
     const std::int32_t element3 = submission.element3DE0B04;
@@ -39,9 +39,7 @@ std::uint32_t StartCharacterCreationRequest(network::CgConnection& connection)
         motion, graphic, attribute0, attribute1, attribute2, attribute3, attribute4,
         element0, element1, element2, element3);
     request.status = 1;
-    const std::uint64_t tick = platform::ReadTickCount64();
-    request.startTick = tick;
-    return static_cast<std::uint32_t>(tick);
+    request.startTick = platform::ReadTickCount64();
 }
 
 // 原函数：0x00508E90。

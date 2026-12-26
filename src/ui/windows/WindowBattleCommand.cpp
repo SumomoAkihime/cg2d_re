@@ -422,7 +422,7 @@ static std::int32_t WindowBattleCommand_Draw(WindowInstance& callbackWindow, con
                 -1, std::bit_cast<std::int32_t>(0x80FFFFFFu), 74, 54);
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 

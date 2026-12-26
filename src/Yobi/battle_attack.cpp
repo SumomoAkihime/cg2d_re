@@ -1367,7 +1367,7 @@ std::int32_t UpdateBattleAction21_408750(YobiAction* const action)
 
 // B22H01：回旋命中独立HP/数显与延迟、低BYTE及取样阶段见doc/cg2d_battle_boomerang_hit_spec.md。
 // 原函数：0x004087C0。
-std::int32_t UpdateBattleAction22_4087C0(YobiAction* const action)
+void UpdateBattleAction22_4087C0(YobiAction* const action)
 {
     static constexpr std::array<std::int32_t, 5> kBoomerangHitImages {111136, 111137, 111138, 111139, 111140}; // 原常量参考：0x0054D43C。
     const std::int32_t initialFrameEvent = action->frameEvent;
@@ -1607,16 +1607,13 @@ std::int32_t UpdateBattleAction22_4087C0(YobiAction* const action)
     if (delay > 0) {
         payload->valueFD0 = delay - 1;
     }
-    std::int32_t result = payload->valueFD0;
-    if (result == 0) {
+    if (payload->valueFD0 == 0) {
         static_cast<void>(PlayFrame_517DA0(action, AnimationPlayback_Loop));
         MoveBattleByAngle_405EA0(action);
-        result = action->frameEvent;
-        if (result == 1) {
+        if (action->frameEvent == 1) {
             action->phase = BattleAction_ReturnBoomerang;
         }
     }
-    return result;
 }
 
 // B22L01：固定caster/父载荷、266列表和互斥标死后的移动播放见回旋命中SPEC。

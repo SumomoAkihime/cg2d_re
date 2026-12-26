@@ -14,7 +14,7 @@ namespace cg::login {
 static constexpr std::uint32_t kRequestTimeoutMilliseconds = 600000;
 
 // 原函数：0x00508F70。
-std::uint32_t StartCharacterDeletionRequest(network::CgConnection& connection)
+void StartCharacterDeletionRequest(network::CgConnection& connection)
 {
     const std::int16_t selected = connection.LoginRequests().selectedCharacterIndex;
     auto& request = connection.LoginRequests();
@@ -25,9 +25,7 @@ std::uint32_t StartCharacterDeletionRequest(network::CgConnection& connection)
 
     connection.SendCharacterDeletionRequest(registNumber);
     request.status = 1;
-    const std::uint64_t tick = platform::ReadTickCount64();
-    request.startTick = tick;
-    return static_cast<std::uint32_t>(tick);
+    request.startTick = platform::ReadTickCount64();
 }
 
 // 原函数：0x00508FC0。

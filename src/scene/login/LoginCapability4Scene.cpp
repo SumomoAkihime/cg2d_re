@@ -29,28 +29,28 @@
 
 namespace cg::world {
 
-static std::int32_t DrawCapability4Base()
+static void DrawCapability4Base()
 {
-    return cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 99657, 0, -1));
+    static_cast<void>(cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 99657, 0, -1)));
 }
 
-static std::int32_t ProcessCapability4CommonTail(network::CgConnection& connection)
+static void ProcessCapability4CommonTail(network::CgConnection& connection)
 {
-    static_cast<void>(DrawCapability4Base());
+    DrawCapability4Base();
     static_cast<void>(
         cg::render::QueueOriginalPaletteGraphic_45F090(69, 350, 206, 246680, 0, -1));
-    return cg::login::ProcessCapability4SavedSlotSelector_465430(connection);
+    static_cast<void>(cg::login::ProcessCapability4SavedSlotSelector_465430(connection));
 }
 
 // 原函数：0x00464840。
-std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connection)
+void UpdateCapability4LoginScene_464840(network::CgConnection& connection)
 {
     auto& sceneUi = connection.LoginSceneUi();
     const std::int32_t sampledState = connection.Owner().WorldScene().sceneState;
     const std::uint32_t state =
         std::bit_cast<std::uint32_t>(sampledState);
     if (state > 10U) {
-        return sampledState;
+        return;
     }
 
     switch (state) {
@@ -60,14 +60,14 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
         sceneUi.capability4IntroAlpha = 0;
         sceneUi.capability4IntroPhase = 0;
         connection.Owner().WorldScene().sceneState = 1;
-        return cg::audio::LoadAndPlayBGM(connection.Owner(), 42);
+        static_cast<void>(cg::audio::LoadAndPlayBGM(connection.Owner(), 42));
+        return;
 
     case 1: {
         const std::int32_t frameCounter = sceneUi.capability4FrameCounter;
         const std::int32_t phase = sceneUi.capability4IntroPhase;
         sceneUi.capability4FrameCounter = frameCounter + 1;
 
-        std::int32_t result = phase;
         const std::uint32_t phaseBits =
             std::bit_cast<std::uint32_t>(phase);
         if (phaseBits <= 3U) {
@@ -118,8 +118,7 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
             }
 
             sceneUi.capability4IntroAlpha = sceneUi.capability4IntroAlpha + 6;
-            result = sceneUi.capability4IntroAlpha;
-            if (result >= 255) {
+            if (sceneUi.capability4IntroAlpha >= 255) {
                 if (phaseBits <= 2U) {
                     sceneUi.capability4IntroPhase = phase + 1;
                     sceneUi.capability4IntroAlpha = 0;
@@ -134,7 +133,7 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
         if ((edgeButtons & 1U) != 0U) {
             connection.Owner().WorldScene().sceneState = 2;
         }
-        return result;
+        return;
     }
 
     case 2:
@@ -159,7 +158,7 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
         } else if (result == 2) {
             static_cast<void>(login::detail::PlaySe(connection.Owner(), 54, 320, 240));
             static_cast<void>(::PostMessageW(
-                reinterpret_cast<HWND>(platform::gLegacyWindow),
+                platform::gLegacyWindow,
                 0x10,
                 0,
                 0));
@@ -186,22 +185,23 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
 
     case 4: {
         const std::uint32_t previousShow = platform::gNativeCursorEnabled_D67AE4;
-        static_cast<void>(login::detail::LoadSelectedLoginRecord_5336D0(connection.Owner()));
+        login::detail::LoadSelectedLoginRecord_5336D0(connection.Owner());
         login::detail::RestoreCapability4CurrentSavedRecord(connection.Owner());
         const std::uint32_t currentShow = platform::gNativeCursorEnabled_D67AE4;
         if (currentShow != previousShow
             && session::GetClientHost().CurrentSession() == &connection.Owner()) {
             platform::SetSystemCursorVisible(!platform::IsPointerInGameClient() || currentShow != 0);
         }
-        return world::SetCurrentSceneType(connection.Owner(), 2);
+        static_cast<void>(world::SetCurrentSceneType(connection.Owner(), 2));
+        return;
     }
 
     case 5: {
         login::ResetLoginMessage(connection);
         static_cast<void>(login::detail::PlaySe(connection.Owner(), 56, 320, 240));
-        const std::int32_t result = DrawCapability4Base();
+        DrawCapability4Base();
         connection.Owner().WorldScene().sceneState = 6;
-        return result;
+        return;
     }
 
     case 6:
@@ -214,9 +214,9 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
     case 7: {
         login::detail::ResetCapability4Modal_464440(connection);
         static_cast<void>(login::detail::PlaySe(connection.Owner(), 56, 320, 240));
-        const std::int32_t result = DrawCapability4Base();
+        DrawCapability4Base();
         connection.Owner().WorldScene().sceneState = 8;
-        return result;
+        return;
     }
 
     case 8: {
@@ -236,12 +236,12 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
             connection.Owner().SavedLogin().selectedSlot;
         const std::int32_t physicalSlot =
             login::detail::ReadMappedSavedPhysicalSlot105C36C(connection.Owner(), selected);
-        static_cast<void>(login::detail::DeleteSavedAccountFiles_533860(connection.Owner(), physicalSlot));
+        login::detail::DeleteSavedAccountFiles_533860(connection.Owner(), physicalSlot);
         login::ResetLoginMessage(connection);
         static_cast<void>(login::detail::PlaySe(connection.Owner(), 56, 320, 240));
-        const std::int32_t result = DrawCapability4Base();
+        DrawCapability4Base();
         connection.Owner().WorldScene().sceneState = 10;
-        return result;
+        return;
     }
 
     case 10:
@@ -252,7 +252,6 @@ std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connectio
         return ProcessCapability4CommonTail(connection);
     }
 
-    return sampledState;
 }
 
 } // namespace cg::world

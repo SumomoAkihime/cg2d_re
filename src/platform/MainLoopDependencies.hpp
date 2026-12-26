@@ -21,7 +21,7 @@ namespace cg::platform {
 
 // 原 4576B0 的首个直接依赖；父初始化本体位于 ClientInitialization.cpp。
 // 原函数：0x0044B5A0。
-std::uint32_t ResetSystemLog_44B5A0(); // 打开失败返回 0，成功透传 fclose 的 W32。
+void ResetSystemLog_44B5A0();
 
 // 原 MainLoop 的直接依赖，不提供占位函数；每个后续实现仍须对照其完整原函数。
 // 原函数：0x004576B0。
@@ -35,7 +35,7 @@ void ShowModeChange_458A40(session::ClientSession& session);
 // 原函数：0x00457AB0。
 void KeepAlive_457AB0(network::CgConnection& connection);
 // 原函数：0x0052CD30。
-int UpdateAudioAndSkipMciClose_52CD30(session::ClientSession& session, std::int32_t value);
+void UpdateAudioAndSkipMciClose_52CD30(session::ClientSession& session, std::int32_t value);
 // 原函数：0x00507140。
 void UpdateQueuedTextAndGraphicHover_507140(session::ClientSession& session);
 // 原函数：0x00423640；后台仅推进偏移/幅度，不回拷共享像素。

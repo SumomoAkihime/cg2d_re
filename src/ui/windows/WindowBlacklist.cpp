@@ -228,13 +228,12 @@ WindowPrototype gWindowPrototypeBlacklist {0, 4, 38, 95, 251, 210, 0x80010101u, 
 // 窗口函数实现。
 
 // 原函数：0x004CC6A0。
-std::int32_t WindowBlacklist_ResetState(session::ClientSession& session)
+void WindowBlacklist_ResetState(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     business.valueCC31A4 = 5;
     business.valueD2E444 = 0;
     business.valueCB0604 = 0;
-    return 0;
 }
 
 // 原函数：0x004CCED0。

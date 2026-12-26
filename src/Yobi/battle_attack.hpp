@@ -32,7 +32,7 @@ void UpdateBattleAction20_408410(YobiAction* action); // B20H01：近距命中�
 // 原函数：0x00408750。
 std::int32_t UpdateBattleAction21_408750(YobiAction* action); // B22L01：两次Y-X取样，距20以内转phase22，移动后返回播放结果。
 // 原函数：0x004087C0。
-std::int32_t UpdateBattleAction22_4087C0(YobiAction* action); // B22H01：回旋命中保独立HP/低BYTE与取样、3/7帧延迟及真实返回。
+void UpdateBattleAction22_4087C0(YobiAction* action); // B22H01：回旋命中保独立HP/低BYTE与取样、3/7帧延迟。
 // 原函数：0x004090F0。
 std::int32_t UpdateBattleAction23_4090F0(YobiAction* action); // B22L01：固定caster/父载荷与266列表，标死后仍移动/播放并返回其结果。
 // 原函数：0x00409380。

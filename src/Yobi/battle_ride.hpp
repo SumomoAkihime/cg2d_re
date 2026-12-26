@@ -20,6 +20,6 @@ std::int32_t UpdateBattleAction229_416020(YobiAction* action); // 旧FF0决定�
 // 原函数：0x004160A0。
 void UpdateBattleAction230_4160A0(YobiAction* action); // 三段重取效果坐标，flags按S32转F32。
 // 原函数：0x00416150。
-std::int32_t UpdateBattleAction231_416150(YobiAction* action); // 未舍入减速、两个独立尾迹条件，返回旧FF0。
+void UpdateBattleAction231_416150(YobiAction* action); // 未舍入减速、两个独立尾迹条件，按旧FF0推进计数。
 
 } // namespace cg::yobi::detail

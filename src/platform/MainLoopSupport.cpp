@@ -52,21 +52,19 @@ static std::uint32_t RandomSymmetricW32(const std::uint32_t amplitudeBits)
 }
 
 // 原函数：0x0044B5A0。
-std::uint32_t ResetSystemLog_44B5A0()
+void ResetSystemLog_44B5A0()
 {
     std::FILE* const file = _wfopen(L"systemlog.txt", L"w");
-    if (file == nullptr) {
-        return 0;
+    if (file != nullptr) {
+        std::fclose(file);
     }
-    return static_cast<std::uint32_t>(std::fclose(file));
 }
 
 // 原 0x52CD30：先调用 0x52CCA0，再将 0x103DE80 置 1；不读取实参。
-int UpdateAudioAndSkipMciClose_52CD30(session::ClientSession& session, std::int32_t)
+void UpdateAudioAndSkipMciClose_52CD30(session::ClientSession& session, std::int32_t)
 {
     cg::audio::UpdateAudioPlayback_52CCA0(session);
     cg::audio::gSkipMciDeviceClose_103DE80 = 1;
-    return 1;
 }
 
 std::uint64_t ReadTickCount64() noexcept
@@ -96,11 +94,10 @@ void KeepAlive_457AB0(network::CgConnection& connection)
 }
 
 // 原函数：0x0053B4BF。
-std::uint32_t SeedRandom_53B4BF(std::uint32_t seed)
+void SeedRandom_53B4BF(std::uint32_t seed)
 {
     const std::lock_guard lock(SharedRandomMutex());
     SharedRandomEngine().seed(seed);
-    return seed;
 }
 
 // 原函数：0x0053B4C9。

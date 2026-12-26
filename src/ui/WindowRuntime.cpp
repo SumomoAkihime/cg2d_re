@@ -165,7 +165,7 @@ static void WindowItemSelector_SelectPage(session::ClientSession& session, Windo
 static void WindowItemSelector_UpdatePage(WindowInstance* callbackWindow, WindowItemSelectorState* state); // SFD01：原四页分发/业务钳制保持；两按钮按原顺序取样，共借descriptor[0]；已知上行由窗口回调返回1。
 
 // 原函数：0x004C6990。
-static std::int32_t WindowItemSelector_SelectPet(session::ClientSession& session, WindowItemSelectorState* state); // PSP01：同state mode按S8映射，回调返回的S32索引原序发布到selectedPet70并返回。
+static void WindowItemSelector_SelectPet(session::ClientSession& session, WindowItemSelectorState* state); // PSP01：同state mode按S8映射，将查得的S32索引写入selectedPet70。
 
 // 原函数：0x004C69B0。
 static void WindowItemSelector_RefreshPetHeader(session::ClientSession& session, WindowItemSelectorState* state); // PSP01：同宠物previous/updated BYTE及名字/负重原序保持；首次测宽先字体后文本，负重先文本后字体。
@@ -225,7 +225,7 @@ static void WindowRuntime_AdvanceMousePhase(session::ClientSession& session); //
 static std::int32_t WindowRuntime_IncrementNameMode(session::ClientSession& session); // 名称模式S16递增，保存标量后持久化。
 
 // 原函数：0x004C9240。
-static std::int32_t WindowRuntime_ResetSettings(session::ClientSession& session); // 原型默认坐标和设置默认值，不清窗口实例。 // CWP01：见聊天几何生产完整合同。
+static void WindowRuntime_ResetSettings(session::ClientSession& session); // 原型默认坐标和设置默认值，不清窗口实例。 // CWP01：见聊天几何生产完整合同。
 
 // 原函数：0x004C93A0。
 static std::int32_t WindowRuntime_HasChangedDefaultPositions(session::ClientSession& session); // 文件三处x与固定原型比较，首差异返回1。
@@ -240,10 +240,10 @@ static std::int32_t WindowRuntime_ApplySettings(session::ClientSession& session,
 static std::int32_t WindowRuntime_LoadSettings(session::ClientSession& session); // WinSaveDate完整加载/默认回退，保留双打开与返回差别。
 
 // 原函数：0x004C92B0。
-static std::int32_t WindowRuntime_ClearSavedSettings(session::ClientSession& session); // 仅清521CH设置文件区。
+static void WindowRuntime_ClearSavedSettings(session::ClientSession& session); // 仅清521CH设置文件区。
 
 // 原函数：0x004C92D0。
-static std::uint32_t WindowRuntime_CaptureSettings(session::ClientSession& session); // 原序捕获窗口设置，返回窗口33的marker快照。
+static void WindowRuntime_CaptureSettings(session::ClientSession& session); // 按原序捕获窗口设置和窗口33的marker。
 
 // 原函数：0x00472200。
 static void WindowRuntime_ClearSavedWindowMarkers(session::ClientSession& session); // 仅清71个marker50，不释放窗口。
@@ -285,10 +285,10 @@ static void WindowRuntime_ProcessShortcuts(session::ClientSession& session); // 
 static void WindowRuntime_OpenNormalScene(session::ClientSession& session); // 普通场景完整重开，保持626C14与22/23门禁。
 
 // 原函数：0x004923D0。
-static std::int32_t WindowRuntime_ResetAlbumState(session::ClientSession& session); // 三个UI数值依序写5/0/0。
+static void WindowRuntime_ResetAlbumState(session::ClientSession& session); // 三个UI数值依序写5/0/0。
 
 // 原函数：0x004742B0。
-static std::int32_t WindowScroll_ResetPosition(session::ClientSession& session); // 只清CF4E50/54。
+static void WindowScroll_ResetPosition(session::ClientSession& session); // 只清CF4E50/54。
 
 // 原函数：0x00470600。
 static void WindowRuntime_InitializeLogin(session::ClientSession& session); // 每次登录的完整UI/邮件/profile初始化；不清全部窗口指针。
@@ -854,14 +854,13 @@ std::int32_t WindowItem_ResetItemDrag(session::ClientSession& session)
 }
 
 // 原函数：0x004FB920。
-std::int32_t WindowItem_CancelMatchingItemDrag(session::ClientSession& session, const std::int32_t index)
+void WindowItem_CancelMatchingItemDrag(session::ClientSession& session, const std::int32_t index)
 {
     auto& interaction = session.UiFrame().native.interaction;
     const std::int32_t previous = interaction.dragItemIndex;
     if (previous >= 0 && previous == index) {
-        return WindowItem_ResetItemDrag(session);
+        static_cast<void>(WindowItem_ResetItemDrag(session));
     }
-    return previous;
 }
 
 // IDE01：原21条；原signed三区间及S32 1/2/3/0保持，正确正文保，四CALL/全部消费者与运行待。
@@ -1029,7 +1028,7 @@ static std::int32_t WindowPet_DrawTooltip(
     const auto originY = std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y - 24));
     world::PetRuntimeRecord& pet = (*session.WorldScene().petRecords)[index];
     if (pet.used != 0) {
-        static_cast<void>(render::ClearTextQueueTail_456D50(textLayer));
+        render::ClearTextQueueTail_456D50(textLayer);
         static_cast<void>(render::DrawText_456780(
             0, 0, textLayer, 12, 0, L"", 0, 0));
         const auto drawText = [&](const std::wstring_view text, const std::int32_t dx,
@@ -1179,11 +1178,11 @@ static void WindowPetDrag_Handle(
 }
 
 // 原函数：0x0048C130。
-std::int32_t WindowPetDrag_Start(session::ClientSession& session, const std::int32_t sourceIndex, const std::int32_t mode)
+void WindowPetDrag_Start(session::ClientSession& session, const std::int32_t sourceIndex, const std::int32_t mode)
 {
     auto& interaction = session.UiFrame().native.interaction;
     interaction.petDragMode = mode;
-    return WindowDrag_Start(session, 3, sourceIndex, WindowPetDrag_Handle);
+    static_cast<void>(WindowDrag_Start(session, 3, sourceIndex, WindowPetDrag_Handle));
 }
 
 // IDE01：原189条；动作及两点击BYTE/三descriptor持址明确，两fresh分类/取消后绘制保持，完整owner及运行待。
@@ -1505,7 +1504,7 @@ std::int32_t WindowRuntime_ButtonClose(WindowInstance& callbackWindow, const Ele
 }
 
 // 原0x004FBA30：UTF-16色码分段与即时测宽；正文使用动态宽字符串。
-std::int32_t WindowItem_SplitTooltipLines(
+void WindowItem_SplitTooltipLines(
     session::ClientSession& session,
     std::int32_t x, const std::int32_t y, const std::uint8_t renderMode,
     const std::int32_t fontType, std::int8_t color, std::wstring_view text,
@@ -1538,12 +1537,12 @@ std::int32_t WindowItem_SplitTooltipLines(
             color = static_cast<std::int8_t>(digit);
         }
     }
-    return render::DrawText_456780(
+    static_cast<void>(render::DrawText_456780(
         std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x)),
         std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y)),
         renderMode, static_cast<std::int8_t>(render::ResolveFontId(fontType)),
         std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(interaction.tooltipColor)),
-        text, value7, marker);
+        text, value7, marker));
 }
 
 // TDR01：原48B810完整108条；层5清尾/题目/逐行颜色/可选footer后背景入队，原坐标截断及真实返回保持。
@@ -1560,7 +1559,7 @@ static std::int32_t WindowItem_DrawTooltipLines(
     const std::uint32_t color = 0xFFFFFFFFu;
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    static_cast<void>(render::ClearTextQueueTail_456D50(5));
+    render::ClearTextQueueTail_456D50(5);
     static_cast<void>(render::DrawText_456780(
         0, 0, 5, 1, 0, L"", 0, 0));
     if (title != nullptr) {
@@ -1581,10 +1580,10 @@ static std::int32_t WindowItem_DrawTooltipLines(
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y));
             const std::int32_t shortX =
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x));
-            static_cast<void>(WindowItem_SplitTooltipLines(
+            WindowItem_SplitTooltipLines(
                 session,
                 shortX + 10, shortY + lineY + 22, 5, 12,
-                static_cast<std::int8_t>(interaction.tooltipColor), contents, 0, 0));
+                static_cast<std::int8_t>(interaction.tooltipColor), contents, 0, 0);
         }
         lineY += 13;
     }
@@ -1808,7 +1807,7 @@ static void WindowItemSelector_SelectPage(session::ClientSession& session, Windo
 {
     auto& inventory = session.UiFrame().native.inventory;
     if (page == 1 && std::bit_cast<std::int8_t>(*state->mode68) > 0) {
-        static_cast<void>(WindowItemSelector_SelectPet(session, state));
+        WindowItemSelector_SelectPet(session, state);
         if (!world::IsValidPetIndex_51C410(state->selectedPet70)
             || (*session.WorldScene().petRecords)[state->selectedPet70].used == 0) {
             static_cast<void>(WindowItemSelector_SetMode(session, state, 0));
@@ -1902,7 +1901,7 @@ static void WindowItemSelector_UpdatePage(WindowInstance* callbackWindow, Window
     static constexpr std::int32_t kEquipmentToggleImages[] {98137, 98137, 98139, 98138};
     const std::int32_t page = state->value60;
     if (page > 0 && page <= 2 && std::bit_cast<std::int8_t>(*state->mode68) > 0) {
-        static_cast<void>(WindowItemSelector_SelectPet(*callbackWindow->ownerSession, state));
+        WindowItemSelector_SelectPet(*callbackWindow->ownerSession, state);
         if (!world::IsValidPetIndex_51C410(state->selectedPet70)
             || (*callbackWindow->ownerSession->WorldScene().petRecords)[state->selectedPet70].used == 0) {
             static_cast<void>(WindowItemSelector_SetMode(*callbackWindow->ownerSession, state, 0));
@@ -1911,7 +1910,7 @@ static void WindowItemSelector_UpdatePage(WindowInstance* callbackWindow, Window
     switch (state->value60) {
     case 1: {
         if (std::bit_cast<std::int8_t>(*state->mode68) > 0) {
-            static_cast<void>(WindowItemSelector_SelectPet(*callbackWindow->ownerSession, state));
+            WindowItemSelector_SelectPet(*callbackWindow->ownerSession, state);
         }
         auto* const panelElement = state->elements00[1].get();
         if (!panelElement) break;
@@ -1937,7 +1936,7 @@ static void WindowItemSelector_UpdatePage(WindowInstance* callbackWindow, Window
         }
         break;
     case 3: {
-        static_cast<void>(WindowItemSelector_SelectPet(*callbackWindow->ownerSession, state));
+        WindowItemSelector_SelectPet(*callbackWindow->ownerSession, state);
         if (!world::IsValidPetIndex_51C410(state->selectedPet70)
             || (*callbackWindow->ownerSession->WorldScene().petRecords)[state->selectedPet70].used == 0) {
             *state->mode68 = 0;
@@ -1985,13 +1984,12 @@ static void WindowItemSelector_UpdatePage(WindowInstance* callbackWindow, Window
     }
 }
 
-// PSP01：同state mode按S8映射，回调返回的S32索引原序发布到selectedPet70并返回。
+// PSP01：同state mode按S8映射，将查得的S32索引写入selectedPet70。
 // 原函数：0x004C6990。
-static std::int32_t WindowItemSelector_SelectPet(session::ClientSession& session, WindowItemSelectorState* const state)
+static void WindowItemSelector_SelectPet(session::ClientSession& session, WindowItemSelectorState* const state)
 {
     const std::int32_t index = WindowItemSelector_FindPetIndex(session, std::bit_cast<std::int8_t>(*state->mode68));
     state->selectedPet70 = index;
-    return index;
 }
 
 // PSP01：同宠物previous/updated BYTE及名字/负重原序保持；首次测宽先字体后文本，负重先文本后字体。
@@ -2642,9 +2640,9 @@ std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, co
     return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
 }
 
-// SPD01：原48B350完整65条；W32标题字段、四次鼠标CryptInt原序和八行描述/真实返回保持。
+// SPD01：原48B350完整65条；保留W32标题字段、四次鼠标CryptInt读取顺序及八行描述。
 // 原函数：0x0048B350。
-std::int32_t WindowItem_DrawDescriptionTooltip(session::ClientSession& session, const std::int32_t index, const std::int32_t page)
+void WindowItem_DrawDescriptionTooltip(session::ClientSession& session, const std::int32_t index, const std::int32_t page)
 {
     auto& interaction = session.UiFrame().native.interaction;
     auto& storage = session.UiFrame().native.storage;
@@ -2670,7 +2668,7 @@ std::int32_t WindowItem_DrawDescriptionTooltip(session::ClientSession& session, 
     const auto* const lines = record->description.data() + page * 8;
     const std::int16_t x = std::bit_cast<std::int16_t>(interaction.tooltipX);
     const std::int16_t y = std::bit_cast<std::int16_t>(interaction.tooltipY);
-    return WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0);
+    static_cast<void>(WindowItem_DrawTooltip(session, x, y, title.c_str(), titleColor, lines, 8, nullptr, 0, (flags & 0x100u) == 0));
 }
 
 // 原函数：0x0048B750。
@@ -2725,13 +2723,13 @@ static std::int32_t WindowRuntime_IncrementNameMode(session::ClientSession& sess
     platform::gShowMapPlayerNames = platform::gActorOverheadTextMode_5F974C == 1;
     platform::gShowMapNpcNames = platform::gActorOverheadTextMode_5F974C > 0;
     platform::gShowMapOtherNames = platform::gActorOverheadTextMode_5F974C > 0;
-    static_cast<void>(login::detail::CaptureClientPreferenceBytes_520590(session));
+    login::detail::CaptureClientPreferenceBytes_520590(session);
     return login::detail::SaveCurrentLoginRecord_520200(session);
 }
 
-// CWP01：原71项默认坐标/设置与返回保持，地址索引仅作原生寻址。
+// CWP01：保留原71项默认坐标和设置，地址索引仅作原生寻址。
 // 原函数：0x004C9240。
-static std::int32_t WindowRuntime_ResetSettings(session::ClientSession& session)
+static void WindowRuntime_ResetSettings(session::ClientSession& session)
 {
     auto& states = WindowRuntime_States(session);
     auto& settings = WindowRuntime_Settings(session);
@@ -2750,7 +2748,6 @@ static std::int32_t WindowRuntime_ResetSettings(session::ClientSession& session)
     states[WindowId_MiniMap].marker50 = 0;
     states[WindowId_Emote].marker50 = 0;
     settings.contactsPreviewMode = 0;
-    return 0;
 }
 
 // 原函数：0x004C93A0。
@@ -2842,7 +2839,7 @@ static std::int32_t WindowRuntime_ApplySettings(session::ClientSession& session,
 static std::int32_t WindowRuntime_LoadSettings(session::ClientSession& session)
 {
     auto& savedData = session.UiFrame().native.savedData;
-    static_cast<void>(WindowRuntime_ResetSettings(session));
+    WindowRuntime_ResetSettings(session);
     const auto& rolePath = session.UiFrame().native.savedSettingsPath;
     const wchar_t* path = rolePath.empty() ? L"data\\WinSaveDate" : rolePath.c_str();
     bool restoreCoordinates = !rolePath.empty();
@@ -2853,7 +2850,7 @@ static std::int32_t WindowRuntime_LoadSettings(session::ClientSession& session)
         stream = _wfopen(path, L"rb+");
     }
     if (stream == nullptr) {
-        static_cast<void>(WindowRuntime_ResetSettings(session));
+        WindowRuntime_ResetSettings(session);
         return 0;
     }
     // 原0x0053D435：同一MSVC描述符的创建／读写及权限。
@@ -2872,33 +2869,32 @@ static std::int32_t WindowRuntime_LoadSettings(session::ClientSession& session)
                 if (savedData.version != 0x13
                     || (!restoreCoordinates && WindowRuntime_HasChangedDefaultPositions(session) == 1)
                     || WindowRuntime_ApplySettings(session, restoreCoordinates) == 0) {
-                    static_cast<void>(WindowRuntime_ResetSettings(session));
+                    WindowRuntime_ResetSettings(session);
                 }
                 static_cast<void>(std::fclose(stream));
                 return 1;
             }
         }
     }
-    static_cast<void>(WindowRuntime_ResetSettings(session));
+    WindowRuntime_ResetSettings(session);
     static_cast<void>(std::fclose(stream));
     return 0;
 }
 
 // 原函数：0x004C92B0。
-static std::int32_t WindowRuntime_ClearSavedSettings(session::ClientSession& session)
+static void WindowRuntime_ClearSavedSettings(session::ClientSession& session)
 {
     auto& savedData = session.UiFrame().native.savedData;
     std::memset(&savedData, 0, sizeof(savedData));
-    return 0;
 }
 
 // 原函数：0x004C92D0。
-static std::uint32_t WindowRuntime_CaptureSettings(session::ClientSession& session)
+static void WindowRuntime_CaptureSettings(session::ClientSession& session)
 {
     auto& savedData = session.UiFrame().native.savedData;
     const auto& states = WindowRuntime_States(session);
     const auto& settings = WindowRuntime_Settings(session);
-    static_cast<void>(WindowRuntime_ClearSavedSettings(session));
+    WindowRuntime_ClearSavedSettings(session);
     savedData.version = 0x13;
     for (std::size_t index = 0; index < kSavedWindowCount; ++index) {
         const auto* const window = states[index].window;
@@ -2929,7 +2925,6 @@ static std::uint32_t WindowRuntime_CaptureSettings(session::ClientSession& sessi
     const std::int32_t valueD67B38 = settings.contactsPreviewMode;
     savedData.records[34].value08 = std::bit_cast<std::int32_t>(marker34);
     savedData.records[21].value08 = valueD67B38;
-    return marker33;
 }
 
 // 原函数：0x004C9130。
@@ -2947,7 +2942,7 @@ std::int32_t WindowRuntime_SaveSettings(session::ClientSession& session)
     std::FILE* const stream =
         _wfopen(path.c_str(), L"wb+");
     if (stream != nullptr) {
-        static_cast<void>(WindowRuntime_CaptureSettings(session));
+        WindowRuntime_CaptureSettings(session);
         static_cast<void>(static_cast<std::uint32_t>(std::fwrite(
             &savedData, 1, 0x521C, stream)));
         static_cast<void>(std::fclose(stream));
@@ -3153,7 +3148,7 @@ static void WindowRuntime_ToggleShortcutWindow(session::ClientSession& session, 
 static void WindowRuntime_PlayShortcutEmote(session::ClientSession& session, const std::int32_t action, const std::int32_t selected)
 {
     world::RequestPlayerEmote_4FA8E0(session, action);
-    static_cast<void>(WindowEmote_Select(session, selected));
+    WindowEmote_Select(session, selected);
     static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
 }
 
@@ -3574,31 +3569,29 @@ static void WindowRuntime_OpenNormalScene(session::ClientSession& session)
 }
 
 // 原函数：0x004705D0。
-std::int32_t WindowRuntime_Initialize(session::ClientSession& session)
+void WindowRuntime_Initialize(session::ClientSession& session)
 {
-    static_cast<void>(WindowChat_ResetState(session));
+    WindowChat_ResetState(session);
     static_cast<void>(WindowRuntime_LoadSettings(session));
     WindowRuntime_ClearSavedWindowMarkers(session);
-    return world::detail::LoadProfileCategoryFile_534910(session);
+    static_cast<void>(world::detail::LoadProfileCategoryFile_534910(session));
 }
 
 // 原函数：0x004923D0。
-static std::int32_t WindowRuntime_ResetAlbumState(session::ClientSession& session)
+static void WindowRuntime_ResetAlbumState(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     business.valueCF4A00 = 5;
     business.valueC8A95C = 0;
     business.valueCB2200 = 0;
-    return 0;
 }
 
 // 原函数：0x004742B0。
-static std::int32_t WindowScroll_ResetPosition(session::ClientSession& session)
+static void WindowScroll_ResetPosition(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     business.valuesCF4E50[0] = 0;
     business.valuesCF4E50[1] = 0;
-    return 0;
 }
 
 // 原函数：0x00470600。
@@ -3614,24 +3607,24 @@ static void WindowRuntime_InitializeLogin(session::ClientSession& session)
             accountKey, request.selectedLoginServerGroup, request.selectedServerIndex,
             character.registNumber, platform::gWindowWidth, platform::gWindowHeight);
     static_cast<void>(WindowRuntime_LoadSettings(session));
-    static_cast<void>(WindowRuntime_ResetAlbumState(session));
+    WindowRuntime_ResetAlbumState(session);
     WindowMessageBoard_ResetRecords(session);
-    static_cast<void>(WindowChat_ResetScrollRequests(session));
-    static_cast<void>(WindowMail_ResetComposeState(session));
-    static_cast<void>(WindowPetList_ResetSelection(session));
-    static_cast<void>(WindowScroll_ResetPosition(session));
+    WindowChat_ResetScrollRequests(session);
+    WindowMail_ResetComposeState(session);
+    WindowPetList_ResetSelection(session);
+    WindowScroll_ResetPosition(session);
     world::detail::ResetMiniMailSequenceAndSelection_4C9490(session);
     world::detail::ClearMiniMailAndProfiles_533910(session);
     static_cast<void>(world::detail::LoadProfileCategoryFile_534910(session));
     if (world::detail::LoadPlayerProfilesFile_5347F0(session) == 0) {
         world::detail::InitializeDefaultProfiles_533950(session);
     }
-    static_cast<void>(WindowMail_ResetSelectionState(session));
+    WindowMail_ResetSelectionState(session);
     states[WindowId_Contacts].marker50 = 0;
     states[WindowId_MailCompose].marker50 = 0;
     states[WindowId_PetMailCompose].marker50 = 0;
     states[WindowId_MailRead].marker50 = 0;
-    static_cast<void>(WindowBlacklist_ResetState(session));
+    WindowBlacklist_ResetState(session);
     WindowAdventureLog_InitializeDate(session);
     business.valueD67618 = 0;
     business.bankCurrentPage = 0; // G07：与原银行入口同一生命周期，金额组仍独立。
@@ -3807,7 +3800,7 @@ std::int32_t WindowRuntime_DrawLargeFrame(WindowInstance& callbackWindow, const 
     cg::yobi::DrawNineGrid_49BE00(
         245300, x, y, width, height, 223, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 
@@ -5115,7 +5108,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
     if (!windowGraphics.empty()) ApplyWindowStack(session, windowGraphics);
     WindowRuntime_ProcessShortcuts(session);
     if (!WindowRuntime_UsesTacticalHud(session))
-        static_cast<void>(input::ProcessPresetHotkeys_44B340(session));
+        input::ProcessPresetHotkeys_44B340(session);
     const std::int32_t phase = pointer.phase;
     pointer.currentWindowId = 0;
     if (phase == 1
@@ -5133,7 +5126,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
 }
 
 // 原函数：0x00504120。
-std::int32_t WindowRuntime_Render(session::ClientSession& session)
+void WindowRuntime_Render(session::ClientSession& session)
 {
     auto& inventory = session.UiFrame().native.inventory;
     auto& skillOperation = session.UiFrame().native.skillOperation;
@@ -5148,7 +5141,7 @@ std::int32_t WindowRuntime_Render(session::ClientSession& session)
         occupancy[7] = decreased;
         WindowSkill_SyncStates(session);
     }
-    return WindowRuntime_Update(session);
+    static_cast<void>(WindowRuntime_Update(session));
 }
 
 // WPL01：七类载荷创建/owner与动画现场源槽，见doc/cg2d_window_payload_creation_spec.md。
@@ -5826,7 +5819,7 @@ void WindowRuntime_DrawCurrent(WindowInstance& target)
         if (element->parentId) continue;
         WindowRuntime_DrawElement(*window, element->elementId, window->x, window->y, nullptr);
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     world::DrawChatRangeOverlay_476680(*target.ownerSession);
 }
 

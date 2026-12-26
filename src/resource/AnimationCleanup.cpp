@@ -177,12 +177,12 @@ static void CloseAnimationFiles()
 }
 
 // 原函数：0x0045BEF0。
-// BLM01：关闭32动画槽和共享坐标文件，再按原活动槽清理并返回真实末值。
-std::int32_t AnimeUnload_45BEF0()
+// BLM01：关闭32动画槽和共享坐标文件，再按原活动槽清理。
+void AnimeUnload_45BEF0()
 {
     CloseAnimationFiles();
     CloseCoordinateFiles();
-    return ReleaseAllAnimationSlotResources_45B630();
+    static_cast<void>(ReleaseAllAnimationSlotResources_45B630());
 }
 
 // ACL01：原45BF20；BLM01标志槽扩为32，MC01-B已批清文件 owner差异保持。

@@ -372,7 +372,7 @@ void SortAndMergeMapDrawCache_46C2F0()
 }
 
 // 原函数：0x0046C1C0。
-std::int32_t QueueMergedMapDrawCache_46C1C0()
+void QueueMergedMapDrawCache_46C1C0()
 {
     std::int32_t count = gMapDrawMergedCount9EE914;
     std::int32_t index = 0;
@@ -391,7 +391,6 @@ std::int32_t QueueMergedMapDrawCache_46C1C0()
             ++primary;
         } while (index < count);
     }
-    return count;
 }
 
 } // namespace cg::world::detail

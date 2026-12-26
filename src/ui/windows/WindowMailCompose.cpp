@@ -30,7 +30,7 @@ static std::int32_t WindowMailCompose_Update(WindowInstance& callbackWindow, std
 static std::int32_t WindowMailCompose_HandleRecipients(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 宠物邮件切换、单发/群发完整六路径。
 
 // 原函数：0x004A6160。
-static std::uint8_t WindowMailCompose_RefreshRecipients(WindowInstance* callbackWindow); // 收件人/宠物按钮显隐及输入位置刷新，透传476570低W8。
+static void WindowMailCompose_RefreshRecipients(WindowInstance* callbackWindow); // 刷新收件人、宠物按钮显隐及输入位置。
 
 // 原函数：0x004A53F0。
 static std::int32_t WindowMailCompose_Update(WindowInstance& callbackWindow, std::int32_t value);
@@ -165,7 +165,7 @@ static std::int32_t WindowMailCompose_Update(WindowInstance& callbackWindow, con
         }
         business.choicesCC4CA0.value00 = 0;
     }
-    static_cast<void>(WindowMailCompose_RefreshRecipients(&callbackWindow));
+    WindowMailCompose_RefreshRecipients(&callbackWindow);
     WindowInstance* const groupWindow = WindowRuntime_States(*callbackWindow.ownerSession)[WindowId_GroupSelect].window;
     if (groupWindow != nullptr && business.prefixD2F0B8.value10 != 1) {
         groupWindow->state |= 0x8000u;
@@ -367,7 +367,7 @@ static std::int32_t WindowMailCompose_HandleRecipients(WindowInstance& callbackW
                 combined = std::to_wstring(key) + L"|" + escapedName + L"|" + escapedText;
                 packet = input::EscapeTextAndNotify(combined, 1024);
                 static_cast<void>(callbackWindow.ownerSession->Connection().SendMiniMail(packet, 0));
-                static_cast<void>(world::detail::FormatMailTimestamp_534520(*callbackWindow.ownerSession, timestamp));
+                world::detail::FormatMailTimestamp_534520(*callbackWindow.ownerSession, timestamp);
                 const std::int32_t currentContact = business.prefixD2F0B8.value04;
                 world::detail::PrependMiniMailMessage_5343C0(*callbackWindow.ownerSession, currentContact, 1, timestamp, storedText);
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 78, 320));
@@ -426,10 +426,10 @@ static std::int32_t WindowMailCompose_HandleRecipients(WindowInstance& callbackW
 }
 
 // 原函数：0x004A6160。
-static std::uint8_t WindowMailCompose_RefreshRecipients(WindowInstance* callbackWindow)
+static void WindowMailCompose_RefreshRecipients(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     const std::int32_t mode = business.prefixD2F0B8.value10;
@@ -475,7 +475,7 @@ static std::uint8_t WindowMailCompose_RefreshRecipients(WindowInstance* callback
     const WindowInstance* const window = currentWindow;
     const std::int32_t y = window->y;
     const std::int32_t x = window->x;
-    return WindowInput_ActivateElement(*currentWindow->ownerSession, &inputs.mailPrototype, x, y, 2);
+    static_cast<void>(WindowInput_ActivateElement(*currentWindow->ownerSession, &inputs.mailPrototype, x, y, 2));
 }
 
 } // namespace detail

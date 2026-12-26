@@ -77,7 +77,7 @@ void ProcessModeScene_45C5A0(network::CgConnection& connection)
     if (result == 2) {
         static_cast<void>(detail::PlaySe(connection.Owner(), 54, 320, 240));
         static_cast<void>(::PostMessageW(
-            reinterpret_cast<HWND>(platform::gLegacyWindow), 0x10, 0, 0));
+            platform::gLegacyWindow, 0x10, 0, 0));
     } else if (result < 0) {
         connection.Owner().WorldScene().sceneState = 100;
         sceneUi.loginModeMessage = L"请输入ＩＤ和ＰＡＳＳＷＯＲＤ" /* 原55C59C「請輸入ＩＤ和ＰＡＳＳＷＯＲＤ」；28B正文，字面量隐式追加NUL。 */;

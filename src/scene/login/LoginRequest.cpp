@@ -80,7 +80,7 @@ std::int32_t CharacterNameExists_51B140(network::CgConnection& connection, const
 }
 
 // 原函数：0x00508AF0。
-std::uint32_t StartLoginRequest(network::CgConnection& connection)
+void StartLoginRequest(network::CgConnection& connection)
 {
     auto& request = connection.LoginRequests();
     const std::int16_t selected = request.selectedCharacterIndex;
@@ -99,9 +99,7 @@ std::uint32_t StartLoginRequest(network::CgConnection& connection)
     m_log_iw(L"CHAR LOGIN QUEUE RESULT=%d POLLING=%u\n", static_cast<std::int32_t>(queued),
         static_cast<unsigned int>(connection.IoEnabled()));
     request.status = 1;
-    const std::uint64_t tick = platform::ReadTickCount64();
-    request.startTick = tick;
-    return static_cast<std::uint32_t>(tick);
+    request.startTick = platform::ReadTickCount64();
 }
 
 // 原函数：0x00508B50。
@@ -170,16 +168,14 @@ void HandleLoginResponse_508BC0(cg::network::CgConnection& networkConnection,
 namespace cg::login::detail {
 
 // 原 sub_508C40@[0x508C40,0x508C81)：登出请求启动。
-std::uint32_t BeginLogoutRequest_508C40(cg::network::CgConnection& connection)
+void BeginLogoutRequest_508C40(cg::network::CgConnection& connection)
 {
     auto& request = connection.LoginRequests();
     const auto networkSession = connection.CaptureSession();
     request.logoutReplyCode = 0;
     static_cast<void>(connection.SendLogoutRequest());
     request.status = 1;
-    const std::uint64_t tick = platform::ReadTickCount64();
-    request.startTick = tick;
-    return static_cast<std::uint32_t>(tick);
+    request.startTick = platform::ReadTickCount64();
 }
 
 // 原 sub_508C90@[0x508C90,0x508CF0)：登出回复及超时轮询。
@@ -207,7 +203,7 @@ std::int32_t PollLogoutReply_508C90(cg::network::CgConnection& connection)
 }
 
 // 原函数：0x00508CF0。
-std::int32_t HandleLogoutReply_508CF0(cg::network::CgConnection& connection, const char* const result, const char*)
+void HandleLogoutReply_508CF0(cg::network::CgConnection& connection, const char* const result, const char*)
 {
     auto& request = connection.LoginRequests();
     const bool waitingForReply = request.status == 1;
@@ -215,13 +211,13 @@ std::int32_t HandleLogoutReply_508CF0(cg::network::CgConnection& connection, con
         request.status = 2;
     }
 
-    // 原两路均按 result、常量逐字节读取；不匹配返回原无符号比较的 -1/1。
+    // 原两路均按 result、常量逐字节读取，不匹配即结束。
     std::size_t index = 0;
     for (;;) {
         const auto received = static_cast<unsigned char>(result[index]);
         const auto expected = static_cast<unsigned char>(kSuccessfulResult[index]);
         if (received != expected) {
-            return received < expected ? -1 : 1;
+            return;
         }
         if (received == 0) {
             break;
@@ -230,7 +226,7 @@ std::int32_t HandleLogoutReply_508CF0(cg::network::CgConnection& connection, con
     }
     if (waitingForReply) {
         request.logoutReplyCode = 1;
-        return 0;
+        return;
     }
 
     request.status = 2;
@@ -239,7 +235,7 @@ std::int32_t HandleLogoutReply_508CF0(cg::network::CgConnection& connection, con
     // 现由整数赋值统一载荷发布：一次RNG，保留目标token与reserved。
     connection.Owner().WorldScene().map.crypt->sceneTransitionValue = std::int32_t{0};
     static_cast<void>(world::SetPendingSceneType(connection.Owner(), 7));
-    return audio::PlaySe_52C450(connection.Owner(), 60, 320);
+    static_cast<void>(audio::PlaySe_52C450(connection.Owner(), 60, 320));
 }
 
 } // namespace cg::login::detail

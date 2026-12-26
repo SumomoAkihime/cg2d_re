@@ -49,21 +49,21 @@ extern std::int32_t gVersionPatch;    // 原 0x9A7F60。
 // 原函数：0x00465A80。
 // int ReadSetupIni();                       // 原 0x465A80。
 // 原函数：0x004659F0。
-int ParseClientVersion();                 // 原 0x4659F0。
+void ParseClientVersion();                // 原 0x4659F0。
 // 原函数：0x00465A20。
-std::uint32_t CaptureDesktopColor();      // 原 0x465A20。
+void CaptureDesktopColor();      // 原 0x465A20。
 // 原函数：0x00465A30。
-int SetWindowedDesktopColor();            // 原 0x465A30。
+void SetWindowedDesktopColor();           // 原 0x465A30。
 // 原函数：0x00532E70。
 int CreateSaveDirectories();              // 原 0x532E70；实际运行会改变 CWD/创建目录。
 // 原函数：0x004669F0。
-int InitializeWindow(session::ClientSession& session); // 原 WndInit@0x4669F0；保留末次 UpdateWindow 的 EAX。
+void InitializeWindow(session::ClientSession& session); // 原 WndInit@0x4669F0。
 // 原函数：0x00466D50。
 int PumpWindowMessages();                 // 原 0x466D50，WM_QUIT 返回 0，否则 1。
 
 // 原入口所用初始化与主循环接口已有本体；完整客户端仍受其他待决依赖及链接验收限制。
 // 原函数：0x00465F00。
-int ParseCommandOptions(network::CgConnection& connection); // 原 0x465F00；SGC01 地址改由配置加载，入口忽略返回值。
+void ParseCommandOptions(network::CgConnection& connection); // 原 0x465F00；SGC01 地址改由配置加载。
 [[nodiscard]] bool ConsumeClientAutomationPipeName(std::wstring& name);
 // 原函数：0x00457020。
 int MainLoop(session::ClientSession& session, std::wstring_view automationPipeName = {}); // 原 0x457020；正常出口的 EAX 为 0。

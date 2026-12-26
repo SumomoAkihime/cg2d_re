@@ -105,7 +105,7 @@ void ShowModeChange_458A40(session::ClientSession& session)
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}),
         74, 54);
     render::SortTextures_520790();
-    static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+    render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
     render::gRenderQueueMode103CF10 = 0;
     render::DrawAllQueued_520DD0(session);
     render::gRenderQueueMode103CF10 = 1;
@@ -126,7 +126,7 @@ static void AdvanceSessionFrame(session::ClientSession& session, const bool capt
     render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
     render::ResetGraphicCache_456D30();
-    static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
+    world::ResetMapDrawCacheCounts_46BD40();
     if (connection.Active()) {
         const auto disconnect = connection.DisconnectState();
         if (disconnect == 1) {
@@ -268,7 +268,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
     auto& host = cg::session::GetClientHost();
     if (InitializeClient_4576B0(initialSession) == 0) {
         if (host.SessionCount() != 0) {
-            static_cast<void>(ShutdownClient_457A40());
+            ShutdownClient_457A40();
         }
         return 0;
     }
@@ -290,7 +290,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
     const auto shutdown = [&automation] {
         ShutdownGamepadInput();
         automation.Stop();
-        static_cast<void>(ShutdownClient_457A40());
+        ShutdownClient_457A40();
     };
     LiveResolution resolution;
     for (;;) {
@@ -321,7 +321,7 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
         }
         if (!ProcessSessionWindowCommands()) {
             shutdown();
-            DestroyWindow(reinterpret_cast<HWND>(gLegacyWindow));
+            DestroyWindow(gLegacyWindow);
             return 0;
         }
         host.TacticalControl().Refresh(host, gWindowActiveState != 0, ReadTickCount64());

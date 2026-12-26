@@ -1,14 +1,17 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../controls/TextInputControl.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/NameColors.hpp"
 
+#include <algorithm>
+#include <string_view>
+
 namespace cg::ui {
 
-static constexpr std::int32_t kTitleVisibleRows = 6;
-static constexpr std::int32_t kTitleMaxOffset = world::kPlayerTitleCapacity - kTitleVisibleRows;
+static constexpr std::int32_t kTitleVisibleRows = PlayerTitleListState::visibleRows;
 
 // 固定元素ID；创建与业务查找使用同一枚举，0保留给自动分配。
 enum class WindowPlayerTitlesElementId : ElementId {
@@ -49,6 +52,9 @@ enum class WindowPlayerTitlesElementId : ElementId {
     Element35 = 35,
     HandleButtons_36 = 36,
     HandleSideArea = 37,
+    SearchInput = 38,
+    SearchLabel = 39,
+    SearchBackground = 40,
 };
 
 namespace detail {
@@ -137,23 +143,28 @@ static std::uint32_t gWindowMouseFlagsD676F0 = 0; // 原全局：0x00D676F0。
 
 static std::uint32_t gWindowMouseFlagsD6772C = 0; // 原全局：0x00D6772C。
 
-static WindowElementPrototype gWindowElements560F50[37] { // 原全局：0x00560F50。
+static WindowTextPrototype gTitleSearchLabel {{0x7F, 12, 0, 0}, L"搜索"};
+
+static WindowElementPrototype gWindowElements560F50[] { // 原全局：0x00560F50。
+    {WindowElementType_Input, 54, 84, 185, 16, 1, {}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SearchInput)},
+    {WindowElementType_Text, 27, 86, 0, 0, 1, {.text = &gTitleSearchLabel}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SearchLabel)},
+    {WindowElementType_Graphic, 23, 84, 0, 0, 1, {.graphic = &gWindowGraphic560E78}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SearchBackground)},
     {WindowElementType_Input, 105, 31, 144, 12, 1, {.unusedValue = 0}, &WindowPlayerTitles_EditDraft, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::EditDraft)},
-    {WindowElementType_Graphic, 239, 104, 0, 14, 1, {.graphic = &gWindowGraphic560ED8}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element2)},
-    {WindowElementType_MouseArea, 239, 104, 11, 72, 1, {.mouseFlags = &gWindowMouseFlagsD676F0}, &WindowPlayerTitles_DragScroll, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::DragScroll)},
-    {WindowElementType_Graphic, 239, 93, 11, 11, 1, {.graphic = &gWindowGraphic560EF0}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons)},
-    {WindowElementType_Graphic, 239, 175, 11, 11, 1, {.graphic = &gWindowGraphic560F08}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_5)},
+    {WindowElementType_Graphic, 239, 116, 0, 14, 1, {.graphic = &gWindowGraphic560ED8}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element2)},
+    {WindowElementType_MouseArea, 239, 116, 11, 72, 1, {.mouseFlags = &gWindowMouseFlagsD676F0}, &WindowPlayerTitles_DragScroll, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::DragScroll)},
+    {WindowElementType_Graphic, 239, 105, 11, 11, 1, {.graphic = &gWindowGraphic560EF0}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons)},
+    {WindowElementType_Graphic, 239, 187, 11, 11, 1, {.graphic = &gWindowGraphic560F08}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_5)},
     {WindowElementType_EventArea, 0, 0, 315, 261, 1, {.unusedValue = 0}, &WindowPlayerTitles_Scroll, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Scroll)},
     {WindowElementType_Text, 70, 10, 0, 0, 1, {.text = &gWindowText560F38}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element7)},
     {WindowElementType_Text, 272, 11, 0, 0, 1, {.text = &gWindowText560F40}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element8)},
     {WindowElementType_Text, 105, 31, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element9)},
     {WindowElementType_Text, 105, 64, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element10)},
-    {WindowElementType_Text, 25, 94, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element11)},
-    {WindowElementType_Text, 25, 110, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element12)},
-    {WindowElementType_Text, 25, 126, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element13)},
-    {WindowElementType_Text, 25, 142, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element14)},
-    {WindowElementType_Text, 25, 158, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element15)},
-    {WindowElementType_Text, 25, 174, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element16)},
+    {WindowElementType_Text, 25, 106, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element11)},
+    {WindowElementType_Text, 25, 122, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element12)},
+    {WindowElementType_Text, 25, 138, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element13)},
+    {WindowElementType_Text, 25, 154, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element14)},
+    {WindowElementType_Text, 25, 170, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element15)},
+    {WindowElementType_Text, 25, 186, 0, 0, 1, {.text = &gWindowText560F48}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element16)},
     {WindowElementType_Graphic, 296, 8, 12, 12, 1, {.graphic = &gWindowGraphic560DA0}, &WindowRuntime_ButtonClose, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::ButtonClose)},
     {WindowElementType_Graphic, 151, 230, 38, 25, 1, {.graphic = &gWindowGraphic560DB8}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_18)},
     {WindowElementType_Graphic, 204, 231, 38, 25, 1, {.graphic = &gWindowGraphic560DD0}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_19)},
@@ -161,15 +172,15 @@ static WindowElementPrototype gWindowElements560F50[37] { // 原全局：0x00560
     {WindowElementType_Graphic, 94, 230, 38, 25, 1, {.graphic = &gWindowGraphic560F20}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_21)},
     {WindowElementType_Graphic, 260, 27, 49, 17, 1, {.graphic = &gWindowGraphic560E00}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_22)},
     {WindowElementType_Graphic, 260, 61, 49, 17, 1, {.graphic = &gWindowGraphic560E18}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_23)},
-    {WindowElementType_Graphic, 260, 175, 49, 17, 1, {.graphic = &gWindowGraphic560E30}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_24)},
+    {WindowElementType_Graphic, 260, 187, 49, 17, 1, {.graphic = &gWindowGraphic560E30}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_24)},
     {WindowElementType_Graphic, 220, 203, 18, 18, 1, {.graphic = &gWindowGraphic560E48}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_25)},
     {WindowElementType_Graphic, 199, 203, 18, 18, 1, {.graphic = &gWindowGraphic560E60}, &WindowPlayerTitles_HandleButtons, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_26)},
-    {WindowElementType_Graphic, 23, 92, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle)},
-    {WindowElementType_Graphic, 23, 108, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_28)},
-    {WindowElementType_Graphic, 23, 124, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_29)},
-    {WindowElementType_Graphic, 23, 140, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_30)},
-    {WindowElementType_Graphic, 23, 156, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_31)},
-    {WindowElementType_Graphic, 23, 172, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_32)},
+    {WindowElementType_Graphic, 23, 104, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle)},
+    {WindowElementType_Graphic, 23, 120, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_28)},
+    {WindowElementType_Graphic, 23, 136, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_29)},
+    {WindowElementType_Graphic, 23, 152, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_30)},
+    {WindowElementType_Graphic, 23, 168, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_31)},
+    {WindowElementType_Graphic, 23, 184, 216, 16, 1, {.graphic = &gWindowGraphic560E78}, &WindowPlayerTitles_SelectTitle, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle_32)},
     {WindowElementType_Graphic, 15, 28, 0, 0, 1, {.graphic = &gWindowGraphic560E90}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element33)},
     {WindowElementType_Graphic, 0, 0, 0, 0, 1, {.graphic = &gWindowGraphic560EA8}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element34)},
     {WindowElementType_Graphic, 12, 27, 0, 0, 1, {.graphic = &gWindowGraphic560EC0}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPlayerTitlesElementId::Element35)},
@@ -178,7 +189,7 @@ static WindowElementPrototype gWindowElements560F50[37] { // 原全局：0x00560
 };
 
 // 原型：窗口9；原全局：0x0054E3C0。
-WindowPrototype gWindowPrototypePlayerTitles {0, 4, 15, 97, 315, 261, 0x80000080u, 37, gWindowElements560F50, &WindowPlayerTitles_Update, &WindowRuntime_DrawDefault, &WindowPlayerTitles_Release}; // 9: 54E3C0
+WindowPrototype gWindowPrototypePlayerTitles {0, 4, 15, 97, 315, 261, 0x80000080u, static_cast<int>(std::size(gWindowElements560F50)), gWindowElements560F50, &WindowPlayerTitles_Update, &WindowRuntime_DrawDefault, &WindowPlayerTitles_Release}; // 9: 54E3C0
 
 // 窗口函数实现。
 
@@ -224,14 +235,15 @@ static std::int32_t WindowPlayerTitles_SelectTitle(WindowInstance& callbackWindo
 {
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
-    const std::int32_t index = static_cast<std::int32_t>(elementId) - 1; // 原生业务索引，独立于元素排序。
+    const auto row = elementId - static_cast<ElementId>(WindowPlayerTitlesElementId::SelectTitle);
+    const auto id = uiFrame.native.playerTitleList.visibleIds[row];
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto* const graphicElement = currentWindow->FindElementById(elementId);
     if (graphicElement) {
         auto* const graphic = graphicElement->data.graphic;
         std::int32_t consumed = 0;
-        if ((state & MouseFlag_Hover) != 0) {
+        if (id >= 0 && (state & MouseFlag_Hover) != 0) {
             graphic->imageNo = 0x3B59E;
             uiFrame.hoverText = L"设定此称号。" /* 原常量参考：0x005863D8。 */;
             consumed = 1;
@@ -243,22 +255,27 @@ static std::int32_t WindowPlayerTitles_SelectTitle(WindowInstance& callbackWindo
         }
     }
     const std::int32_t mode = business.valuesCF4E50[0];
-    if (mode == 0 || mode == 1) {
-        const std::int32_t id = callbackWindow.ownerSession->WorldScene().sortedPlayerTitles[business.valuesCF4E50[1] + index - 26].id;
-        // 删除模式直接查原表，只有普通选择先拒绝负id。
-        if (mode == 1 || id >= 0) {
-            const std::int32_t originalIndex = world::FindTitleIndexById(*callbackWindow.ownerSession, id);
-            if (originalIndex >= 0) {
-                if (mode == 1) {
-                    static_cast<void>(callbackWindow.ownerSession->Connection().DeletePlayerTitleRequest(originalIndex));
-                } else {
-                    static_cast<void>(callbackWindow.ownerSession->Connection().SelectPlayerTitleRequest(originalIndex));
-                }
-                static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
+    if (id >= 0 && (mode == 0 || mode == 1)) {
+        const std::int32_t originalIndex = world::FindTitleIndexById(*callbackWindow.ownerSession, id);
+        if (originalIndex >= 0) {
+            if (mode == 1) {
+                static_cast<void>(callbackWindow.ownerSession->Connection().DeletePlayerTitleRequest(originalIndex));
+            } else {
+                static_cast<void>(callbackWindow.ownerSession->Connection().SelectPlayerTitleRequest(originalIndex));
             }
+            static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         }
     }
     return 1;
+}
+
+static void WindowPlayerTitles_SetOffset(WindowInstance& window, const std::int32_t requested)
+{
+    auto& native = window.ownerSession->UiFrame().native;
+    auto& offset = native.business.valuesCF4E50[1];
+    const auto maximum = native.playerTitleList.maxOffset;
+    offset = std::clamp(requested, 0, maximum);
+    WindowScroll_SetPosition(window.FindElementById(WindowPlayerTitlesElementId::DragScroll), maximum, offset);
 }
 
 // 原函数：0x00477710。
@@ -371,26 +388,10 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
             setImage(elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons) ? 0x3B592 : 0x3B595);
         }
         if ((state & MouseFlag_LRepeatDown) != 0) {
-            const std::int32_t page = business.valuesCF4E50[1];
-            if (elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons) && page > 0) {
-                business.valuesCF4E50[1] = page - 1;
-                WindowInstance* const window = currentWindow;
-                auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
-                if (dragScrollElement) {
-                    static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page - 1));
-                }
-                static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
-            } else if (elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_5) && page < kTitleMaxOffset) {
-                WindowInstance* const window = currentWindow;
-                business.valuesCF4E50[1] = page + 1;
-                auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
-                if (dragScrollElement) {
-                    static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page + 1));
-                }
-                static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
-            } else {
-                static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
-            }
+            const auto page = business.valuesCF4E50[1];
+            const bool up = elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons);
+            WindowPlayerTitles_SetOffset(callbackWindow, page + (up ? -1 : 1));
+            static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, page == business.valuesCF4E50[1] ? 55 : 51, 320));
             consumed = 1;
         }
         if ((state & MouseFlag_LHoldPhysical) != 0) {
@@ -406,17 +407,7 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
             setImage(0x3B559);
         }
         if ((state & MouseFlag_LDownEvent) != 0) {
-            std::int32_t page = business.valuesCF4E50[1] + kTitleVisibleRows;
-            business.valuesCF4E50[1] = page;
-            if (page > kTitleMaxOffset) {
-                page = kTitleMaxOffset;
-                business.valuesCF4E50[1] = page;
-            }
-            WindowInstance* const window = currentWindow;
-            auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
-            if (dragScrollElement) {
-                static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page));
-            }
+            WindowPlayerTitles_SetOffset(callbackWindow, business.valuesCF4E50[1] + kTitleVisibleRows);
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         }
         if ((state & MouseFlag_LHoldPhysical) != 0) {
@@ -431,17 +422,7 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
             setImage(0x3B556);
         }
         if ((state & MouseFlag_LDownEvent) != 0) {
-            const std::int32_t previousPage = business.valuesCF4E50[1] - kTitleVisibleRows;
-            business.valuesCF4E50[1] = previousPage;
-            if (previousPage < 0) {
-                business.valuesCF4E50[1] = 0;
-            }
-            WindowInstance* const window = currentWindow;
-            const std::int32_t page = business.valuesCF4E50[1];
-            auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
-            if (dragScrollElement) {
-                static_cast<void>(WindowScroll_SetPosition(dragScrollElement, kTitleMaxOffset, page));
-            }
+            WindowPlayerTitles_SetOffset(callbackWindow, business.valuesCF4E50[1] - kTitleVisibleRows);
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         }
         if ((state & MouseFlag_LHoldPhysical) != 0) {
@@ -462,17 +443,13 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
 // 原函数：0x004782A0。
 static std::int32_t WindowPlayerTitles_Scroll(WindowInstance& callbackWindow, const ElementId, const std::int32_t state)
 {
-    auto& business = callbackWindow.ownerSession->UiFrame().native.business;
-    WindowInstance* const currentWindow = &callbackWindow;
-    if (!currentWindow) return 0;
-    if ((state & (MouseFlag_Hover | MouseFlag_Dragging)) != 0) {
+    auto& native = callbackWindow.ownerSession->UiFrame().native;
+    const auto maximum = native.playerTitleList.maxOffset;
+    if (maximum > 0 && (state & (MouseFlag_Hover | MouseFlag_Dragging)) != 0) {
         const auto wheel = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(*callbackWindow.ownerSession));
-        WindowInstance* const window = currentWindow;
-        const std::int32_t page = business.valuesCF4E50[1];
-        auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
-        if (dragScrollElement) {
-            business.valuesCF4E50[1] = WindowScroll_ApplyWheel(dragScrollElement, page, kTitleMaxOffset, wheel);
-        }
+        auto& offset = native.business.valuesCF4E50[1];
+        auto* const scroll = callbackWindow.FindElementById(WindowPlayerTitlesElementId::DragScroll);
+        offset = WindowScroll_ApplyWheel(scroll, offset, maximum, wheel);
     }
     return 0;
 }
@@ -481,27 +458,63 @@ static std::int32_t WindowPlayerTitles_Scroll(WindowInstance& callbackWindow, co
 // 原函数：0x004782E0。
 static std::int32_t WindowPlayerTitles_DragScroll(WindowInstance& callbackWindow, const ElementId elementId, const std::int32_t state)
 {
-    auto& business = callbackWindow.ownerSession->UiFrame().native.business;
-    WindowInstance* const currentWindow = &callbackWindow;
-    if (!currentWindow) return 0;
-    const std::int32_t result = WindowElement_HandleVerticalScroll(callbackWindow, elementId, state);
+    auto& native = callbackWindow.ownerSession->UiFrame().native;
+    const auto maximum = native.playerTitleList.maxOffset;
+    if (maximum == 0) return 0;
+    const auto result = WindowElement_HandleVerticalScroll(callbackWindow, elementId, state);
     if (result != 0) {
-        WindowInstance* const window = currentWindow;
-        auto* const dragScrollElement = window->FindElementById(WindowPlayerTitlesElementId::DragScroll);
-        if (dragScrollElement) {
-            business.valuesCF4E50[1] = WindowScroll_ReadPosition(dragScrollElement, kTitleMaxOffset);
-        }
+        native.business.valuesCF4E50[1] = WindowScroll_ReadPosition(callbackWindow.FindElementById(elementId), maximum);
     }
     return result;
 }
 
-// 原478010：草稿比较分别控制颜色与确认显隐，六行固定表起点、逐行重取窗口。
+static void WindowPlayerTitles_RefreshList(WindowInstance& window)
+{
+    auto& native = window.ownerSession->UiFrame().native;
+    auto& list = native.playerTitleList;
+    const auto* const search = window.FindElementById(WindowPlayerTitlesElementId::SearchInput);
+    const std::wstring_view keyword = search ? search->data.input->context->text : std::wstring_view{};
+    const bool changed = list.keyword != keyword;
+    if (changed) {
+        list.keyword = keyword;
+        native.business.valuesCF4E50[0] = 0; // 换关键词时退出删除模式，避免误删新结果。
+    }
+
+    // Sc回复可在开窗期间重排称号。只在本次刷新内借用记录，点击时按可见行ID回查原表。
+    std::array<const world::TitleRecord*, world::kPlayerTitleCapacity> matches;
+    std::int32_t count = 0;
+    for (const auto& title : window.ownerSession->WorldScene().sortedPlayerTitles) {
+        if (title.id < 0 || title.text.empty()) continue;
+        if (keyword.empty() || title.text.find(keyword) != std::wstring::npos) {
+            matches[count++] = &title;
+        }
+    }
+
+    const auto maximum = std::max(0, count - kTitleVisibleRows);
+    if (changed || maximum != list.maxOffset) {
+        list.maxOffset = maximum;
+        WindowPlayerTitles_SetOffset(window, changed ? 0 : native.business.valuesCF4E50[1]);
+    }
+    const auto offset = native.business.valuesCF4E50[1];
+    for (std::int32_t row = 0; row < kTitleVisibleRows; ++row) {
+        const auto* const title = offset + row < count ? matches[offset + row] : nullptr;
+        auto* const label = window.FindElementById(static_cast<ElementId>(WindowPlayerTitlesElementId::Element11) + row);
+        list.visibleIds[row] = label && title ? title->id : -1;
+        if (label) {
+            auto& text = label->data.text->text;
+            if (title) text = title->text;
+            else if (row == 0 && !keyword.empty()) text = L"未找到匹配的称号";
+            else text.clear();
+        }
+    }
+}
+
+// 原478010：草稿比较分别控制颜色与确认显隐，列表按当前关键词刷新。
 // 原函数：0x00478010。
 static void WindowPlayerTitles_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
     if (!currentWindow) return;
-    auto& business = callbackWindow->ownerSession->UiFrame().native.business;
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     auto* const element7 = currentWindow->FindElementById(WindowPlayerTitlesElementId::Element7);
     if (element7) {
@@ -552,18 +565,7 @@ static void WindowPlayerTitles_Refresh(WindowInstance* callbackWindow)
     const bool unchanged = gTitleDraftD45FC0.compare(world::GetPlayerDisplayText(*callbackWindow->ownerSession, 2)) == 0;
     if (auto* const handleButtons_22Element = currentWindow->FindElementById(WindowPlayerTitlesElementId::HandleButtons_22); handleButtons_22Element) handleButtons_22Element->visible = unchanged ? 0 : 1;
 
-    const world::TitleRecord* record =
-        callbackWindow->ownerSession->WorldScene().sortedPlayerTitles.data() + business.valuesCF4E50[1];
-    for (std::int32_t index = 10; index < 10 + kTitleVisibleRows; ++index) {
-        WindowInstance* const window = currentWindow;
-        const wchar_t* const text = record->text.data();
-        ++record;
-        auto* const dataElement = window->FindElementById(NativeElementKey(index));
-        if (dataElement) {
-            auto* const data = dataElement->data.text;
-            data->text = text;
-        }
-    }
+    WindowPlayerTitles_RefreshList(*currentWindow);
 }
 
 // 原4774C0及47752C公共尾，IDA分段不改变同一主更新的正常出口。
@@ -575,7 +577,15 @@ static std::int32_t WindowPlayerTitles_Update(WindowInstance& callbackWindow, co
     if (!currentWindow) return 0;
     if (value == -1) {
         const wchar_t* const ownTitle = world::GetPlayerDisplayText(*callbackWindow.ownerSession, 2);
-        business.valuesCF4E50[1] = 0;
+        business.valuesCF4E50 = {};
+        callbackWindow.ownerSession->UiFrame().native.playerTitleList = {};
+        auto& search = *callbackWindow.FindElementById(WindowPlayerTitlesElementId::SearchInput)->data.input;
+        if (!search.ownedInput) {
+            search.ownedInput = new WindowTextInputState;
+            search.context = &search.ownedInput->context;
+            search.ownedInput->font = 12;
+            search.ownedInput->maxLength = 255;
+        }
         gTitleDraftD45FC0 = ownTitle;
 
         auto* elementsWindow = currentWindow;

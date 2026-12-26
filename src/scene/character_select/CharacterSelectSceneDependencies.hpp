@@ -59,7 +59,7 @@ std::int32_t DrawCharacterModalButton_503A20(
 
 
 // 原函数：0x0045E7B0。
-std::int32_t ResetCharacterCreationRequest_45E7B0(network::CgConnection& connection); // 创建请求前局部重置当前资料并保存，透传保存结果。
+void ResetCharacterCreationRequest_45E7B0(network::CgConnection& connection); // 创建请求前局部重置当前资料并保存。
 // 原函数：0x0045E7D0。
 std::int32_t UpdateCharacterCreationRequest_45E7D0(network::CgConnection& connection); // 创建请求消息父入口；0等待、1成功、2失败。
 
@@ -78,16 +78,16 @@ void InitializeCharacterAppearanceSelection_462880(network::CgConnection& connec
 // 原函数：0x00462930。
 std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& connection); // 创建角色选择页，完整命中/版本/变体/双预览与绘制。
 // 原函数：0x00463100。
-std::uint32_t InitializeCharacterCreationAttributes_463100(network::CgConnection& connection); // 标死两预览对象但不清槽，初始化创建输入与字段，返回采样的PUK。
+void InitializeCharacterCreationAttributes_463100(network::CgConnection& connection); // 标死两预览对象但不清槽，初始化创建输入与字段。
 // 原函数：0x004631D0。
 std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& connection); // 创建页完整交互/确认/绘制，返回0继续、1确认、2返回。
 // 原函数：0x004642C0。
-std::int32_t SaveCharacterCreationDraftSnapshot_4642C0(network::CgConnection& connection); // 保存14个W32及完整15CH输入上下文，返回最后有符号字节快照。
+void SaveCharacterCreationDraftSnapshot_4642C0(network::CgConnection& connection); // 保存14个W32及完整15CH输入上下文。
 // 原函数：0x00464380。
-std::uint8_t RestoreCharacterCreationDraftSnapshot_464380(network::CgConnection& connection); // 从备份低字节恢复创建字段，整块恢复输入，返回末次AL。
+void RestoreCharacterCreationDraftSnapshot_464380(network::CgConnection& connection); // 从备份低字节恢复创建字段，整块恢复输入。
 
-// 原 [0x50E770,0x50E77A)：忽略 socket，取第二个 S32 的低字节写 Puk 版本 W8 并返回。
-std::uint8_t HandlePukVersionReply_50E770(cg::network::CgConnection& networkConnection, std::int32_t pukVersion);
+// 原 [0x50E770,0x50E77A)：忽略 socket，取第二个 S32 的低字节写 Puk 版本 W8。
+void HandlePukVersionReply_50E770(cg::network::CgConnection& networkConnection, std::int32_t pukVersion);
 
 // 原 [0x51BA10,0x51BAB5)：按原区间顺序返回图号类别 0..5。
 std::int32_t ClassifyCharacterGraphicFamily_51BA10(std::int32_t imageNo);

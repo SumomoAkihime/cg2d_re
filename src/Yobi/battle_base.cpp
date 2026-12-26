@@ -451,7 +451,7 @@ std::int32_t SeedBattleRandom_4065A0(YobiAction* const source, const std::int32_
     }
     const auto length = static_cast<std::int32_t>(std::strlen(source->ownerSession->WorldScene().battle.mText.data()));
     const std::int32_t seed = length * count * value;
-    static_cast<void>(platform::SeedRandom_53B4BF(static_cast<std::uint32_t>(seed)));
+    platform::SeedRandom_53B4BF(static_cast<std::uint32_t>(seed));
     return seed;
 }
 
@@ -696,7 +696,7 @@ void ApplyBattleEffectFlags_406390(const std::int32_t sourcePosition, YobiAction
         if (actor != nullptr && actor->payloadKind == YobiPayloadKind::BattleActor && actor->payload.battleActor != nullptr) {
             static_cast<void>(NewBattleFloatingIcon_41F4C0(actor, 22328, 0, 0));
             static_cast<void>(audio::PlaySe_52C450(*action->ownerSession, 214, actor->x));
-            static_cast<void>(SetBattleRider_4222B0(actor, imageNo, ridingImageNo));
+            SetBattleRider_4222B0(actor, imageNo, ridingImageNo);
             SetBattleGear_422BC0(actor, gearImageNo);
         }
     }

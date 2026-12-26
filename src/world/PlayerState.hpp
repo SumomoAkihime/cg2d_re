@@ -26,7 +26,7 @@ namespace cg::session { class ClientSession; }
 namespace cg::world {
 
 // 原[509650,509B96)，玩家属性掩码回复，socket未用。
-std::int32_t HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& networkConnection, const char* payload); // MPR01：aPc掩码主属性，六CryptInt原序/金额和双尾字段，真实S32分界。
+void HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& networkConnection, const char* payload); // MPR01：aPc掩码主属性，六CryptInt原序/金额和双尾字段。
 // 原函数：0x00509BA0。
 void HandlePlayerSecondaryStatsReply_509BA0(cg::network::CgConnection& networkConnection, const char* payload); // MPR01：UU掩码附加属性/三金额上限、原步速修正和action发布，void副作用/完整ABI待。
 // 原函数：0x00509E30。
@@ -83,7 +83,7 @@ void BuildPetTechniqueDisplayEntries_5185C0(
     const detail::PetTechniqueRecord* source, SkillPairRecord* destination,
     std::int32_t count); // 保留全部used和sequence，按源序写低W16索引，不排序。
 // 原函数：0x0050CF70。
-std::int32_t HandlePetAttributePointsReply_50CF70(cg::network::CgConnection& networkConnection, std::int32_t index, std::int32_t value); // 仅写宠物+6C并返回index。
+void HandlePetAttributePointsReply_50CF70(cg::network::CgConnection& networkConnection, std::int32_t index, std::int32_t value); // 仅写宠物+6C。
 // 原函数：0x0043C4B0。
 std::int32_t FindBattlePetIndex_43C4B0(session::ClientSession& session); // 首个used严格1且flags6AA严格2的宠物槽，未命中-1。
 
@@ -92,9 +92,9 @@ void HandlePlayerTitlesReply_50A300(cg::network::CgConnection& networkConnection
 // 原函数：0x00519840。
 std::int32_t FindTitleIndexById(session::ClientSession& session, std::int32_t id); // 原表首匹配索引，未找到返回-1。
 // 原函数：0x0050BFA0。
-std::uint32_t HandlePlayerOptionsReply_50BFA0(cg::network::CgConnection& networkConnection, std::int32_t value); // 玩家选项回复，清bit2后写U16。
+void HandlePlayerOptionsReply_50BFA0(cg::network::CgConnection& networkConnection, std::int32_t value); // 玩家选项回复，清bit2后写U16。
 // 原函数：0x0050BFC0。
-std::uint16_t HandlePlayerBattleRowReply_50BFC0(cg::network::CgConnection& networkConnection, std::int32_t value); // 玩家+1A0低W16写入；原返回仅定义AX。
+void HandlePlayerBattleRowReply_50BFC0(cg::network::CgConnection& networkConnection, std::int32_t value); // 玩家+1A0低W16写入。
 // 原函数：0x00472F40。
 network::SendResult ToggleDuelPermission_472F40(session::ClientSession& session); // 同源玩家选项切换04后发送。
 std::uint8_t ReadPlayerOptions194LowByte(session::ClientSession& session) noexcept; // 原FDA894低U8，状态栏提示与图号用同一快照。
@@ -129,7 +129,7 @@ cg::yobi::YobiAction* ReadPetMapAction(session::ClientSession& session, std::int
 std::uint16_t ReadPetMapFlags(session::ClientSession& session, std::int16_t index) noexcept; // 原FF02E0五槽W16占用，名单按完整非零判断。
 std::uint32_t ReadPetMapObjectIndex(session::ClientSession& session, std::int16_t index) noexcept;
 // 原函数：0x00519EC0。
-std::uint32_t SetPlayerMapCoordinates_519EC0(session::ClientSession& session, std::int32_t x, std::int32_t y); // 透传468330。
+void SetPlayerMapCoordinates_519EC0(session::ClientSession& session, std::int32_t x, std::int32_t y); // 调用 468330 更新地图位置。
 // 原函数：0x0051BEE0。
 void SuspendPlayerForObservation_51BEE0(session::ClientSession& session); // 观察处理置FDA88E的0x80，复用flags18C高W16。
 // 原函数：0x0051C0D0。
@@ -156,7 +156,7 @@ void SetPlayerItemDescription_5196B0(session::ClientSession& session, std::int32
 // 原519770：同源宠物物品32行描述与前行回扫，保持独立页数写序。
 void SetPetItemDescription_519770(session::ClientSession& session, std::int32_t petIndex, std::int32_t itemIndex, const char* text);
 // 原函数：0x00519920。
-std::int32_t RefreshPetCount_519920(session::ClientSession& session); // 先清计数，再扫描占用并发布。
+void RefreshPetCount_519920(session::ClientSession& session); // 先清计数，再扫描占用并发布。
 // 原函数：0x00518580。
 void BuildPetDisplayEntries_518580(
     const PetRuntimeRecord* source, PetPairRecord* destination, std::int32_t count);
@@ -194,7 +194,7 @@ cg::yobi::YobiAction* SetPlayerMapIdentity_51A090(
     std::wstring_view name, const std::array<std::wstring, 4>& titles, std::int32_t level,
     std::int32_t value188, std::int32_t flag40, std::int32_t flag80);
 // 原函数：0x0051B3E0。
-std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& session); // NFI01：完整邻格fIM父，原EAX位型/两tick保持；现普通空格明文。
+void RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& session); // NFI01：完整邻格fIM父，保留两次计时采样；现普通空格明文。
 std::int16_t ReadPetFollowIndex(session::ClientSession& session, std::size_t position) noexcept;
 // 519EE0 每个原读取点借用唯一 FF02B4，不暴露可写槽或对象布局。
 // 原函数：0x00519CD0。
@@ -241,7 +241,7 @@ void MarkPlayerAsPartyLeader_51A5A0(session::ClientSession& session); // 原 51A
 // 原函数：0x0051A5B0。
 cg::yobi::YobiAction* ClearPlayerLeaderMarker_51A5B0(session::ClientSession& session); // 原 51A5B0：条件清标志并返回入口借用指针。
 // 原函数：0x0051BDD0。
-std::int32_t SetPlayerStatusIcon_51BDD0(session::ClientSession& session, std::int32_t value); // 原 51BDD0：发布动作值，透传输入。
+void SetPlayerStatusIcon_51BDD0(session::ClientSession& session, std::int32_t value); // 原 51BDD0：发布动作值。
 // 原函数：0x0051BDF0。
 void ClearPlayerStatusIcon_51BDF0(session::ClientSession& session); // 原 51BDF0：清动作 bit1 后清动作值，不发送。
 

@@ -67,7 +67,7 @@ void HandleGuildRankDefinitionsReply_50EB40(cg::network::CgConnection& networkCo
 // 原函数：0x0050F280。
 void HandleGuildRemovalReply_50F280(cg::network::CgConnection& networkConnection, std::int32_t key); // 编号相等才重置、清邮件/保存并请求关窗。
 // 原函数：0x00532D80。
-std::int32_t ResetGuildStateAndCloseDetails_532D80(session::ClientSession& session); // 登录窄重置，不清邮件；返回窗口48关闭请求的音效结果。
+void ResetGuildStateAndCloseDetails_532D80(session::ClientSession& session); // 登录时重置公会状态并请求关闭窗口48，保留邮件。
 std::int32_t ReadGuildValue10514B4(session::ClientSession& session) noexcept; // 窗口51权限读取，共用回复写入的value0C。
 std::int32_t ReadGuildTextIndex10514B0(session::ClientSession& session) noexcept; // 窗口7分支与索引各自读取value08。
 std::int32_t ReadGuildRankFlags1051514(session::ClientSession& session, std::int32_t index) noexcept; // 窗口21权限，借同源职级记录value00。
@@ -81,11 +81,11 @@ const wchar_t* GetGuildRankText(session::ClientSession& session, std::int32_t in
 
 // GMR01：原50EF50，200条/+8 W16恰1/S32 count0..200，正文正确保持。
 std::int32_t CountRecordsValue08EqualOne_50EF50(session::ClientSession& session) noexcept;
-// 原 50EEB0：首参为未读 socket，次参为未读 W32；EAX 可为门禁值、计数或满表末地址。
-std::uintptr_t UpdateOrderedRecords_50EEB0(cg::network::CgConnection& networkConnection, std::uint32_t ignored1, const char* text);
+// 原 50EEB0：首参为未读 socket，次参为未读 W32。命中或新增后更新有效记录数。
+void UpdateOrderedRecords_50EEB0(cg::network::CgConnection& networkConnection, std::uint32_t ignored1, const char* text);
 // 原 50EC50：重置并按序解析最多 200 组，重算计数后清理所选角色的失配公会邮件。
-// 返回门禁W32、零或表末key游标；第一参数不读取，yuD派发已接，完整业务/运行未验。
-std::uintptr_t UpdateOrderedRecordBatch_50EC50(cg::network::CgConnection& networkConnection, const char* text);
+// 第一参数不读取，yuD 派发已接，完整业务及运行未验。
+void UpdateOrderedRecordBatch_50EC50(cg::network::CgConnection& networkConnection, const char* text);
 // GML01：原5195C0，200项/+8 W16==1/+C key首匹配，S32计数/返回，无则-1。
 std::int32_t FindActiveOrderedRecordIndex_5195C0(session::ClientSession& session, std::int32_t key) noexcept;
 

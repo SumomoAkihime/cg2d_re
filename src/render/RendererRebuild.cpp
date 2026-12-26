@@ -35,7 +35,7 @@ void RebuildRenderer_466B80(session::ClientSession& session)
     const std::int8_t rendererResult = RendererInit_44B630();
     if (rendererResult != 0) {
         platform::ShowWideMessage(L"DirectDraw初期化失败。", L"确认", 0x10);
-        ::PostMessageW(reinterpret_cast<HWND>(platform::gLegacyWindow), 0x10, 0, 0);
+        ::PostMessageW(platform::gLegacyWindow, 0x10, 0, 0);
     }
 
     static_cast<void>(BuildSurfaceCache_5231A0());
@@ -46,7 +46,7 @@ void RebuildRenderer_466B80(session::ClientSession& session)
     const auto previousColors = std::to_array(gPaletteAutoMap);
     const bool paletteReady = InitPalette32() != 0;
     if (!paletteReady) {
-        ::PostMessageW(reinterpret_cast<HWND>(platform::gLegacyWindow), WM_CLOSE, 0, 0);
+        ::PostMessageW(platform::gLegacyWindow, WM_CLOSE, 0, 0);
     }
     if (!paletteReady || !hadPalette
         || !std::equal(previousColors.begin(), previousColors.end(), gPaletteAutoMap)) {
@@ -56,23 +56,23 @@ void RebuildRenderer_466B80(session::ClientSession& session)
     if (sceneType == 10) {
         ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(ResetGraphicCache_456D30());
-        static_cast<void>(world::ResetMapDrawCacheCounts_46BD40());
+        ResetGraphicCache_456D30();
+        world::ResetMapDrawCacheCounts_46BD40();
         world::DrawMapScene_46CF60(session, 0);
         static_cast<void>(cg::render::DrawBattleBackground(
             200, session.WorldScene().battle.backgroundImage));
         SortTextures_520790();
-        static_cast<void>(ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        ClearSurface_4512C0(session.WorldScene().backgroundColor);
         gRenderQueueMode103CF10 = 0;
         DrawAllQueued_520DD0(session);
-        static_cast<void>(CopyBackToTemp());
+        CopyBackToTemp();
         gRenderQueueMode103CF10 = previousQueueMode;
         ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(ResetGraphicCache_456D30());
+        ResetGraphicCache_456D30();
         platform::gLastRenderDt = static_cast<double>(platform::ReadTickCount64());
     } else if (sceneType == 9) {
-        static_cast<void>(world::CaptureMapTilesForTransition_51D640(session));
+        world::CaptureMapTilesForTransition_51D640(session);
     }
 
     auto* palette = GetRendererPalette(gRenderer);

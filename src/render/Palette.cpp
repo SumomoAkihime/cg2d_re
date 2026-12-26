@@ -136,25 +136,23 @@ static std::uint8_t TruncatedLowByte(double value) noexcept
 }
 
 // 原 0x451084..0x45117E：按红、绿、蓝指针顺序分别建立 256 字节表。
-static int RebuildToneMap(
+static void RebuildToneMap(
     std::uint8_t* ColorChannelMaps::* map, std::uint8_t PaletteTone::* component) noexcept
 {
     if ((gPaletteTonePointer->*component) == 0x80) {
         for (int i = 0; i < 256; ++i) {
             (gColorChannelMaps.*map)[i] = static_cast<std::uint8_t>(i);
         }
-        return 256;
+        return;
     }
 
-    int result = 0;
     for (int i = 0; i < 256; ++i) {
-        result = (i * (gPaletteTonePointer->*component)) >> 7;
+        int result = (i * (gPaletteTonePointer->*component)) >> 7;
         if (result > 255) {
             result = 255;
         }
         (gColorChannelMaps.*map)[i] = static_cast<std::uint8_t>(result);
     }
-    return result;
 }
 
 // 原函数：0x00453DE0。
@@ -333,7 +331,7 @@ bool PrepareSessionPalette(session::ClientSession& session)
     }
     gActivePalette = session.WorldScene().paletteIndex;
     gPaletteTransitionSteps = session.WorldScene().paletteTransitionSteps;
-    static_cast<void>(UpdatePalette_450BB0(true));
+    UpdatePalette_450BB0(true);
     if (gLoadedPalette != gActivePalette || gPaletteTransitionActive != 0) {
         return false;
     }
@@ -344,7 +342,7 @@ bool PrepareSessionPalette(session::ClientSession& session)
 }
 
 // 原函数：0x00450BB0。
-int UpdatePalette_450BB0(const bool completeImmediately)
+void UpdatePalette_450BB0(const bool completeImmediately)
 {
     const std::int32_t previousVersion = gPaletteFrameVersion;
     const std::int32_t previousActivePalette = gActivePalette;
@@ -353,23 +351,21 @@ int UpdatePalette_450BB0(const bool completeImmediately)
 
     if (gLoadedPalette == previousActivePalette) {
         if (gPaletteTransitionActive == 0) {
-            return 0; // 原 0x450BD6..0x450BDF 的 EAX。
+            return;
         }
         previousFrame = gPaletteTransitionFrame;
         toneTargetIndex = gPaletteToneTargetIndex;
     } else {
-        const std::int32_t paletteOffset = std::bit_cast<std::int32_t>(
-            std::bit_cast<std::uint32_t>(previousActivePalette) * 130u);
         // 原端只比较门槛，不额外处理负索引。
         if (gPaletteFiles[previousActivePalette].threshold > gPaletteCapability) {
-            return paletteOffset;
+            return;
         }
 
         const auto path = std::format(L"{}\\{}", resource::gBinPath, gPaletteFiles[previousActivePalette].path);
         std::FILE* file =
             _wfopen(path.c_str(), L"rb");
         if (file == nullptr) {
-            return 0; // 失败不更新已加载索引；下一帧继续尝试打开。
+            return; // 失败不更新已加载索引；下一帧继续尝试打开。
         }
 
         for (int i = 16; i < 240; ++i) {
@@ -510,15 +506,15 @@ int UpdatePalette_450BB0(const bool completeImmediately)
     }
 
     if (previousActivePalette == rebuiltActivePalette && previousVersion == gPaletteFrameVersion) {
-        return previousVersion;
+        return;
     }
     RebuildToneMap(&ColorChannelMaps::red, &PaletteTone::blue);
     RebuildToneMap(&ColorChannelMaps::green, &PaletteTone::green);
-    return RebuildToneMap(&ColorChannelMaps::blue, &PaletteTone::red);
+    RebuildToneMap(&ColorChannelMaps::blue, &PaletteTone::red);
 }
 
 // 原函数：0x00451220。
-int RebuildPalette32() noexcept
+void RebuildPalette32() noexcept
 {
     for (int i = 0; i < 256; ++i) {
         const std::uint32_t red = gPalette[i].red;
@@ -532,7 +528,6 @@ int RebuildPalette32() noexcept
         }
     }
     gPaletteAutoMap[0] = 0;
-    return 0x400;
 }
 
 std::uint32_t GetAutoMapPaletteRgb(const std::uint8_t index) noexcept

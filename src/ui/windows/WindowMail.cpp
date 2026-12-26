@@ -30,7 +30,7 @@ static constexpr std::array<std::uint8_t, 16> kMailStatusColors56F09C { // 原�
 // 窗口函数实现。
 
 // 原函数：0x004A5390。
-std::int32_t WindowMail_ResetComposeState(session::ClientSession& session)
+void WindowMail_ResetComposeState(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     WindowChoiceSlotsCC4CA0& choices = business.choicesCC4CA0;
@@ -43,7 +43,6 @@ std::int32_t WindowMail_ResetComposeState(session::ClientSession& session)
     business.prefixD2F0B8.value26C = 0;
     business.prefixD2F0B8.value08 = -1;
     business.prefixD2F0B8.value0C = -1;
-    return -1;
 }
 
 void WindowMail_InitializeDeleteConfirmation(session::ClientSession& session, const WindowElementCallback callback)
@@ -172,7 +171,7 @@ std::int32_t WindowMail_DeleteContact(WindowInstance& callbackWindow, const Elem
     const std::int32_t index = business.mailDeleteIndexD2DA8C;
     static_cast<void>(callbackWindow.ownerSession->Connection().RequestContactDeletion(index));
     const std::int32_t currentIndex = business.mailDeleteIndexD2DA8C;
-    static_cast<void>(world::detail::ClearContactMailMessages_5192C0(*callbackWindow.ownerSession, currentIndex));
+    world::detail::ClearContactMailMessages_5192C0(*callbackWindow.ownerSession, currentIndex);
     static_cast<void>(cg::world::detail::SaveContactMailFile_519300(*callbackWindow.ownerSession));
     static_cast<void>(cg::world::detail::SaveGuildMailFile_519550(*callbackWindow.ownerSession));
     if (WindowRuntime_States(*callbackWindow.ownerSession)[WindowId_Contacts].window == nullptr) {
@@ -262,7 +261,7 @@ std::int32_t WindowMail_AdvanceUnreadBlink(session::ClientSession& session)
 }
 
 // 原函数：0x004A0940。
-std::int32_t WindowMail_ResetSelectionState(session::ClientSession& session)
+void WindowMail_ResetSelectionState(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     business.valuesD67B40[0] = 0;
@@ -272,7 +271,6 @@ std::int32_t WindowMail_ResetSelectionState(session::ClientSession& session)
     business.valuesD67B40[6] = 0;
     business.valuesD67B40[2] = 0;
     business.valuesD67B40[5] = 0;
-    return 0;
 }
 
 } // namespace detail

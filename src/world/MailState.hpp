@@ -149,7 +149,7 @@ std::int32_t FindFreeMiniMailContactSlot_5343A0(session::ClientSession& session)
 // 原函数：0x004C9490。
 void ResetMiniMailSequenceAndSelection_4C9490(session::ClientSession& session); // 先清迷你序号，再将共享选择槽写-1。
 // 原函数：0x00534520。
-std::int32_t FormatMailTimestamp_534520(session::ClientSession& session, std::wstring& destination); // 原time32/localtime格式化并复制时间戳，返回0。
+void FormatMailTimestamp_534520(session::ClientSession& session, std::wstring& destination); // 原time32/localtime格式化并复制时间戳。
 // 原函数：0x005343C0。
 void PrependMiniMailMessage_5343C0(session::ClientSession& session,
     std::int32_t index, std::int32_t kind, std::wstring_view name, std::wstring_view text); // 同源迷你邮件九次搬移/写首条。
@@ -173,7 +173,7 @@ std::int32_t PublishPlayerProfile_533C80(session::ClientSession& session, std::i
 // 原函数：0x00534290。
 network::SendResult ResendSavedPlayerProfile_534290(session::ClientSession& session); // 先同步profile，再重取连接发送lz；第一次失败不抑制第二次。
 // 原函数：0x005345A0。
-std::int32_t ResetCharacterProfile_5345A0(session::ClientSession& session, std::int32_t index); // 局部重置指定资料槽，再复制当前角色整条资料，返回当前S16角色。
+void ResetCharacterProfile_5345A0(session::ClientSession& session, std::int32_t index); // 局部重置指定资料槽，再复制当前角色整条资料。
 // 原函数：0x00534770。
 std::int32_t SavePlayerProfilesFile_534770(session::ClientSession& session); // profile.dat整块保存，打开成功即返回1。
 // 原函数：0x005347F0。
@@ -181,11 +181,11 @@ std::int32_t LoadPlayerProfilesFile_5347F0(session::ClientSession& session); // 
 
 // 原category.dat同源三组与profile编号回复；均无场景门禁。
 // 原函数：0x0050F2A0。
-std::int32_t HandlePrimaryProfileCategoriesReply_50F2A0(cg::network::CgConnection& networkConnection, const char* payload); // 第一/第二组生产，返回计数。
+void HandlePrimaryProfileCategoriesReply_50F2A0(cg::network::CgConnection& networkConnection, const char* payload); // 第一/第二组生产，更新计数。
 // 原函数：0x0050F3A0。
-std::int32_t HandleProfileCategoryVersionsReply_50F3A0(cg::network::CgConnection& networkConnection, const char* payload); // 写profile编号后比较旧表头，按差异补发。
+void HandleProfileCategoryVersionsReply_50F3A0(cg::network::CgConnection& networkConnection, const char* payload); // 写profile编号后比较旧表头，按差异补发。
 // 原函数：0x0050F8E0。
-std::int32_t HandleSecondaryProfileCategoriesReply_50F8E0(cg::network::CgConnection& networkConnection, const char* payload); // 第三组生产，返回计数。
+void HandleSecondaryProfileCategoriesReply_50F8E0(cg::network::CgConnection& networkConnection, const char* payload); // 第三组生产，更新计数。
 // 原函数：0x005348A0。
 std::int32_t SaveProfileCategoryFile_5348A0(session::ClientSession& session); // 原13ED4H整块保存，路径归已绑定账号。
 // 原函数：0x00534910。
@@ -197,7 +197,7 @@ void HandleProfileCategorySelectionReply_4C9E40(session::ClientSession& session,
 // 原函数：0x004CA330。
 void HandleProfileSearchResultsReply_4CA330(session::ClientSession& session, std::int32_t unusedValue, char* payload); // 搜索结果最多20条，仅预清used。
 // 原函数：0x004CAC60。
-std::int32_t HandleViewedPlayerProfileReply_4CAC60(session::ClientSession& session, std::int32_t unusedValue, char* payload); // 独立查看资料，返回末次图号查询。
+void HandleViewedPlayerProfileReply_4CAC60(session::ClientSession& session, std::int32_t unusedValue, char* payload); // 独立查看资料，按顺序查询三个图号。
 // 原函数：0x005342F0。
 std::int32_t FindProfileCategoryImage_5342F0(session::ClientSession& session, std::int32_t key, std::int32_t mode); // 分类第1/3组严格used==1首匹配，失败-1。
 // 原函数：0x0050F450。
@@ -207,21 +207,21 @@ void HandlePlayerProfileReply_50F450(cg::network::CgConnection& networkConnectio
     const char* text10, std::int32_t value11, const char* text12,
     const char* text13); // 完整资料回复，无门禁，八独立文本副本后打开64。
 
-// 原 518C80：依次清两段邮件持久区及 CB1384，返回 0。
-std::int32_t ClearContactAndGuildMailStorage_518C80(session::ClientSession& session);
-// 原 [518CB0,518D94)：依次读两文件，返回 fclose 或缺失文件 helper 的整数结果。
-std::int32_t LoadContactAndGuildMailFiles_518CB0(session::ClientSession& session);
+// 原 518C80：依次清两段邮件持久区及 CB1384。
+void ClearContactAndGuildMailStorage_518C80(session::ClientSession& session);
+// 原 [518CB0,518D94)：依次读两文件，文件缺失时创建对应文件并结束。
+void LoadContactAndGuildMailFiles_518CB0(session::ClientSession& session);
 // 原 [519300,51936C) 与 [519550,5195BC)：各自重取保存路径，写唯一共享缓冲。
 std::int32_t SaveContactMailFile_519300(session::ClientSession& session);
 // 原函数：0x00519550。
 std::int32_t SaveGuildMailFile_519550(session::ClientSession& session); // GMR01：完整两角色共享区/当前MSVC FILE，写弃返后透传关闭S32结果。
 
-// 原 519290/5194C0：按同一 S16 所选角色清第一/第二邮件组，不保存文件，返回 0。
-std::int32_t ClearCurrentCharacterContactMail_519290(session::ClientSession& session);
+// 原 519290/5194C0：按同一 S16 所选角色清第一/第二邮件组，不保存文件。
+void ClearCurrentCharacterContactMail_519290(session::ClientSession& session);
 // 原函数：0x005194C0。
-std::int32_t ClearCurrentCharacterGuildMail_5194C0(session::ClientSession& session);
-// 原 5192C0：清所选角色的一个普通邮件编号，不检查编号范围，返回 0。
-std::int32_t ClearContactMailMessages_5192C0(session::ClientSession& session, std::int32_t number);
+void ClearCurrentCharacterGuildMail_5194C0(session::ClientSession& session);
+// 原 5192C0：清所选角色的一个普通邮件编号，不检查编号范围。
+void ClearContactMailMessages_5192C0(session::ClientSession& session, std::int32_t number);
 // GML01：原5195F0，200槽active W32==1/key最后匹配，selected只取一次，无则-1。
 std::int32_t FindLastActiveGuildMailEntry_5195F0(session::ClientSession& session, std::int32_t key);
 // GML01：原5194F0，末匹配后fresh角色/active-key零写及整槽清零，返-1或0。

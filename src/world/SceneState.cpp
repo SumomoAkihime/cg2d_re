@@ -533,11 +533,10 @@ std::int32_t SetCurrentSceneType(session::ClientSession& session, std::int32_t s
 }
 
 // 原函数：0x0051C790。
-std::int32_t SetCurrentSceneTypeAndState(session::ClientSession& session, std::int32_t sceneType, std::int32_t sceneState)
+void SetCurrentSceneTypeAndState(session::ClientSession& session, std::int32_t sceneType, std::int32_t sceneState)
 {
     session.WorldScene().sceneType = sceneType;
     session.WorldScene().sceneState = sceneState;
-    return sceneType;
 }
 
 // 原函数：0x0051C7B0。
@@ -549,7 +548,7 @@ std::int32_t SetPendingSceneType(session::ClientSession& session, std::int32_t s
 }
 
 // 原函数：0x00468FF0。
-std::uint32_t CopyWorldProjectionState_468FF0(session::ClientSession& session)
+void CopyWorldProjectionState_468FF0(session::ClientSession& session)
 {
     const std::uint32_t a = session.WorldScene().map.projectionSourceA;
     const std::uint32_t b = session.WorldScene().map.projectionSourceB;
@@ -559,11 +558,10 @@ std::uint32_t CopyWorldProjectionState_468FF0(session::ClientSession& session)
     session.WorldScene().map.projectionSnapshotB = b;
     session.WorldScene().map.projectionSnapshotC = c;
     session.WorldScene().map.projectionSnapshotD = d;
-    return d;
 }
 
 // 原 [46FB20,46FB45)：仅消费一次所属会话 RAND，生产表时不重置消费游标。
-std::int32_t InitializeRotationTable_46FB20(session::ClientSession& session)
+void InitializeRotationTable_46FB20(session::ClientSession& session)
 {
     auto& rotation = session.WorldScene().rotation;
     std::int32_t index = platform::Rand16() % 100;
@@ -574,7 +572,6 @@ std::int32_t InitializeRotationTable_46FB20(session::ClientSession& session)
             index = 0;
         }
     }
-    return 100;
 }
 
 // 原 455C70 跳入独占尾块 [46FB50,46FB74)：先清状态，再推进游标。
@@ -593,14 +590,13 @@ std::int32_t NextRotationValue_455C70(session::ClientSession& session)
 }
 
 // 原函数：0x00518C20。
-std::uint32_t InitializeAlbum_518C20(session::ClientSession& session)
+void InitializeAlbum_518C20(session::ClientSession& session)
 {
     ResetAlbumSynchronization(session);
     session.WorldScene().album.data->storage.signature = {};
     session.WorldScene().album.data->storage.versions = {};
     for (auto& record : session.WorldScene().album.data->storage.records) record = {};
     session.WorldScene().album.data->storage.signature = std::to_array("CCA");
-    return 4;
 }
 
  // 原全局：0x0073ECD0。
@@ -635,8 +631,8 @@ void LoadAlbumData_518780(session::ClientSession& session)
         }
         static_cast<void>(std::fclose(stream));
         std::int32_t decodedBytes;
-        static_cast<void>(login::detail::DecodeLegacyBytes_52D460(
-            encoded, static_cast<std::int32_t>(count), 0, decoded, &decodedBytes));
+        login::detail::DecodeLegacyBytes_52D460(
+            encoded, static_cast<std::int32_t>(count), 0, decoded, &decodedBytes);
         if (decodedBytes == 0x3C00C) {
             auto disk = std::make_unique<AlbumDiskStorage>();
             std::memcpy(disk.get(), decoded, sizeof(*disk));
@@ -940,7 +936,7 @@ MapEffectRecord* ReleaseMapEffectRecord_46E390(session::ClientSession& session, 
 }
 
 // 原函数：0x0046E3E0。
-std::uintptr_t __cdecl OffsetMapEffectForPlayerDirection_46E3E0(session::ClientSession& session, std::int32_t* const x, std::int32_t* const y)
+void __cdecl OffsetMapEffectForPlayerDirection_46E3E0(session::ClientSession& session, std::int32_t* const x, std::int32_t* const y)
 {
     const std::int16_t direction =
         std::bit_cast<std::int16_t>(session.WorldScene().mapEffects.scene.value55DE98);
@@ -948,33 +944,33 @@ std::uintptr_t __cdecl OffsetMapEffectForPlayerDirection_46E3E0(session::ClientS
     case 0:
         ++*x;
         ++*y;
-        return reinterpret_cast<std::uintptr_t>(y);
+        return;
     case 1:
         *y += 2;
-        return reinterpret_cast<std::uintptr_t>(y);
+        return;
     case 2:
         --*x;
         ++*y;
-        return reinterpret_cast<std::uintptr_t>(y);
+        return;
     case 3:
         *x -= 2;
-        return reinterpret_cast<std::uintptr_t>(x);
+        return;
     case 4:
         --*x;
         --*y;
-        return reinterpret_cast<std::uintptr_t>(y);
+        return;
     case 5:
         *y -= 2;
-        return reinterpret_cast<std::uintptr_t>(y);
+        return;
     case 6:
         ++*x;
         --*y;
-        return reinterpret_cast<std::uintptr_t>(y);
+        return;
     case 7:
         *x += 2;
-        return reinterpret_cast<std::uintptr_t>(x);
+        return;
     default:
-        return static_cast<std::uint32_t>(static_cast<std::int32_t>(direction));
+        return;
     }
 }
 
@@ -1306,7 +1302,7 @@ std::int32_t __cdecl AdvanceMapClusterParticlesCycles_46E940(
 }
 
 // 原函数：0x0046EBB0。
-std::int32_t __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
+void __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
     session::ClientSession& session, std::int32_t cycles)
 {
     const std::uint16_t selected = static_cast<std::uint16_t>(
@@ -1314,7 +1310,7 @@ std::int32_t __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
             ? session.WorldScene().mapEffects.scene.valueC8A768
             : session.WorldScene().mapEffects.scene.valueC8A73E);
     if (cycles <= 0) {
-        return cycles;
+        return;
     }
 
     const std::int16_t selectedLow = std::bit_cast<std::int16_t>(selected);
@@ -1357,17 +1353,16 @@ std::int32_t __cdecl AdvanceMapStreakParticlesCycles_46EBB0(
             session.WorldScene().mapEffects.scene.valueC8A73C = 1;
         }
     } while (--cycles != 0);
-    return cycles;
 }
 
 // 原函数：0x0046E4C0。
-std::int32_t __cdecl AdvanceMapParticleCycles_46E4C0(
+void __cdecl AdvanceMapParticleCycles_46E4C0(
     session::ClientSession& session, const std::int32_t cycles)
 {
-    // 进图预推进保持相同的垂直覆盖比例，非正轮数保留原返回值。
+    // 进图预推进保持相同的垂直覆盖比例，非正轮数原样传入。
     const std::int32_t steps = cycles > 0 ? (cycles * platform::gWindowHeight + 479) / 480 : cycles;
-    static_cast<void>(AdvanceMapStreakParticlesCycles_46EBB0(session, steps));
-    return AdvanceMapClusterParticlesCycles_46E940(session, steps);
+    AdvanceMapStreakParticlesCycles_46EBB0(session, steps);
+    static_cast<void>(AdvanceMapClusterParticlesCycles_46E940(session, steps));
 }
 
 // 原函数：0x0046ED50。
@@ -1764,7 +1759,7 @@ void UpdateDirectionalMapEffects_46F1D0(session::ClientSession& session)
 }
 
 // 原函数：0x00440FF0。
-std::int32_t DrawObservationTravelBackground_440FF0(session::ClientSession& session)
+void DrawObservationTravelBackground_440FF0(session::ClientSession& session)
 {
     const std::int32_t direction = cg::yobi::ReadMapObservationDirection(session);
     constexpr std::array<std::int32_t, 8> angles {315, 270, 225, 180, 135, 90, 45, 0};
@@ -1778,14 +1773,12 @@ std::int32_t DrawObservationTravelBackground_440FF0(session::ClientSession& sess
     session.WorldScene().mapEffects.scene.value55DEA0 = angle;
     UpdateDirectionalMapEffects_46F1D0(session);
 
-    std::int32_t result = 0;
     for (std::int32_t y = 0; y < platform::gWindowHeight; y += 48) {
         for (std::int32_t x = 0; x < platform::gWindowWidth; x += 64) {
-            result = render::DrawGraphic3_520970(
-                x, y, 0, 14648, 0, 1, 0, &descriptor);
+            static_cast<void>(render::DrawGraphic3_520970(
+                x, y, 0, 14648, 0, 1, 0, &descriptor));
         }
     }
-    return result;
 }
 
 // 原六个入口共享473060发送尾；选项修改后重新读取，不按发送结果回滚。
@@ -2029,7 +2022,7 @@ void BeginBattleCommandSelection_43C4E0(session::ClientSession& session)
 }
 
 // 原函数：0x00519920。
-std::int32_t RefreshPetCount_519920(session::ClientSession& session)
+void RefreshPetCount_519920(session::ClientSession& session)
 {
     std::int32_t count = 0;
     session.WorldScene().petCount = 0;
@@ -2039,7 +2032,6 @@ std::int32_t RefreshPetCount_519920(session::ClientSession& session)
         }
     }
     session.WorldScene().petCount = count;
-    return count;
 }
 
 // 原函数：0x00518580。
@@ -2289,7 +2281,7 @@ std::int32_t __cdecl WriteMapCacheRectangle_4688A0(session::ClientSession& sessi
                 if (session.WorldScene().map.floor == floor
                     && session.WorldScene().map.xStart <= x && x < session.WorldScene().map.xEnd
                     && session.WorldScene().map.yStart <= y && y < session.WorldScene().map.yEnd) {
-                    static_cast<void>(SetMapCellHitValue_468C00(session, x, y, value));
+                    SetMapCellHitValue_468C00(session, x, y, value);
                 }
             }
             const std::int32_t fileRow =
@@ -2455,12 +2447,12 @@ std::int32_t FindMissingMapRectanglesAhead_469870(session::ClientSession& sessio
 }
 
 // 原 [0x46AF30,0x46AFDE)：探测成功后逐项发送 UUN 并发布玩家快照。
-std::uint32_t RequestMissingMapRectanglesAhead_46AF30(session::ClientSession& session)
+void RequestMissingMapRectanglesAhead_46AF30(session::ClientSession& session)
 {
     const std::int32_t direction =
         std::bit_cast<std::int16_t>(session.WorldScene().movement.pendingDirections[0]);
     if (FindMissingMapRectanglesAhead_469870(session, direction) == 0) {
-        return 0;
+        return;
     }
 
     std::int32_t index = 0;
@@ -2483,7 +2475,6 @@ std::uint32_t RequestMissingMapRectanglesAhead_46AF30(session::ClientSession& se
     session.WorldScene().map.rectangleRequestPlayerY = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::uint64_t tick = platform::ReadTickCount64();
     session.WorldScene().mapRectangleRequestStartTick = tick;
-    return static_cast<std::uint32_t>(tick);
 }
 
 // 原 [0x468C40,0x468F25)：成功打开才清三平面，逐行短读保留已清零后缀。
@@ -2767,8 +2758,8 @@ void __cdecl ResetCutMapData_46DC60(session::ClientSession& session)
     }
 }
 
-// 原 [0x46DB00,0x46DC55)；保留短读后继续、失败消息及完整返回值。
-std::int32_t __cdecl LoadCutMapData_46DB00(session::ClientSession& session, std::int32_t selected)
+// 原 [0x46DB00,0x46DC55)；保留短读后继续、失败消息与关窗请求。
+void __cdecl LoadCutMapData_46DB00(session::ClientSession& session, std::int32_t selected)
 {
     ResetCutMapData_46DC60(session);
     const auto path = std::format(L"bin\\PUK2\\cutdat\\{}.cut", selected);
@@ -2778,10 +2769,10 @@ std::int32_t __cdecl LoadCutMapData_46DB00(session::ClientSession& session, std:
         platform::ShowWideMessage(L"cut地图档开启失败。" /* 原提示当前采用GBK窄字节；两个正文与各自标题按调用顺序配对。 */ /* 原常量参考：0x0055DE3C。 */, kCutCaption5536B8, 0x10);
         const std::int32_t response =
             platform::ShowWideMessage(kCutMessage55DE20, kCutCaption55DE30, 0x11);
-        if (response != 1) {
-            return response;
+        if (response == 1) {
+            ::PostMessageW(platform::gLegacyWindow, 0x10, 0, 0);
         }
-        return ::PostMessageW(reinterpret_cast<HWND>(platform::gLegacyWindow), 0x10, 0, 0);
+        return;
     }
 
     static_cast<std::uint32_t>(std::fread(&session.WorldScene().map.data.cut, 12, 1, file));
@@ -2793,7 +2784,7 @@ std::int32_t __cdecl LoadCutMapData_46DB00(session::ClientSession& session, std:
         m_logw(L"[map] CUT record count exceeds capacity: %ls (%d)\n", path.c_str(), count);
         std::fclose(file);
         ResetCutMapData_46DC60(session);
-        return -1;
+        return;
     }
     for (std::int32_t index = 0; index < count; ++index) {
         CutRecord9FB954& record = session.WorldScene().map.data.cut.records[index];
@@ -2806,11 +2797,11 @@ std::int32_t __cdecl LoadCutMapData_46DB00(session::ClientSession& session, std:
         static_cast<std::uint32_t>(std::fread(&record.value0E, 2, 1, file));
         static_cast<std::uint32_t>(std::fread(&record.value10, 2, 1, file));
     }
-    return std::fclose(file);
+    std::fclose(file);
 }
 
-// 原 [0x46DC90,0x46DD35)；失败保留表，成功单次读取并返回完整关闭结果。
-std::int32_t __cdecl LoadAutoMapColorData_46DC90(session::ClientSession& session, std::int32_t selected)
+// 原 [0x46DC90,0x46DD35)；失败保留表，成功单次读取后关闭文件。
+void __cdecl LoadAutoMapColorData_46DC90(session::ClientSession& session, std::int32_t selected)
 {
     const auto path = std::format(L"bin\\PUK2\\cutdat\\{}.aut", selected);
     std::FILE* const file =
@@ -2819,14 +2810,14 @@ std::int32_t __cdecl LoadAutoMapColorData_46DC90(session::ClientSession& session
         platform::ShowWideMessage(L"aut地图档开启失败。" /* 原常量参考：0x0055DE68。 */, kCutCaption5536B8, 0x10);
         const std::int32_t response =
             platform::ShowWideMessage(kCutMessage55DE20, kCutCaption55DE30, 0x11);
-        if (response != 1) {
-            return response;
+        if (response == 1) {
+            ::PostMessageW(platform::gLegacyWindow, 0x10, 0, 0);
         }
-        return ::PostMessageW(reinterpret_cast<HWND>(platform::gLegacyWindow), 0x10, 0, 0);
+        return;
     }
 
     static_cast<std::uint32_t>(std::fread(session.WorldScene().map.data.aut, 1, 477603, file));
-    return std::fclose(file);
+    std::fclose(file);
 }
 
 // 原 [0x468200,0x46828D)：四次独立读取玩家坐标，裁剪后发布两个跨度。
@@ -2871,13 +2862,12 @@ std::int32_t __cdecl GetPlayerMapCoordinateSum_46CEC0(session::ClientSession& se
 }
 
 // 原 [0x46CEE0,0x46CEFB)：同一读序，结果写入独立的 AF10C0。
-std::int32_t __cdecl StorePlayerMapCoordinateSum_46CEE0(session::ClientSession& session)
+void __cdecl StorePlayerMapCoordinateSum_46CEE0(session::ClientSession& session)
 {
     const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t result =
         (session.WorldScene().map.crypt->playerX + static_cast<std::int32_t>(y));
     session.WorldScene().map.playerCoordinateSum = std::bit_cast<std::uint32_t>(result);
-    return result;
 }
 
 // 原 [0x468330,0x468511)：保留六次临时构造/析构及快照与 F32 写入交错。
@@ -2889,7 +2879,7 @@ std::uint32_t __cdecl SetPlayerMapPosition_468330(session::ClientSession& sessio
 
     session.WorldScene().map.crypt->playerY = static_cast<std::int32_t>(y);
 
-    static_cast<void>(StorePlayerMapCoordinateSum_46CEE0(session));
+    StorePlayerMapCoordinateSum_46CEE0(session);
     const double currentX =
         static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
     session.WorldScene().map.worldXBits = std::bit_cast<std::uint32_t>(
@@ -2991,7 +2981,7 @@ std::int32_t* InitializeWorldMapState_467F30(session::ClientSession& session)
     session.WorldScene().pendingDirectionalTransitionSequence = 0xFFFFu;
     session.WorldScene().movement.finalFacingDirection = 0xFFFFu;
 
-    static_cast<void>(ResetMapProjectionState_468F30(session));
+    ResetMapProjectionState_468F30(session);
     session.WorldScene().movement.mapWindowReloadPending = 0;
     return InitializeMapGraphicNumberTable_46CF20();
 }
@@ -3020,8 +3010,8 @@ std::int16_t* __cdecl ClipMapRectangleToBounds_468290(session::ClientSession& se
     return yEnd;
 }
 
-// 原 [0x468C00,0x468C32)：独立重读窗口状态，写完整 WORD 并返回左边界。
-std::int32_t __cdecl SetMapCellHitValue_468C00(session::ClientSession& session,
+// 原 [0x468C00,0x468C32)：独立重读窗口状态，写完整 WORD。
+void __cdecl SetMapCellHitValue_468C00(session::ClientSession& session,
     const std::int32_t x, const std::int32_t y, const std::uint16_t value)
 {
     const std::int32_t top = session.WorldScene().map.yStart;
@@ -3029,7 +3019,6 @@ std::int32_t __cdecl SetMapCellHitValue_468C00(session::ClientSession& session,
     const std::int32_t left = session.WorldScene().map.xStart;
     const std::int32_t index = x - left + span * (y - top);
     session.WorldScene().map.data.hits[static_cast<std::size_t>(index)] = value;
-    return left;
 }
 
 // MHT01：原 [0x46AE60,0x46AE94)；Y/跨度取样后求 Y 差再取 X，原低 BYTE 比较返完整 0/1。
@@ -3230,33 +3219,33 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         }
         render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         skillOperation.rebirthEnabled = 0;
         ResetMapDrawCacheCounts_46BD40();
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
         RenderChara_521F20(session);
         audio::ResetBgmPlayback_52B940(session);
         DrawMapSceneWithMarkers_469020(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         input::ProcessKeyInput_4596D0(session);
         input::BrowseChatHistory_44A1B0(session);
         RenderInput_4590E0(session);
         render::SortTextures_520790();
         if (submitPixels) {
-            static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+            render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         }
         render::gRenderQueueMode103CF10 = 0;
         render::DrawAllQueued_520DD0(session);
         if (submitPixels) {
-            static_cast<void>(render::CopyBackToTemp());
+            render::CopyBackToTemp();
         }
         render::ResetPendingGraphicQueue();
         render::gRenderQueueMode103CF10 = 1;
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         if (worldScene.mapBgmChangePending != 0) {
             static_cast<void>(audio::SelectBgmTarget_52C9C0(session, std::bit_cast<std::int32_t>(worldScene.pendingMapBgmIndex)));
-            static_cast<void>(login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex));
+            login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex);
             static_cast<void>(login::detail::SaveCurrentLoginRecord_520200(session));
             static_cast<void>(cg::audio::LoadAndPlayBGM(session, static_cast<std::uint32_t>(session.Audio().bgmTarget)));
             worldScene.worldBgmResumeIndex = session.Audio().bgmTarget;
@@ -3286,7 +3275,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         return;
     case 200:
         BeginSceneTransition(session);
-        static_cast<void>(CaptureSceneAndSelectEvenVariant_51D750(session));
+        CaptureSceneAndSelectEvenVariant_51D750(session);
         if (submitPixels) {
             platform::gLastRenderDt = static_cast<double>(platform::ReadTickCount64());
         }
@@ -3306,7 +3295,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
     case 202:
         if (session.WorldScene().mapTransitionReplyPending != 0) {
             session.WorldScene().frameBackgroundMode = 0;
-            static_cast<void>(ui::WindowRuntime_Render(session));
+            ui::WindowRuntime_Render(session);
             RenderInput_4590E0(session);
             return;
         }
@@ -3325,11 +3314,11 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         render::ClearSurfaceTransformCache_44D490(session);
         ApplyPendingMapPaletteReply_51D6F0(session);
         if (submitPixels) {
-            static_cast<void>(render::UpdatePalette_450BB0());
+            render::UpdatePalette_450BB0();
         }
         render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         ResetMapDrawCacheCounts_46BD40();
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
         RenderChara_521F20(session);
@@ -3347,23 +3336,23 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         input::BrowseChatHistory_44A1B0(session);
         render::SortTextures_520790();
         if (submitPixels) {
-            static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+            render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         }
         ClearDirectionalMapEffects_46F160(session);
         if ((session.WorldScene().mapEffects.scene.valueC8A73E != 0 && session.WorldScene().mapEffects.scene.valueC8A740 == 0)
             || (static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744) != 0
                 && static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744 >> 16) == 0)) {
-            static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 80));
+            AdvanceMapParticleCycles_46E4C0(session, 80);
         }
         render::gRenderQueueMode103CF10 = 0;
         render::DrawAllQueued_520DD0(session);
         if (submitPixels) {
-            static_cast<void>(render::CopyBackToTemp());
+            render::CopyBackToTemp();
         }
         render::gRenderQueueMode103CF10 = 1;
         render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         const std::uint64_t tick = platform::ReadTickCount64();
         BeginSceneTransition(session);
         SetSceneStateAndNotify(session, 204);
@@ -3386,14 +3375,14 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
             session.WorldScene().logoutToTownPending = 0;
             if (changeBgm != 0) {
                 static_cast<void>(audio::SelectBgmTarget_52C9C0(session, std::bit_cast<std::int32_t>(worldScene.pendingMapBgmIndex)));
-                static_cast<void>(login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex));
+                login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex);
                 static_cast<void>(login::detail::SaveCurrentLoginRecord_520200(session));
                 static_cast<void>(cg::audio::LoadAndPlayBGM(session, static_cast<std::uint32_t>(session.Audio().bgmTarget)));
                 worldScene.worldBgmResumeIndex = session.Audio().bgmTarget;
                 worldScene.mapBgmChangePending = 0;
                 session.Audio().bgmRequest = 1;
             }
-            static_cast<void>(ui::WindowRuntime_Render(session));
+            ui::WindowRuntime_Render(session);
         }
         goto inputTail;
     }
@@ -3403,14 +3392,14 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if ((session.WorldScene().mapEffects.scene.valueC8A73E != 0 && session.WorldScene().mapEffects.scene.valueC8A740 == 0)
             || (static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744) != 0
                 && static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744 >> 16) == 0)) {
-            static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 80));
+            AdvanceMapParticleCycles_46E4C0(session, 80);
         }
         render::gRenderQueueMode103CF10 = 0;
         render::DrawAllQueued_520DD0(session);
         render::ResetPendingGraphicQueue();
         render::gRenderQueueMode103CF10 = 1;
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         const std::uint64_t tick = platform::ReadTickCount64();
         BeginSceneTransition(session);
         SetSceneStateAndNotify(session, 204);
@@ -3427,7 +3416,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
     }
     case 251:
         session.WorldScene().frameBackgroundMode = 0;
-        static_cast<void>(DrawObservationTravelBackground_440FF0(session));
+        DrawObservationTravelBackground_440FF0(session);
         ApplyPendingMapPaletteReply_51D6F0(session);
         static_cast<void>(NextRotationValue_455C70(session));
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
@@ -3435,7 +3424,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         cg::core::NullSub_509080();
         input::ProcessKeyInput_4596D0(session);
         input::BrowseChatHistory_44A1B0(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
         UpdateDayPeriodPaletteAndTimers_458F00(session);
@@ -3449,7 +3438,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if ((session.WorldScene().mapEffects.scene.valueC8A73E != 0 && session.WorldScene().mapEffects.scene.valueC8A740 == 0)
             || (static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744) != 0
                 && static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744 >> 16) == 0)) {
-            static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 80));
+            AdvanceMapParticleCycles_46E4C0(session, 80);
         }
         ApplyPendingMapPaletteReply_51D6F0(session);
         ResetMapDrawCacheCounts_46BD40();
@@ -3458,7 +3447,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         InvalidateMapDrawPosition_4691D0(session);
         DrawMapSceneWithMarkers_469020(session);
         cg::core::NullSub_509080();
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         render::gRenderQueueMode103CF10 = 0;
         render::DrawAllQueued_520DD0(session);
         render::gRenderQueueMode103CF10 = 1;
@@ -3468,18 +3457,18 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if (submitPixels) {
             platform::gLastRenderDt = static_cast<double>(tick);
         }
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         ResetMapDrawCacheCounts_46BD40();
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
         RenderChara_521F20(session);
         DrawMapSceneWithMarkers_469020(session);
         cg::core::NullSub_509080();
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         const std::uint32_t changeBgm = worldScene.mapBgmChangePending;
         session.WorldScene().logoutToTownPending = 0;
         if (changeBgm != 0) {
             static_cast<void>(audio::SelectBgmTarget_52C9C0(session, std::bit_cast<std::int32_t>(worldScene.pendingMapBgmIndex)));
-            static_cast<void>(login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex));
+            login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex);
             static_cast<void>(login::detail::SaveCurrentLoginRecord_520200(session));
             static_cast<void>(cg::audio::LoadAndPlayBGM(session, static_cast<std::uint32_t>(session.Audio().bgmTarget)));
             worldScene.worldBgmResumeIndex = session.Audio().bgmTarget;
@@ -3510,7 +3499,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         if (worldScene.normalSceneInitialized == 1) {
             render::ResetPendingGraphicQueue();
             cg::render::gTextQueue.count = 0;
-            static_cast<void>(render::ResetGraphicCache_456D30());
+            render::ResetGraphicCache_456D30();
             ResetMapDrawCacheCounts_46BD40();
             static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
             RenderChara_521F20(session);
@@ -3521,7 +3510,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
             if (session.Audio().bgmRequest == 0) {
                 if (worldScene.mapBgmChangePending != 0) {
                     static_cast<void>(audio::SelectBgmTarget_52C9C0(session, std::bit_cast<std::int32_t>(worldScene.pendingMapBgmIndex)));
-                    static_cast<void>(login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex));
+                    login::detail::CaptureCharacterBgmTarget_520750(session, session.Connection().LoginRequests().selectedCharacterIndex);
                     static_cast<void>(login::detail::SaveCurrentLoginRecord_520200(session));
                     static_cast<void>(cg::audio::LoadAndPlayBGM(session, static_cast<std::uint32_t>(session.Audio().bgmTarget)));
                     worldScene.worldBgmResumeIndex = session.Audio().bgmTarget;
@@ -3534,7 +3523,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
                 }
                 session.Audio().bgmRequest = 1;
             }
-            static_cast<void>(ui::WindowRuntime_Render(session));
+            ui::WindowRuntime_Render(session);
             if ((session.WorldScene().mapEffects.scene.valueC8A73E == 0 && session.WorldScene().mapEffects.scene.valueC8A740 != 0)
                 || (static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744) == 0
                     && static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744 >> 16) != 0)) {
@@ -3547,28 +3536,28 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
             RenderInput_4590E0(session);
             render::SortTextures_520790();
             if (submitPixels) {
-                static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+                render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
             }
             ClearDirectionalMapEffects_46F160(session);
             if ((session.WorldScene().mapEffects.scene.valueC8A73E != 0 && session.WorldScene().mapEffects.scene.valueC8A740 == 0)
                 || (static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744) != 0
                     && static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744 >> 16) == 0)) {
-                static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 80));
+                AdvanceMapParticleCycles_46E4C0(session, 80);
             }
             ApplyPendingMapPaletteReply_51D6F0(session);
             if (submitPixels) {
-                static_cast<void>(render::UpdatePalette_450BB0());
+                render::UpdatePalette_450BB0();
             }
             UpdateDayPeriodPaletteAndTimers_458F00(session);
             render::gRenderQueueMode103CF10 = 0;
             render::DrawAllQueued_520DD0(session);
             if (submitPixels) {
-                static_cast<void>(render::CopyBackToTemp());
+                render::CopyBackToTemp();
             }
             render::gRenderQueueMode103CF10 = 1;
             render::ResetPendingGraphicQueue();
             cg::render::gTextQueue.count = 0;
-            static_cast<void>(render::ResetGraphicCache_456D30());
+            render::ResetGraphicCache_456D30();
             const std::uint64_t tick = platform::ReadTickCount64();
             const std::uint32_t gate = session.WorldScene().logoutToTownPending;
             if (submitPixels) {
@@ -3606,7 +3595,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
     }
     case 20:
         session.WorldScene().frameBackgroundMode = 0;
-        static_cast<void>(CaptureMapTilesForTransition_51D640(session));
+        CaptureMapTilesForTransition_51D640(session);
         SetSceneStateAndNotify(session, 3);
         [[fallthrough]];
     case 3: {
@@ -3616,12 +3605,12 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         ResetMapActorDrawKeys_4468F0(session);
         const bool mapInputReady = !session.Tactical().view;
         if (mapInputReady) {
-            static_cast<void>(UpdateMapMouseTargetAndButtons_46F680(session));
+            UpdateMapMouseTargetAndButtons_46F680(session);
         }
         OpenPendingBattleResultWindow_504A50(session);
         static_cast<void>(NextRotationValue_455C70(session));
         if (mapInputReady) {
-            static_cast<void>(UpdateWorldMapInputAndMovement_469C90(session));
+            UpdateWorldMapInputAndMovement_469C90(session);
         }
         ResetMapDrawCacheCounts_46BD40();
         SynchronizeTimedMapNoticeWindow_455FC0(session);
@@ -3632,7 +3621,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         cg::core::NullSub_509080();
         input::ProcessKeyInput_4596D0(session);
         input::BrowseChatHistory_44A1B0(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
         UpdateDayPeriodPaletteAndTimers_458F00(session);
@@ -3668,7 +3657,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
         return;
     }
     case 4:
-        static_cast<void>(CaptureSceneAndSelectEvenVariant_51D750(session));
+        CaptureSceneAndSelectEvenVariant_51D750(session);
         session.WorldScene().frameBackgroundMode = 2;
         ui::WindowRuntime_ProcessScene(session);
         static_cast<void>(cg::yobi::ClearObservationGroups_43F230(session));
@@ -3686,7 +3675,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session)
 
 waitFrame:
     if (submitPixels) {
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
     }
     ++worldScene.normalSceneWaitFrames;
     return;
@@ -3700,17 +3689,16 @@ inputTail:
 }
 
 // 原 [0x51D750,0x51D781)：复制结果不影响后续随机调用和完整 W32 写入。
-std::uint32_t CaptureSceneAndSelectEvenVariant_51D750(session::ClientSession& session)
+void CaptureSceneAndSelectEvenVariant_51D750(session::ClientSession& session)
 {
     if (cg::session::GetClientHost().CurrentSession() == &session) {
-        static_cast<void>(render::CopyBackToTemp());
+        render::CopyBackToTemp();
     }
     const std::uint32_t bits = static_cast<std::uint32_t>(
         platform::RandomRange_46FAF0(0, 35));
     const std::uint8_t low = static_cast<std::uint8_t>(bits) & 0xFEu;
     const std::uint32_t result = (bits & 0xFFFFFF00u) | low;
     session.WorldScene().capturedTransitionVariant = result;
-    return result;
 }
 
 // 原 [0x51D6F0,0x51D743)：只消费 -1 与非负回复，其他负值保持原状态。
@@ -3771,11 +3759,10 @@ void __cdecl UpdateDayPeriodPaletteAndTimers_458F00(session::ClientSession& sess
     UpdatePlayerCountdown_458F40(session);
 }
 
-// GTP01：原 [0x519EB0,0x519EBA)；只写玩家唯一 W32 对象号，完整 S32 原样返回。
-std::int32_t __cdecl SetPlayerObjectIndex_519EB0(session::ClientSession& session, const std::int32_t value)
+// GTP01：原 [0x519EB0,0x519EBA)；只写玩家唯一 W32 对象号。
+void __cdecl SetPlayerObjectIndex_519EB0(session::ClientSession& session, const std::int32_t value)
 {
     session.WorldScene().player->objectIndex = std::bit_cast<std::uint32_t>(value);
-    return value;
 }
 
 // 原函数：0x0043CBB0。
@@ -3818,7 +3805,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         }
         if (session.WorldScene().mapEffects.scene.valueC8A73E != 0
             || static_cast<std::uint16_t>(session.WorldScene().mapEffects.scene.valueC8A744) != 0) {
-            static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 160));
+            AdvanceMapParticleCycles_46E4C0(session, 160);
         }
         cg::yobi::YobiClearUp_404D30(session);
         cg::yobi::InitializeBattleScene_4383F0(session);
@@ -3882,7 +3869,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
             platform::gLastRenderDt = static_cast<double>(tick);
         }
         static_cast<void>(ProcessSceneTransitionEffect_51FDE0(session, 13, 8, 0x40000000U, true));
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         cg::core::NullSub_509080();
         SetSceneStateAndNotify(session, session.WorldScene().sceneState + 1);
@@ -3899,14 +3886,14 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
             }
             input::ProcessKeyInput_4596D0(session);
             input::BrowseChatHistory_44A1B0(session);
-            static_cast<void>(ui::WindowRuntime_Render(session));
+            ui::WindowRuntime_Render(session);
             RenderInput_4590E0(session);
             cg::input::DrawAndAdvanceInputCaret_44A410(session);
             cg::core::NullSub_509080();
             ui::WindowRuntime_ProcessScene(session);
             SetSceneStateAndNotify(session, session.WorldScene().sceneState + 1);
         } else {
-            static_cast<void>(ui::WindowRuntime_Render(session));
+            ui::WindowRuntime_Render(session);
             RenderInput_4590E0(session);
             cg::core::NullSub_509080();
         }
@@ -3922,7 +3909,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         RenderChara_521F20(session);
         input::BrowseChatHistory_44A1B0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         static_cast<void>(NextRotationValue_455C70(session));
         if ((*reinterpret_cast<const unsigned char*>(&session.WorldScene().battle.playerFlags) & 0x40U) != 0) {
@@ -3983,7 +3970,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         cg::yobi::DrawBattleActorNames_43CA80(session);
         input::BrowseChatHistory_44A1B0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         static_cast<void>(NextRotationValue_455C70(session));
         if (cg::yobi::ReturnBattleActorsToFormation_43C910(session) == 1) {
@@ -4004,7 +3991,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         cg::yobi::DrawBattleActorNames_43CA80(session);
         input::BrowseChatHistory_44A1B0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         static_cast<void>(NextRotationValue_455C70(session));
         ui::detail::WindowBattleCommand_Dispatch(session);
@@ -4019,7 +4006,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         cg::yobi::DrawBattleActorNames_43CA80(session);
         input::BrowseChatHistory_44A1B0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         static_cast<void>(NextRotationValue_455C70(session));
         UpdatePlayerCountdown_458F40(session);
@@ -4050,7 +4037,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         RenderChara_521F20(session);
         input::BrowseChatHistory_44A1B0(session);
         cg::input::DrawAndAdvanceInputCaret_44A410(session);
-        static_cast<void>(ui::WindowRuntime_Render(session));
+        ui::WindowRuntime_Render(session);
         RenderInput_4590E0(session);
         static_cast<void>(NextRotationValue_455C70(session));
         UpdatePlayerCountdown_458F40(session);
@@ -4059,12 +4046,12 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         battleScene.activeEventMask = 0;
         battleScene.exitRequested = 1;
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
-        static_cast<void>(cg::yobi::ConsumeBattleExitMessages_43BAA0(session));
+        cg::yobi::ConsumeBattleExitMessages_43BAA0(session);
         cg::yobi::ClearBattleAppendEffects_43BED0(session);
         battleScene.sceneIndex = 22;
         session.WorldScene().battle.allEntries.fill(nullptr);
         static_cast<void>(cg::audio::BeginBgmFadeOut_52B990(session));
-        static_cast<void>(CaptureSceneAndSelectEvenVariant_51D750(session));
+        CaptureSceneAndSelectEvenVariant_51D750(session);
         const std::uint16_t firstEffect = readBattleEffectWord(session.WorldScene().mapEffects.scene.valueC8A768, 0);
         const bool firstEffectPresent = firstEffect != 0;
         session.WorldScene().frameBackgroundMode = 2;
@@ -4073,7 +4060,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
             || readBattleEffectWord(session.WorldScene().mapEffects.scene.valueC8A76C, 0) != 0
             || readBattleEffectWord(session.WorldScene().mapEffects.scene.valueC8A76C, 2) != 0) {
             clearBattleEffects();
-            static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 160));
+            AdvanceMapParticleCycles_46E4C0(session, 160);
         }
         const std::int32_t currentState = session.WorldScene().sceneState;
         const std::int32_t nextState = currentState + 1;
@@ -4093,7 +4080,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         }
         ui::WindowRuntime_ProcessScene(session);
         render::ClearSurfaceTransformCache_44D490(session);
-        static_cast<void>(SetCurrentSceneTypeAndState(session, 9, 1));
+        SetCurrentSceneTypeAndState(session, 9, 1);
         script::UpdateLuaScene(session);
         cg::yobi::YobiClearUp_404D30(session);
         DetachWorldObjectActions_446610(session);
@@ -4105,11 +4092,11 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
         battleScene.exitRequested = 1;
         battleScene.activeEventMask = 0;
         static_cast<void>(cg::yobi::YobiUpdateAll_404C50(session));
-        static_cast<void>(cg::yobi::ConsumeBattleExitMessages_43BAA0(session));
+        cg::yobi::ConsumeBattleExitMessages_43BAA0(session);
         battleScene.sceneIndex = 22;
         session.WorldScene().battle.allEntries.fill(nullptr);
         static_cast<void>(cg::audio::BeginBgmFadeOut_52B990(session));
-        static_cast<void>(CaptureSceneAndSelectEvenVariant_51D750(session));
+        CaptureSceneAndSelectEvenVariant_51D750(session);
         const std::uint16_t firstEffect = readBattleEffectWord(session.WorldScene().mapEffects.scene.valueC8A768, 0);
         const bool firstEffectPresent = firstEffect != 0;
         session.WorldScene().frameBackgroundMode = 2;
@@ -4118,7 +4105,7 @@ void DrawBattleScene_43CBB0(session::ClientSession& session)
             || readBattleEffectWord(session.WorldScene().mapEffects.scene.valueC8A76C, 0) != 0
             || readBattleEffectWord(session.WorldScene().mapEffects.scene.valueC8A76C, 2) != 0) {
             clearBattleEffects();
-            static_cast<void>(AdvanceMapParticleCycles_46E4C0(session, 160));
+            AdvanceMapParticleCycles_46E4C0(session, 160);
         }
         clearBattleEffects();
         cg::yobi::YobiClearUp_404D30(session);
@@ -4230,7 +4217,7 @@ void* __cdecl PrepareMapTransitionObservationState_51D5B0(session::ClientSession
 }
 
 // 原 [0x469030,0x4691C9)：装载后可选重建第四平面，随后斜向扫描 tile。
-std::int32_t __cdecl LoadAndDrawMapTiles_469030(session::ClientSession& session)
+void __cdecl LoadAndDrawMapTiles_469030(session::ClientSession& session)
 {
     const std::int32_t loadYEnd = session.WorldScene().map.yEnd;
     const std::int32_t loadXEnd = session.WorldScene().map.xEnd;
@@ -4269,8 +4256,8 @@ std::int32_t __cdecl LoadAndDrawMapTiles_469030(session::ClientSession& session)
     const std::int32_t projectionY =
         std::bit_cast<std::int32_t>(session.WorldScene().map.projectionSourceD);
     const std::int32_t rawY = yTriple * 16;
-    std::int32_t result = rawY - (rawY < 0 ? -1 : 0);
-    std::int32_t drawY = (result >> 1) + projectionY;
+    const std::int32_t adjustedY = rawY - (rawY < 0 ? -1 : 0);
+    std::int32_t drawY = (adjustedY >> 1) + projectionY;
     std::int32_t column = 0;
     std::int32_t row = spanY - 1;
 
@@ -4285,12 +4272,11 @@ std::int32_t __cdecl LoadAndDrawMapTiles_469030(session::ClientSession& session)
             }
             const std::int32_t index =
                 scanColumn + scanRow * session.WorldScene().map.spanX;
-            result = ResolveMapGraphicNumber_46CF00(
+            const std::int32_t graphic = ResolveMapGraphicNumber_46CF00(
                 session.WorldScene().map.data.tiles[static_cast<std::size_t>(index)]);
-            if (result > 999 && drawX >= -32 && drawX < platform::gWindowWidth + 32 &&
+            if (graphic > 999 && drawX >= -32 && drawX < platform::gWindowWidth + 32 &&
                 drawY >= -24 && drawY < platform::gWindowHeight + 24) {
-                result = cg::render::DrawGraphic(
-                    drawX, drawY, 5, result, 0, nullptr);
+                static_cast<void>(cg::render::DrawGraphic(drawX, drawY, 5, graphic, 0, nullptr));
             }
             --scanRow;
             drawX -= 64;
@@ -4304,7 +4290,6 @@ std::int32_t __cdecl LoadAndDrawMapTiles_469030(session::ClientSession& session)
         }
         drawY -= 24;
     }
-    return result;
 }
 
 // 原 [0x4693F0,0x4697C9)：tile 扫描、obj 扫描与尺寸向上覆盖共用同一输出。
@@ -4502,13 +4487,12 @@ void __cdecl InitializeMapSceneResources_46DA80(
     cg::yobi::ClearRegisteredMapActions_46DD40(session);
 }
 
-// 原 [0x46A9E0, 0x46A9F4)；依次清三槽并返回完整 32 位零。
-std::int32_t __cdecl ResetPendingPathEvent_46A9E0(session::ClientSession& session)
+// 原 [0x46A9E0, 0x46A9F4)；依次清三槽。
+void __cdecl ResetPendingPathEvent_46A9E0(session::ClientSession& session)
 {
     session.WorldScene().movement.pendingEventActive = 0;
     session.WorldScene().movement.pendingEventSteps = 0;
     session.WorldScene().movement.pendingEventType = 0;
-    return 0;
 }
 
 // PDH01：原 [0x46AA00,0x46AB56)；X/Y 字段取样后先 Y 更新，两整数差再落 F32，保早退 Y/pending 序。
@@ -4622,11 +4606,11 @@ void __cdecl QueueNextMovementDirections_46ABD0(session::ClientSession& session)
 }
 
 // 原函数：0x0046AC10。
-std::uint16_t SendPendingMovementDirections_46AC10(session::ClientSession& session)
+void SendPendingMovementDirections_46AC10(session::ClientSession& session)
 {
     const std::uint16_t count = session.WorldScene().movement.pendingDirectionCount;
     if (std::bit_cast<std::int16_t>(count) <= 0) {
-        return count;
+        return;
     }
     std::int32_t index = 0;
     for (;;) {
@@ -4644,13 +4628,13 @@ std::uint16_t SendPendingMovementDirections_46AC10(session::ClientSession& sessi
     if (session.WorldScene().partyActive != 0) {
         const std::uint32_t flags = ReadPlayerFlags18A(session);
         if ((flags & 0x100u) == 0) {
-            return static_cast<std::uint16_t>(flags);
+            return;
         }
     }
     session.WorldScene().moveDirectionText[static_cast<std::size_t>(index)] = '\0';
     const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
-    return static_cast<std::uint16_t>(
+    static_cast<void>(
         SendCurrentPlayerMovementPath_50C8D0(session, x, y, session.WorldScene().moveDirectionText.data()));
 }
 
@@ -4754,7 +4738,7 @@ network::SendResult __cdecl RequestPlayerCoordinateSynchronization_46AC90(sessio
 }
 
 // 原 [0x46AEA0,0x46AF24)：恢复地图后发送五整数请求，重读序号再自增。
-std::int32_t __cdecl RequestDirectionalMapTransition_46AEA0(session::ClientSession& session)
+void __cdecl RequestDirectionalMapTransition_46AEA0(session::ClientSession& session)
 {
     static_cast<void>(RestorePlayerMovementSnapshot_4681B0(session));
 
@@ -4775,11 +4759,10 @@ std::int32_t __cdecl RequestDirectionalMapTransition_46AEA0(session::ClientSessi
 
     const std::uint32_t nextSequence = session.WorldScene().mapTransitionRequestSequence + 1U;
     session.WorldScene().mapTransitionRequestSequence = nextSequence;
-    return std::bit_cast<std::int32_t>(nextSequence);
 }
 
 // 原 [0x468F30, 0x468F6F)；保持十二次 W32 写入的指令顺序。
-std::int32_t __cdecl ResetMapProjectionState_468F30(session::ClientSession& session)
+void __cdecl ResetMapProjectionState_468F30(session::ClientSession& session)
 {
     session.WorldScene().map.projectionOffsetX = 0;
     session.WorldScene().map.projectionOffsetY = 0;
@@ -4791,7 +4774,6 @@ std::int32_t __cdecl ResetMapProjectionState_468F30(session::ClientSession& sess
     session.WorldScene().map.projectionSourceD = 0;
     session.WorldScene().map.projectionSnapshotC = 0;
     session.WorldScene().map.projectionSnapshotD = 0;
-    return 0;
 }
 
 // 原 [0x468F70,0x468FE4)；F32 局部投影、加 0.5 后截断，依次发布 X/Y 及两槽。
@@ -5280,7 +5262,7 @@ void AdvancePlayerLeaderFollowers_46A940(session::ClientSession& session)
 }
 
 // 原函数：0x0046F680。
-std::uint8_t UpdateMapMouseTargetAndButtons_46F680(session::ClientSession& session)
+void UpdateMapMouseTargetAndButtons_46F680(session::ClientSession& session)
 {
     if (!platform::IsSessionInputTarget(session)) {
         auto& movement = session.WorldScene().movement;
@@ -5288,7 +5270,7 @@ std::uint8_t UpdateMapMouseTargetAndButtons_46F680(session::ClientSession& sessi
         movement.targetLeftHeld = 0;
         movement.targetInteractionClick = 0;
         movement.targetRightHeld = 0;
-        return 0;
+        return;
     }
     const float mouseY = static_cast<float>(
         static_cast<std::int32_t>(session.UiFrame().mouse.state->mouseY));
@@ -5344,7 +5326,7 @@ std::uint8_t UpdateMapMouseTargetAndButtons_46F680(session::ClientSession& sessi
             || session.WorldScene().movement.targetInputOverride != 0 || session.WorldScene().movement.targetInputAndDrawOverride != 0 || session.WorldScene().mapNotice.inputAndDrawOverride != 0)) {
         session.WorldScene().movement.leftHoldDurationMs = 0;
         session.WorldScene().movement.leftPressTick = 0;
-        return static_cast<std::uint8_t>(mouseBelowLimit);
+        return;
     }
 
     const auto leftClick = static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(session));
@@ -5373,7 +5355,6 @@ std::uint8_t UpdateMapMouseTargetAndButtons_46F680(session::ClientSession& sessi
         && session.WorldScene().movement.targetInteractionClick == 0) {
         session.WorldScene().movement.targetRightHeld = 1;
     }
-    return 2;
 }
 
 // 原函数：0x00455A90。
@@ -5446,13 +5427,13 @@ static int FieldTargetY(session::ClientSession& session, const FieldTarget* targ
 }
 
 // NFI01：邻格fIM生产，保两轴双读/F32桥/两tick和先Y后X；现发送普通空格，父主体保持。
-static std::uint32_t RequestAdjacentWorldInteractionAt(session::ClientSession& session,
+static void RequestAdjacentWorldInteractionAt(session::ClientSession& session,
     const FieldTarget* target, network::SendResult* sendResult)
 {
     auto& npcDialog = session.WorldScene().npcDialog;
     std::int32_t result = npcDialog.type;
     if (result != -1) {
-        return std::bit_cast<std::uint32_t>(result);
+        return;
     }
     const std::int32_t signX =
         (session.WorldScene().map.crypt->playerX - static_cast<std::int32_t>(FieldTargetX(session, target)));
@@ -5461,7 +5442,7 @@ static std::uint32_t RequestAdjacentWorldInteractionAt(session::ClientSession& s
         result = -result;
     }
     if (result > 1) {
-        return std::bit_cast<std::uint32_t>(result);
+        return;
     }
     const std::int32_t signY =
         (session.WorldScene().map.crypt->playerY - static_cast<std::int32_t>(FieldTargetY(session, target)));
@@ -5470,13 +5451,13 @@ static std::uint32_t RequestAdjacentWorldInteractionAt(session::ClientSession& s
         result = -result;
     }
     if (result > 1) {
-        return std::bit_cast<std::uint32_t>(result);
+        return;
     }
     const std::int32_t targetY = FieldTargetY(session, target);
     const std::int32_t targetX = FieldTargetX(session, target);
     result = HasWorldObjectAt_4450D0(session, targetX, targetY, 7);
     if (result == 0) {
-        return 0;
+        return;
     }
     const std::int32_t deltaX =
         (static_cast<std::int32_t>(FieldTargetX(session, target)) - session.WorldScene().map.crypt->playerX);
@@ -5489,7 +5470,7 @@ static std::uint32_t RequestAdjacentWorldInteractionAt(session::ClientSession& s
         GetEightWayMapDirection_46CDF0(differenceX, differenceY));
     const std::uint64_t now = platform::ReadTickCount64();
     if (session.WorldScene().lastAdjacentInteractionTick + 500u >= now) {
-        return static_cast<std::uint32_t>(now);
+        return;
     }
     const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
@@ -5497,13 +5478,12 @@ static std::uint32_t RequestAdjacentWorldInteractionAt(session::ClientSession& s
     if (sendResult != nullptr) *sendResult = queued;
     const std::uint64_t sentAt = platform::ReadTickCount64();
     session.WorldScene().lastAdjacentInteractionTick = sentAt;
-    return static_cast<std::uint32_t>(sentAt);
 }
 
 // 原函数：0x0051B3E0。
-std::uint32_t RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& session)
+void RequestAdjacentWorldInteraction_51B3E0(session::ClientSession& session)
 {
-    return RequestAdjacentWorldInteractionAt(session, nullptr, nullptr);
+    RequestAdjacentWorldInteractionAt(session, nullptr, nullptr);
 }
 
 // 原函数：0x0046B370。
@@ -5674,12 +5654,12 @@ FieldRequestResult RequestFieldTurn(session::ClientSession& session, int directi
         return FieldRequestResult::Applied;
     }
     auto result = network::SendResult::Unavailable;
-    static_cast<void>(RequestAdjacentWorldInteractionAt(session, &target, &result));
+    RequestAdjacentWorldInteractionAt(session, &target, &result);
     return FieldSendResult(result);
 }
 
 // 原函数：0x00469C90。
-std::uint8_t UpdateWorldMapInputAndMovement_469C90(session::ClientSession& session)
+void UpdateWorldMapInputAndMovement_469C90(session::ClientSession& session)
 {
     const bool pendingIsZero =
         (session.WorldScene().map.crypt->coordinateSyncPending == 0);
@@ -5687,7 +5667,7 @@ std::uint8_t UpdateWorldMapInputAndMovement_469C90(session::ClientSession& sessi
         session.WorldScene().movement.inputBlocked = 0;
     }
     if ((ReadPlayerActionFlagsByte(session) & 0x80u) != 0) {
-        return static_cast<std::uint8_t>(pendingIsZero);
+        return;
     }
     if (session.WorldScene().movement.targetInteractionClick != 0 && ui::WindowRuntime_ReadUiGate(session) == 0) {
         const std::int32_t targetY = session.WorldScene().movement.cursorTargetY;
@@ -5699,7 +5679,7 @@ std::uint8_t UpdateWorldMapInputAndMovement_469C90(session::ClientSession& sessi
             static_cast<void>(session.Connection().RequestStallContents(objectIndex));
         }
         TurnPlayerTowardCursorTarget_46B370(session);
-        static_cast<void>(RequestAdjacentWorldInteraction_51B3E0(session));
+        RequestAdjacentWorldInteraction_51B3E0(session);
         const std::int32_t secondY = session.WorldScene().movement.cursorTargetY;
         const std::int32_t secondX = session.WorldScene().movement.cursorTargetX;
         const std::int32_t secondIndex = FindWorldObjectAt_445160(session, secondX, secondY, 8);
@@ -5754,9 +5734,10 @@ std::uint8_t UpdateWorldMapInputAndMovement_469C90(session::ClientSession& sessi
     }
     RebuildPartyFollowOrder_46A990(session);
     if (session.WorldScene().partyActive != 0 && (ReadPlayerFlags18A(session) & 0x100u) == 0) {
-        return static_cast<std::uint8_t>(UpdatePartyFollowMovement_46A190(session));
+        static_cast<void>(UpdatePartyFollowMovement_46A190(session));
+    } else {
+        static_cast<void>(UpdatePlayerPathMovement_469FC0(session));
     }
-    return static_cast<std::uint8_t>(UpdatePlayerPathMovement_469FC0(session));
 }
 
 // 原函数：0x00469FC0。
@@ -5809,12 +5790,12 @@ std::uint16_t UpdatePlayerPathMovement_469FC0(session::ClientSession& session)
                             static_cast<void>(DetectPendingPathEvents_46AA00(session));
                         }
                         static_cast<void>(ui::WindowStallBrowse_RequestClose(session));
-                        static_cast<void>(SendPendingMovementDirections_46AC10(session));
+                        SendPendingMovementDirections_46AC10(session);
                     }
                     return std::bit_cast<std::int16_t>(session.WorldScene().movement.pendingDirectionCount);
                 }();
                 if (queuedCount > 0) {
-                    static_cast<void>(RequestMissingMapRectanglesAhead_46AF30(session));
+                    RequestMissingMapRectanglesAhead_46AF30(session);
                     const std::int16_t direction =
                         std::bit_cast<std::int16_t>(session.WorldScene().movement.pendingDirections[0]);
                     PopPendingMovementDirection_46BCF0(session);
@@ -5915,7 +5896,7 @@ void AdvancePlayerWorldMovement_46A700(session::ClientSession& session)
             static_cast<void>(ClearPlayerMovementActive_51A660(session));
         }
         session.WorldScene().mapEffects.scene.value55DE98 = 0xFFFFu;
-        static_cast<void>(StorePlayerMapCoordinateSum_46CEE0(session));
+        StorePlayerMapCoordinateSum_46CEE0(session);
         SynchronizePlayerMapActionPosition_519EE0(session);
         return;
     }
@@ -5986,7 +5967,7 @@ void AdvancePlayerWorldMovement_46A700(session::ClientSession& session)
         session.WorldScene().mapEffects.scene.value55DE98 =
             cg::yobi::ReadYobiDirectionLow16(action);
     }
-    static_cast<void>(StorePlayerMapCoordinateSum_46CEE0(session));
+    StorePlayerMapCoordinateSum_46CEE0(session);
     SynchronizePlayerMapActionPosition_519EE0(session);
 }
 
@@ -6088,7 +6069,7 @@ void CreateOrUpdatePlayerMapActor_519CD0(
     session.WorldScene().player->direction = direction;
     if (oldAction != nullptr) {
         SetPlayerMapAppearance_519E50(session, imageNo, direction);
-        static_cast<void>(SetPlayerMapCoordinates_519EC0(session, x, y));
+        SetPlayerMapCoordinates_519EC0(session, x, y);
         SynchronizePlayerMapActionPosition_519EE0(session);
         return;
     }
@@ -6172,7 +6153,7 @@ void ApplyPlayerActionCommand_51A840(
         SetPlayerAnimationState_51A060(session, characterAction == 30 ? 1 : 0);
         return;
     case 40: case 41: case 42: case 44:
-        static_cast<void>(SetPlayerMapCoordinates_519EC0(session, x, y));
+        SetPlayerMapCoordinates_519EC0(session, x, y);
         static_cast<void>(SetPlayerFacingDirection_51A040(session, direction));
         static_cast<void>(RestorePlayerMovementSnapshot_4681B0(session));
         if (characterAction == 41) {
@@ -6205,7 +6186,7 @@ void ApplyPlayerActionCommand_51A840(
         return;
     case 46:
         if (option1 != 0) {
-            static_cast<void>(SetPlayerStatusIcon_51BDD0(session, option1));
+            SetPlayerStatusIcon_51BDD0(session, option1);
         } else {
             ClearPlayerStatusIcon_51BDF0(session);
         }
@@ -6232,7 +6213,7 @@ void ApplyPlayerActionCommand_51A840(
         return;
     case 51:
         if (IsMapCellBlocked_469810(session, x, y) == 0) {
-            static_cast<void>(SetPlayerMapCoordinates_519EC0(session, x, y));
+            SetPlayerMapCoordinates_519EC0(session, x, y);
         }
         SynchronizePlayerMapActionPosition_519EE0(session);
         static_cast<void>(SetPlayerFacingDirection_51A040(session, direction));
@@ -6244,7 +6225,7 @@ void ApplyPlayerActionCommand_51A840(
             option1, option2, option3, option4, &session.WorldScene().player->imageNo);
         return;
     case 63:
-        static_cast<void>(SetPlayerStatusIcon_51BDD0(session, option1));
+        SetPlayerStatusIcon_51BDD0(session, option1);
         static_cast<void>(SetPlayerFacingDirection_51A040(session, direction));
         return;
     case 64:
@@ -6390,11 +6371,10 @@ cg::yobi::YobiAction* ClearPlayerLeaderMarker_51A5B0(session::ClientSession& ses
 }
 
 // 原函数：0x0051BDD0。
-std::int32_t SetPlayerStatusIcon_51BDD0(session::ClientSession& session, const std::int32_t value)
+void SetPlayerStatusIcon_51BDD0(session::ClientSession& session, const std::int32_t value)
 {
     reinterpret_cast<unsigned char*>(&session.WorldScene().player->flags18C)[2] |= 2u;
     session.WorldScene().player->value190 = value;
-    return value;
 }
 
 // 原函数：0x0051BDF0。
@@ -6436,8 +6416,8 @@ void InitializePlayerRuntimeState_5199A0(network::CgConnection& connection)
     const std::int16_t unusedSelected = selected;
     static_cast<void>(unusedSelected);
     cg::core::NullSub_509080();
-    static_cast<void>(login::detail::RestoreCharacterDisplaySettings_520550(connection.Owner(), selected));
-    static_cast<void>(login::detail::RestoreCharacterBgmTarget_520770(connection.Owner(), selected));
+    login::detail::RestoreCharacterDisplaySettings_520550(connection.Owner(), selected);
+    login::detail::RestoreCharacterBgmTarget_520770(connection.Owner(), selected);
 
     connection.Owner().WorldScene().partyActive = 0;
     for (PetMapCharaSlot& slot : connection.Owner().WorldScene().petMapSlots) {
@@ -6459,40 +6439,36 @@ void InitializePlayerRuntimeState_5199A0(network::CgConnection& connection)
     connection.Owner().WorldScene().player->direction = -1;
 }
 
-// 原 [0x455BD0,0x455C56)：GVC01清理无消费者槽，保留有效状态重置顺序及返回零。
-std::int32_t InitializeWorldSceneFlags_455BD0(session::ClientSession& session)
+// 原 [0x455BD0,0x455C56)：GVC01清理无消费者槽，保留有效状态重置顺序。
+void InitializeWorldSceneFlags_455BD0(session::ClientSession& session)
 {
     session.WorldScene().movement.movementAndFacingBlocked = 0;
     session.WorldScene().mapNotice.startTick = 0;
     session.WorldScene().movement.targetInputAndDrawOverride = 0;
-    return 0;
 }
 
-// 原 [0x504A30,0x504A43)：先加载记录，弃返回，再清两槽并返回完整零。
-std::int32_t InitializeGameplayNotifications_504A30(session::ClientSession& session)
+// 原 [0x504A30,0x504A43)：先加载记录，再清两槽。
+void InitializeGameplayNotifications_504A30(session::ClientSession& session)
 {
     LoadChatInputHistory_44A090(session);
     session.WorldScene().unspentAttributePoints = 0;
     session.WorldScene().battleResult.pendingMode = 0;
-    return 0;
 }
 
-// 原 [0x43C8F0,0x43C90A)；按序写四个独立 S32 槽并返回完整 -1。
-std::int32_t ResetBattleCommandSelection_43C8F0(session::ClientSession& session)
+// 原 [0x43C8F0,0x43C90A)；按序写四个独立 S32 槽。
+void ResetBattleCommandSelection_43C8F0(session::ClientSession& session)
 {
     session.WorldScene().battle.firstActionSelectionMode = 0;
     session.WorldScene().battle.secondActionSelectionMode = 0;
     session.WorldScene().battle.lastCommandPetIndex = -1;
     session.WorldScene().battle.selectedPetTechniqueIndex = -1;
-    return -1;
 }
 
-// 原 [0x504100,0x504113)；LWR03移除旧选择备份CAFEA0，其余两槽清理及返回0保持。
-std::int32_t ResetSceneUiState_504100(session::ClientSession& session)
+// 原 [0x504100,0x504113)；LWR03移除旧选择备份CAFEA0，其余两槽清理保持。
+void ResetSceneUiState_504100(session::ClientSession& session)
 {
     session.WorldScene().unspentAttributePoints = 0;
     session.WorldScene().battleResult.pendingMode = 0;
-    return 0;
 }
 
 // 原函数：0x0045EEE0。
@@ -6743,7 +6719,7 @@ std::int32_t ProcessSceneSlideOut_51D790(
             break;
         }
 
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         switch (mode) {
         case 4:
             for (std::int32_t row = 0; row < 480; ++row) {
@@ -7204,7 +7180,7 @@ std::int32_t ProcessSceneSlideIn_51E0D0(
             }
         }
 
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         switch (mode) {
         case 4:
             for (std::int32_t row = 0; row < 480; ++row) {
@@ -7427,7 +7403,7 @@ std::int32_t ProcessSceneQuadrantTransition_51EC10(
             }
         }
 
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         for (std::size_t index = 0; index < 4; ++index) {
             render::TextureSurface* const source = render::gCpuTempSurface;
             const auto y = static_cast<std::int16_t>(gQuadrantTransitionYFF47D0[index]);
@@ -7595,7 +7571,7 @@ std::int32_t ProcessSceneRandomTileTransition_51EF80(
             break;
         }
 
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         std::array<std::int32_t, 4> rectangle;
         // 原两遍有不同的源读取顺序，先画状态2再画状态1。
         for (std::int32_t index = 0; index < 64; ++index) {
@@ -7675,7 +7651,7 @@ std::int32_t ProcessSceneGridScaleTransition_51F610(
             gImageTransitionScaleFF0D78 = value >= 0 ? 0 : 64;
         }
 
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         std::int32_t index = 959;
         for (std::int32_t sourceY = 464; sourceY >= 0; sourceY -= 16) {
             for (std::int32_t sourceX = 620; sourceX >= 0; sourceX -= 20) {
@@ -7746,7 +7722,7 @@ static std::int32_t ProcessScanlineTransition(
             gImageTransitionScaleFF0D78 = direction >= 0 ? 0 : 480;
         }
 
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
         std::int32_t scale = gImageTransitionScaleFF0D78;
         if (scale > 0) {
             std::int32_t row = 0;
@@ -7840,7 +7816,7 @@ std::int32_t ProcessSceneCenterScanlineTransition_51FC90(
         gHalfTransitionScaleFF0F7C = mode == 0 ? 240 : 0;
     }
 
-    static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+    render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
     std::int32_t scale = gHalfTransitionScaleFF0F7C;
     std::array<std::int32_t, 4> upperRectangle;
     std::array<std::int32_t, 4> lowerRectangle;
@@ -7883,7 +7859,7 @@ std::int32_t ProcessSceneCenterScanlineTransition_51FC90(
 }
 
 // 原函数：0x0045EBB0。
-std::int32_t ProcessLogoutScene_45EBB0(session::ClientSession& session)
+void ProcessLogoutScene_45EBB0(session::ClientSession& session)
 {
     auto& connection = session.Connection();
     auto& logout = session.WorldScene().logout;
@@ -7892,7 +7868,7 @@ std::int32_t ProcessLogoutScene_45EBB0(session::ClientSession& session)
         session.WorldScene().gameplayRepliesSuppressed = 1;
         const std::int32_t transition = ProcessLogoutTransition_45EEE0(session);
         if (transition == 0) {
-            return transition;
+            return;
         }
         cg::login::detail::SaveCurrentClientPreferences_520160(connection);
         logout.transitionPhase = 0;
@@ -7957,14 +7933,13 @@ std::int32_t ProcessLogoutScene_45EBB0(session::ClientSession& session)
     if (finalState == 201) {
         const std::int32_t result = login::UpdateLoginMessage(connection, logout.text);
         if (result == 0) {
-            return result;
+            return;
         }
         connection.Shutdown();
         connection.DisconnectState() = 0;
         cg::yobi::YobiClearUp_404D30(session);
-        return SetCurrentSceneType(session, 2);
+        SetCurrentSceneType(session, 2);
     }
-    return finalState;
 }
 
 // 原 [0x45ED80,0x45ED8B)：只清场景 7 阶段槽，不定义返回值。
@@ -8000,7 +7975,7 @@ std::int32_t UpdateLogoutScene_45ED90(session::ClientSession& session)
     const std::uint32_t phase = logout.requestPhase;
     if (phase == 1) {
         if (connection.LoginRequests().logoutReplyCode != 2) {
-            static_cast<void>(login::detail::BeginLogoutRequest_508C40(connection));
+            login::detail::BeginLogoutRequest_508C40(connection);
         }
         ++logout.requestPhase;
     } else if (phase == 2) {
@@ -8699,43 +8674,40 @@ network::SendResult ToggleGuildInvitePermission_473030(session::ClientSession& s
 }
 
 // 原函数：0x0050BFA0。
-std::uint32_t HandlePlayerOptionsReply_50BFA0(cg::network::CgConnection& connection, const std::int32_t value)
+void HandlePlayerOptionsReply_50BFA0(cg::network::CgConnection& connection, const std::int32_t value)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0) {
-        return gate;
+        return;
     }
     const std::uint32_t options = static_cast<std::uint32_t>(value) & 0xFFFDu;
     connection.Owner().WorldScene().player->options194 = static_cast<std::uint16_t>(options);
-    return options;
 }
 
 // 原函数：0x0050BFC0。
-std::uint16_t HandlePlayerBattleRowReply_50BFC0(cg::network::CgConnection& connection, const std::int32_t value)
+void HandlePlayerBattleRowReply_50BFC0(cg::network::CgConnection& connection, const std::int32_t value)
 {
     const auto low = static_cast<std::uint16_t>(value);
     connection.Owner().WorldScene().player->value1A0 = low;
-    return low;
 }
 
 // 原函数：0x0050CF70。
-std::int32_t HandlePetAttributePointsReply_50CF70(cg::network::CgConnection& connection, const std::int32_t index,
+void HandlePetAttributePointsReply_50CF70(cg::network::CgConnection& connection, const std::int32_t index,
     const std::int32_t value)
 {
     if (index < 0 || static_cast<std::size_t>(index) >= connection.Owner().WorldScene().petRecords->size()) {
-        return index;
+        return;
     }
     (*connection.Owner().WorldScene().petRecords)[index].lvFlag6C = value;
-    return index;
 }
 
-// PTP01：原 [0x50C7A0,0x50C7E4)；首 ×5 后发布 mode，剩余缩放/单 tick 与完整 gate/tick 返回保。
-std::uint32_t HandlePlayerTimerReply_50C7A0(cg::network::CgConnection& connection, const std::int32_t seconds,
+// PTP01：原 [0x50C7A0,0x50C7E4)；首 ×5 后发布 mode，保留剩余缩放和单次 tick 采样。
+void HandlePlayerTimerReply_50C7A0(cg::network::CgConnection& connection, const std::int32_t seconds,
     const std::int32_t mode)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0) {
-        return gate;
+        return;
     }
     const std::int32_t duration = seconds < 0 ? 0 : seconds;
     const std::int32_t firstScale = duration * 5;
@@ -8744,11 +8716,10 @@ std::uint32_t HandlePlayerTimerReply_50C7A0(cg::network::CgConnection& connectio
     const std::uint64_t tick = platform::ReadTickCount64();
     connection.Owner().WorldScene().player->timerTick14 = tick;
     connection.Owner().UiFrame().inputState.chatLogSuppressed = 0;
-    return static_cast<std::uint32_t>(tick);
 }
 
 // 原函数：0x0050CE10。
-std::int32_t HandleSystemChatReply_50CE10(cg::network::CgConnection& connection, const char* const text)
+void HandleSystemChatReply_50CE10(cg::network::CgConnection& connection, const char* const text)
 {
     char source[2024];
     char command[512];
@@ -8765,9 +8736,8 @@ std::int32_t HandleSystemChatReply_50CE10(cg::network::CgConnection& connection,
     AppendChatMessage_44B050(connection.Owner(), cg::text::FromGbkWide(source).c_str(), 4, 3);
     const std::int32_t soundEnabled = platform::gChatNotificationSoundEnabled_554644;
     if (soundEnabled != 0) {
-        return audio::PlaySe_52C450(connection.Owner(), 74, 320);
+        static_cast<void>(audio::PlaySe_52C450(connection.Owner(), 74, 320));
     }
-    return soundEnabled;
 }
 
 // 原函数：0x0050E1A0。
@@ -8803,11 +8773,10 @@ void HandleMapSceneEffectReply_50E650(cg::network::CgConnection& connection, con
 }
 
 // 原函数：0x0050E210。
-std::int32_t HandleNotificationSoundReply_50E210(cg::network::CgConnection& connection, const std::int32_t value)
+void HandleNotificationSoundReply_50E210(cg::network::CgConnection& connection, const std::int32_t value)
 {
-    const std::int32_t gate = std::bit_cast<std::int32_t>(connection.Owner().WorldScene().gameplayRepliesSuppressed);
-    if (gate != 0) {
-        return gate;
+    if (connection.Owner().WorldScene().gameplayRepliesSuppressed != 0) {
+        return;
     }
     std::int32_t sound;
     switch (value) {
@@ -8820,19 +8789,19 @@ std::int32_t HandleNotificationSoundReply_50E210(cg::network::CgConnection& conn
     case 6: sound = 0x42; break;
     case 7: sound = 0x43; break;
     case 8: sound = 0x49; break;
-    default: return value;
+    default: return;
     }
-    return audio::PlaySe_52C450(connection.Owner(), sound, 320);
+    static_cast<void>(audio::PlaySe_52C450(connection.Owner(), sound, 320));
 }
 
-// CTS01：原两点选项低BYTE现场读取，计时/转义/六字段发送与原返回序保持。
+// CTS01：原两点选项低BYTE现场读取，计时/转义/六字段发送顺序保持。
 // 原函数：0x0050C940。
-std::int32_t SendPlayerChatInput_50C940(
+void SendPlayerChatInput_50C940(
     session::ClientSession& session, const input::InputContext* const context, const std::int32_t color)
 {
     auto& chatDisplay = session.WorldScene().chatDisplay;
     if (script::LuaProcessWinMgrChatMessage(session, input::ContextText(*context)) == 1) {
-        return 0;
+        return;
     }
     auto& chat = session.WorldScene().chat;
     const std::int32_t sendColor = color == 4 ? 5 : color;
@@ -8850,9 +8819,9 @@ std::int32_t SendPlayerChatInput_50C940(
             AppendChatMessage_44B050(session, L"目前禁言中" /* 原常量参考：0x0058AFEC。 */, 4, 3);
             const std::int32_t sound = platform::gChatNotificationSoundEnabled_554644;
             if (sound != 0) {
-                return audio::PlaySe_52C450(session, 74, 320);
+                static_cast<void>(audio::PlaySe_52C450(session, 74, 320));
             }
-            return sound;
+            return;
         }
     } else {
         chat.previousTick = chat.currentTick;
@@ -8861,12 +8830,11 @@ std::int32_t SendPlayerChatInput_50C940(
         chat.currentTick = tick;
         if (tick - previous < session.Connection().GameplaySettings().chatMinimumIntervalMs) {
             AppendChatMessage_44B050(session, L"重复发言，禁言三分钟" /* 原常量参考：0x0058B000。 */, 4, 3);
-            std::int32_t result = platform::gChatNotificationSoundEnabled_554644;
-            if (result != 0) {
-                result = audio::PlaySe_52C450(session, 74, 320);
+            if (platform::gChatNotificationSoundEnabled_554644 != 0) {
+                static_cast<void>(audio::PlaySe_52C450(session, 74, 320));
             }
             chat.disabled = 1;
-            return result;
+            return;
         }
     }
     // 原1024字节发送字段：P|占2字节，正文转义后按GBK检查，宽正文不限长。
@@ -8876,7 +8844,7 @@ std::int32_t SendPlayerChatInput_50C940(
     const std::int32_t y = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t x = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
     const auto networkSession = session.Connection().CaptureSession();
-    return static_cast<std::int32_t>(session.Connection().SendChatMessage(
+    static_cast<void>(session.Connection().SendChatMessage(
         x, y, packet, sendColor, range, mode));
 }
 
@@ -8963,12 +8931,12 @@ void HandlePartyMembershipReply_50D000(cg::network::CgConnection& networkConnect
     }
 }
 
-// MPR01：原509650完整444条；掩码推进及六CryptInt/RNG、先三临时值后发布、金额双尾门槛/名字长度和S32返回保。
-std::int32_t HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& connection, const char* const payload)
+// MPR01：原509650完整444条；掩码推进及六CryptInt/RNG、先三临时值后发布、金额双尾门槛/名字长度判断保持。
+void HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& connection, const char* const payload)
 {
     const std::int32_t gate = std::bit_cast<std::int32_t>(connection.Owner().WorldScene().gameplayRepliesSuppressed);
     if (gate != 0) {
-        return gate;
+        return;
     }
     const auto flags = static_cast<std::uint32_t>(
         network::ParseDelimitedBase62_52D0D0(payload, '|', 1));
@@ -9055,9 +9023,7 @@ std::int32_t HandlePlayerPrimaryStatsReply_509650(cg::network::CgConnection& con
         const std::int32_t result =
             network::ParseDelimitedInteger_52CFA0(payload, '|', field);
         connection.Owner().WorldScene().player->value15BCC = result;
-        return result;
     }
-    return 0;
 }
 
 // MPR01：原509BA0完整232条；附加属性按掩码顺序、W16 tribe/三S32金额上限及原步速修正/同action发布保。
@@ -9394,7 +9360,7 @@ void HandleFullPlayerInventoryReply_50BFD0(cg::network::CgConnection& connection
     char memo[256];
     char description[768];
     for (std::int32_t index = 0; index < 28; ++index) {
-        static_cast<void>(ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index));
+        ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index);
         const std::int32_t nameField = 2 + index * 13;
         network::ExtractDelimitedField_52CED0(payload, '|', nameField, 255, name);
         input::UnescapeLegacyTextAndNotify_52D2F0(name);
@@ -9423,7 +9389,7 @@ void HandlePlayerInventoryUpdatesReply_50C260(cg::network::CgConnection& connect
     char description[768];
     std::int32_t field = 1;
     std::int32_t index = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
-    static_cast<void>(ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index));
+    ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index);
     std::int32_t status =
         network::ExtractDelimitedField_52CED0(payload, '|', field + 1, 255, name);
     while (status != 1) {
@@ -9443,7 +9409,7 @@ void HandlePlayerInventoryUpdatesReply_50C260(cg::network::CgConnection& connect
         }
         field += 14;
         index = network::ParseDelimitedInteger_52CFA0(payload, '|', field);
-        static_cast<void>(ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index));
+        ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), index);
         status = network::ExtractDelimitedField_52CED0(payload, '|', field + 1, 255, name);
     }
     arcane::MarkInventoryDirty(connection.Owner());
@@ -9475,8 +9441,8 @@ void HandleInventorySlotSwapReply_50C900(cg::network::CgConnection& connection, 
         return;
     }
     detail::SwapPlayerInventorySlots_51B530(connection.Owner(), first, second);
-    static_cast<void>(ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), first));
-    static_cast<void>(ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), second));
+    ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), first);
+    ui::detail::WindowItem_CancelMatchingItemDrag(connection.Owner(), second);
     ui::detail::WindowTrade_SwapRemoteItems(connection.Owner(), 1, first, second);
     ui::detail::WindowTrade_SwapDisplayItems(connection.Owner(), 1, first, second);
 }
@@ -9972,7 +9938,7 @@ std::wstring FormatMapDataPath_468520(
 }
 
 // 原函数：0x0046C760。
-std::int32_t DrawCurrentAutoMap_46C760(session::ClientSession& session, const std::int32_t x, const std::int32_t y,
+void DrawCurrentAutoMap_46C760(session::ClientSession& session, const std::int32_t x, const std::int32_t y,
     const bool submitPixels)
 {
     if (session.WorldScene().map.resourceMode == 1) {
@@ -9984,8 +9950,10 @@ std::int32_t DrawCurrentAutoMap_46C760(session::ClientSession& session, const st
         session.WorldScene().map.autoMapWindowDirty = 0;
         const std::int32_t height = gAutoMapWindowSizes55DA94[index].height;
         const std::int32_t width = gAutoMapWindowSizes55DA94[index].width;
-        return submitPixels
-            ? render::DrawColorAutoMap_44FEB0(x, y, session.WorldScene().map.data.autoMapColors, width, height) : 0;
+        if (submitPixels) {
+            static_cast<void>(render::DrawColorAutoMap_44FEB0(x, y, session.WorldScene().map.data.autoMapColors, width, height));
+        }
+        return;
     }
     if (session.WorldScene().map.autoMapWindowDirty != 0) {
         const std::int32_t playerY = static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
@@ -9996,8 +9964,9 @@ std::int32_t DrawCurrentAutoMap_46C760(session::ClientSession& session, const st
     const std::int32_t index = session.WorldScene().map.data.autoMapWindowIndex;
     const std::int32_t height = gAutoMapWindowSizes55DA94[index].height;
     const std::int32_t width = gAutoMapWindowSizes55DA94[index].width;
-    return submitPixels
-        ? render::DrawIndexedAutoMap_44F5C0(x, y, session.WorldScene().map.data.autoMapIndices, width, height) : 0;
+    if (submitPixels) {
+        static_cast<void>(render::DrawIndexedAutoMap_44F5C0(x, y, session.WorldScene().map.data.autoMapIndices, width, height));
+    }
 }
 
 // 原 [0x4681B0,0x4681F6)：先读 Y/X 快照并恢复窗口，随后顺序清六槽。
@@ -10042,7 +10011,7 @@ void HandlePlayerPositionReply_5093C0(cg::network::CgConnection& connection, con
     const std::int32_t direction)
 {
     static_cast<void>(detail::UpdatePlayerMapWindow_468200(connection.Owner()));
-    static_cast<void>(SetPlayerMapCoordinates_519EC0(connection.Owner(), x, y));
+    SetPlayerMapCoordinates_519EC0(connection.Owner(), x, y);
     SynchronizePlayerMapActionPosition_519EE0(connection.Owner());
     static_cast<void>(detail::SetPlayerFacingDirection_51A040(connection.Owner(), direction));
 }
@@ -10091,7 +10060,7 @@ void HandleBattleEntryReply_50D120(cg::network::CgConnection& networkConnection,
         networkConnection.Owner().WorldScene().map.crypt->rippleGate = std::int32_t{1};
 
         networkConnection.Owner().WorldScene().movement.directionalTransitionPending = 0;
-        static_cast<void>(SetCurrentSceneTypeAndState(networkConnection.Owner(), 9, 1));
+        SetCurrentSceneTypeAndState(networkConnection.Owner(), 9, 1);
         cg::yobi::YobiClearUp_404D30(networkConnection.Owner());
         detail::DetachWorldObjectActions_446610(networkConnection.Owner());
 
@@ -10294,15 +10263,15 @@ void __cdecl HandleMapRectangleCrcReply_509090(cg::network::CgConnection& connec
 }
 
 // 原 [0x509100,0x5093B6)：同一局部帧中的 WORD 写入可覆盖后续原文。
-std::int32_t __cdecl HandleMapRectangleDataReply_509100(cg::network::CgConnection& connection, const std::int32_t mapId,
+void __cdecl HandleMapRectangleDataReply_509100(cg::network::CgConnection& connection, const std::int32_t mapId,
     const std::int32_t floor, const std::int32_t xStart,
     const std::int32_t yStart, const std::int32_t xEnd,
     const std::int32_t yEnd, const char* const payload)
 {
-    // 原入口只采一次 W32 门禁，非零时透传该样本。
+    // 原入口只采一次 W32 门禁，非零时直接退出。
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0) {
-        return std::bit_cast<std::int32_t>(gate);
+        return;
     }
 
     constexpr std::size_t frameBytes = 0x10594;
@@ -10391,20 +10360,19 @@ std::int32_t __cdecl HandleMapRectangleDataReply_509100(cg::network::CgConnectio
 
     const std::uint32_t state = connection.Owner().WorldScene().mapTransitionAwaitingRectangle;
     if (state != 1) {
-        return std::bit_cast<std::int32_t>(state);
+        return;
     }
     const std::int32_t currentFloor = connection.Owner().WorldScene().map.floor;
     if (currentFloor != floor) {
-        return currentFloor;
+        return;
     }
     connection.Owner().WorldScene().mapTransitionReplyPending = 0;
     connection.Owner().WorldScene().mapTransitionAwaitingRectangle = 0;
     connection.Owner().WorldScene().mapNameReceivedDuringTransition = 0;
-    return 0;
 }
 
 // 原 [0x5093F0,0x509548)：保留地图保存、场景清理和加密对象赋值顺序。
-std::int32_t __cdecl HandleMapChangeReply_5093F0(cg::network::CgConnection& connection, const std::int32_t a2, const std::int32_t a3,
+void __cdecl HandleMapChangeReply_5093F0(cg::network::CgConnection& connection, const std::int32_t a2, const std::int32_t a3,
     const std::int32_t a4, const std::int32_t a5, const std::int32_t a6,
     const std::int32_t a7, const std::int32_t a8, const std::int32_t a9,
     const std::int32_t a10, const std::int32_t a11, const std::int32_t a12,
@@ -10447,12 +10415,11 @@ std::int32_t __cdecl HandleMapChangeReply_5093F0(cg::network::CgConnection& conn
         connection.Owner().WorldScene().mapBgmChangePending = 1;
     }
     connection.Owner().WorldScene().movementPathFourth = static_cast<std::uint32_t>(a13);
-    return a11 > 0 ? a13 : a11;
 }
 
 // 原 [0x509550,0x509642)：原位反转义、两段提取与地图回复状态发布。
-// 原地图名分段字节复制按用户要求改为GBK转宽字符串赋值；提取、长度判断、调色板和返回保持。
-std::int32_t __cdecl HandleMapNameReply_509550(cg::network::CgConnection& connection, char* const payload)
+// 原地图名分段字节复制按用户要求改为GBK转宽字符串赋值；提取、长度判断、调色板处理顺序保持。
+void __cdecl HandleMapNameReply_509550(cg::network::CgConnection& connection, char* const payload)
 {
     std::array<char, 256> text;
     std::array<char, 32> number;
@@ -10480,21 +10447,20 @@ std::int32_t __cdecl HandleMapNameReply_509550(cg::network::CgConnection& connec
     if (connection.Owner().WorldScene().mapTransitionReplyPending == 1) {
         connection.Owner().WorldScene().mapNameReceivedDuringTransition = 1;
     }
-    return 1;
 }
 
 // 原 [51D640,51D6E3)：恢复 C82204 后拷贝整面，queueMode 固定写回 1。
-std::uint32_t CaptureMapTilesForTransition_51D640(session::ClientSession& session)
+void CaptureMapTilesForTransition_51D640(session::ClientSession& session)
 {
     const bool submitPixels = cg::session::GetClientHost().CurrentSession() == &session;
     static_cast<void>(detail::InitializeMapProjectionOrigin_468F70(session));
     render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
-    static_cast<void>(render::ResetGraphicCache_456D30());
-    static_cast<void>(detail::LoadAndDrawMapTiles_469030(session));
+    render::ResetGraphicCache_456D30();
+    detail::LoadAndDrawMapTiles_469030(session);
     render::SortTextures_520790();
     if (submitPixels) {
-        static_cast<void>(render::ClearSurface_4512C0(session.WorldScene().backgroundColor));
+        render::ClearSurface_4512C0(session.WorldScene().backgroundColor);
     }
     const std::uint8_t previousC82204 = session.WorldScene().map.surfaceCacheEnabled;
     session.WorldScene().map.surfaceCacheEnabled = 0;
@@ -10502,25 +10468,24 @@ std::uint32_t CaptureMapTilesForTransition_51D640(session::ClientSession& sessio
     render::DrawAllQueued_520DD0(session);
     session.WorldScene().map.surfaceCacheEnabled = previousC82204;
     if (submitPixels) {
-        static_cast<void>(render::CopyBackToTemp());
+        render::CopyBackToTemp();
     }
     render::gRenderQueueMode103CF10 = 1;
     render::ResetPendingGraphicQueue();
     cg::render::gTextQueue.count = 0;
-    static_cast<void>(render::ResetGraphicCache_456D30());
+    render::ResetGraphicCache_456D30();
     const std::uint64_t tick = platform::ReadTickCount64();
     if (submitPixels) {
         platform::gLastRenderDt = static_cast<double>(tick);
     }
-    return static_cast<std::uint32_t>(tick);
 }
 
 // GTP01：原 [0x50C870,0x50C8C8)；保两次 time/旧 adjustment，持有时段交调色板后再发布两字段。
-std::int32_t __cdecl HandlePlayerWorldTimeReply_50C870(cg::network::CgConnection& connection, const std::int32_t playerValue,
+void __cdecl HandlePlayerWorldTimeReply_50C870(cg::network::CgConnection& connection, const std::int32_t playerValue,
     const std::int32_t timeOffset, const std::int32_t pathValue,
     const std::int32_t adjustment)
 {
-    static_cast<void>(detail::SetPlayerObjectIndex_519EB0(connection.Owner(), playerValue));
+    detail::SetPlayerObjectIndex_519EB0(connection.Owner(), playerValue);
     connection.Owner().WorldScene().gameTime.serverSeconds = std::bit_cast<std::uint32_t>(timeOffset);
     connection.Owner().WorldScene().gameTime.localSeconds = static_cast<std::uint64_t>(
         ::_time64(nullptr));
@@ -10530,7 +10495,6 @@ std::int32_t __cdecl HandlePlayerWorldTimeReply_50C870(cg::network::CgConnection
     static_cast<void>(render::SelectSessionPalette(connection.Owner(), category, 0));
     connection.Owner().WorldScene().map.cachePathKey = pathValue;
     connection.Owner().WorldScene().gameTime.adjustmentSeconds = std::bit_cast<std::uint32_t>(adjustment);
-    return adjustment;
 }
 
 // 原 [0x46CF00, 0x46CF1A)；上界外返回入口位模式，上界内读唯一共享表。
@@ -11040,9 +11004,9 @@ void RequestPlayerEmote_4FA8E0(session::ClientSession& session, const std::int32
 }
 
 // 原函数：0x00519EC0。
-std::uint32_t SetPlayerMapCoordinates_519EC0(session::ClientSession& session, const std::int32_t x, const std::int32_t y)
+void SetPlayerMapCoordinates_519EC0(session::ClientSession& session, const std::int32_t x, const std::int32_t y)
 {
-    return detail::SetPlayerMapPosition_468330(session, x, y);
+    static_cast<void>(detail::SetPlayerMapPosition_468330(session, x, y));
 }
 
 // 原函数：0x0051C0D0。
@@ -11136,14 +11100,13 @@ std::int8_t RequestPlayerStatusIcon_51BE50(session::ClientSession& session, cons
     return std::bit_cast<std::int8_t>(static_cast<std::uint8_t>(result));
 }
 
-// 原 [0x46BD40,0x46BD57)：按指令顺序清四个独立 W32 槽，返回完整 EAX32 零。
-std::int32_t ResetMapDrawCacheCounts_46BD40()
+// 原 [0x46BD40,0x46BD57)：按指令顺序清四个独立 W32 槽。
+void ResetMapDrawCacheCounts_46BD40()
 {
     detail::gPrimaryMapGraphicCount_9FB934 = 0;
     detail::gMapObjectGraphicCount_9FB928 = 0;
     detail::gSpecialMapGraphicCount_9A86C0 = 0;
     detail::gMapAttachmentDrawCount_9A7F78 = 0;
-    return 0;
 }
 
 } // namespace cg::world

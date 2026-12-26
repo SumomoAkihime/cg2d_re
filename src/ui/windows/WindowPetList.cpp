@@ -595,7 +595,7 @@ WindowPrototype gWindowPrototypePetList {0, 4, 3, 85, 323, 281, 0x80010101u, 259
 // 窗口函数实现。
 
 // 原函数：0x0048C150。
-std::int32_t WindowPetList_ResetSelection(session::ClientSession& session)
+void WindowPetList_ResetSelection(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
     business.valueD673D0 = 5;
@@ -611,7 +611,6 @@ std::int32_t WindowPetList_ResetSelection(session::ClientSession& session)
     business.valuesD2EAA0[0] = 0;
     business.valuesD2EAA0[1] = -1;
     business.valuesD2EAA0[2] = -1;
-    return -1;
 }
 
 // 原511AE0三处调用均先逆序读取五状态，最后读取socket。
@@ -704,7 +703,7 @@ static std::int32_t WindowPetList_HandleButtons(WindowInstance& callbackWindow, 
         } else if ((events & MouseFlag_Hover) != 0 && (events & MouseFlag_RDownEvent) != 0) {
             const std::int16_t selected = petIndex(row);
             if ((*callbackWindow.ownerSession->WorldScene().petRecords)[selected].used != 0) {
-                static_cast<void>(WindowPetDrag_Start(*callbackWindow.ownerSession, selected, 0));
+                WindowPetDrag_Start(*callbackWindow.ownerSession, selected, 0);
                 static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
             }
         }

@@ -178,7 +178,7 @@ struct CgConnection::Impl {
     void SplitReceivedBuffer_5173B0(char* const buffer);
     std::int32_t NetworkDispatch_512E40(const platform::ConnectionId expectedId, const void* const received);
     void HandleServerAddressChangeReply_50E6E0(cg::network::CgConnection& networkConnection, const char* const text);
-    std::int32_t HandleVersionUpgradeReply_50E780(cg::network::CgConnection& networkConnection, const std::int32_t value);
+    void HandleVersionUpgradeReply_50E780(cg::network::CgConnection& networkConnection, const std::int32_t value);
     std::int32_t AllocateNetworkWorkspace_516B60(const std::uint32_t bufferLength);
     void ReleaseProtocolWorkspace();
     bool AppendDecodedProtocolBytes(const void* const data, const std::size_t size);
@@ -299,13 +299,12 @@ static std::int32_t DecodeCompressedProtocolFrame(CompressedReceiveState& state)
     return static_cast<std::int32_t>(used);
 }
 
-static std::int32_t BuildProtocolCommand_517510(
+static void BuildProtocolCommand_517510(
     char* const buffer,
     const char* const command)
 {
     // 与服务端nrproto_CreateHeader一致；明文命令不混淆、不生成密文状态尾。
     static_cast<void>(std::sprintf(buffer, "%s ", command));
-    return 0;
 }
 
 // 原509080不读取参数；六个调用形态仍先完成各自的全部解码。
@@ -678,8 +677,8 @@ SendResult CgConnection::Impl::SendConnectionProbe_512C10(
     const std::wstring_view text)
 {
     const auto session = owner.CaptureSession();
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(this->sendMessageBuffer), "Or"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(this->sendMessageBuffer), "Or");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         this->workspaceCapacity);
     std::uint8_t* const token = FormatProtocolTextToken_517160(text);
@@ -943,17 +942,16 @@ void CgConnection::Impl::HandleServerAddressChangeReply_50E6E0(cg::network::CgCo
     previous = address;
 }
 
-std::int32_t CgConnection::Impl::HandleVersionUpgradeReply_50E780(cg::network::CgConnection& connection, const std::int32_t value)
+void CgConnection::Impl::HandleVersionUpgradeReply_50E780(cg::network::CgConnection& connection, const std::int32_t value)
 {
     const std::int32_t sceneType = connection.Owner().WorldScene().sceneType;
     const auto lowByte = static_cast<std::uint8_t>(value);
     this->value58ADA4 = lowByte;
     if (sceneType != 13) {
-        return value;
+        return;
     }
     const std::int32_t state = lowByte != 0 ? 200 : 100;
     connection.Owner().WorldScene().sceneState = state;
-    return state;
 }
 
 std::int32_t CgConnection::Impl::AllocateNetworkWorkspace_516B60(
@@ -1595,8 +1593,8 @@ SendResult CgConnection::SendCharacterListRequest()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Gp"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Gp");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1613,8 +1611,8 @@ SendResult CgConnection::SendLogoutRequest()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "WA"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "WA");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1631,8 +1629,8 @@ SendResult CgConnection::SendKeepAliveRequest()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "DE"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "DE");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1649,8 +1647,8 @@ SendResult CgConnection::RequestItemTargetAttributes()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "as"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "as");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1667,8 +1665,8 @@ SendResult CgConnection::SendTradeRequest()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ixH"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ixH");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1685,8 +1683,8 @@ SendResult CgConnection::WithdrawTradeConfirmation()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "suI"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "suI");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1703,8 +1701,8 @@ SendResult CgConnection::ToggleBattleRowRequest()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ih"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ih");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1721,8 +1719,8 @@ SendResult CgConnection::RequestLogoutToTown()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "lO"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "lO");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -1739,8 +1737,8 @@ SendResult CgConnection::SendLoginTimestamp(const std::uint32_t tickBits)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "CCL"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "CCL");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolIntegerToken_517120(
@@ -1760,8 +1758,8 @@ SendResult CgConnection::SendVersionUpgradeRequest(const std::int32_t version,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Xoee"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Xoee");
 
     const std::int32_t integerCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -1789,8 +1787,8 @@ SendResult CgConnection::SendCraftDuration(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "IPy"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "IPy");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -1813,8 +1811,8 @@ SendResult CgConnection::SendPlayerMovementPath(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "zA"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "zA");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -1868,8 +1866,8 @@ SendResult CgConnection::SendCharacterLoginRequest(const std::int32_t field4C,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "emRV"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "emRV");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -1905,8 +1903,8 @@ SendResult CgConnection::SendCharacterDeletionRequest(const std::int32_t registN
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Godf"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Godf");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolIntegerToken_517120(registNumber);
@@ -1927,8 +1925,8 @@ SendResult CgConnection::SendAccountLoginRequest(const std::wstring_view executa
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "JFVf"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "JFVf");
 
     const std::int32_t digestCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -1987,8 +1985,8 @@ SendResult CgConnection::SendCharacterCreationRequest(const std::int32_t field1,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "aSEl"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "aSEl");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2034,8 +2032,8 @@ SendResult CgConnection::SendMapTransitionRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "pg"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "pg");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2092,8 +2090,8 @@ SendResult CgConnection::RequestMapRectangle(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "UUN"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "UUN");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2154,8 +2152,8 @@ SendResult CgConnection::SendItemUseRequest(const std::int32_t x, const std::int
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "iVfo"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "iVfo");
     const std::array<std::int32_t, 4> fields {x, y, item, target};
     for (const std::int32_t field : fields) {
         const std::int32_t capacity = std::bit_cast<std::int32_t>(
@@ -2176,8 +2174,8 @@ SendResult CgConnection::SendPositionDirectionInteraction(const std::int32_t x,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "fIM"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "fIM");
     const std::array<std::int32_t, 3> fields {x, y, direction};
     for (const std::int32_t field : fields) {
         const std::int32_t capacity = std::bit_cast<std::int32_t>(
@@ -2233,8 +2231,8 @@ SendResult CgConnection::SendPlayerCoordinates(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "KeOX"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "KeOX");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2263,8 +2261,8 @@ SendResult CgConnection::RequestAlbumEntries(const std::int32_t* values,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "kza"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "kza");
 
     const std::int32_t countCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2295,8 +2293,8 @@ SendResult CgConnection::RequestContactDeletion(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "FPkR"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "FPkR");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolIntegerToken_517120(value);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -2311,8 +2309,8 @@ SendResult CgConnection::SendGuildTextUpdate(const std::int32_t kind, const std:
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ufm"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ufm");
     const std::int32_t kindCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     std::uint8_t* const kindToken = impl_->FormatProtocolIntegerToken_517120(kind);
@@ -2336,8 +2334,8 @@ SendResult CgConnection::SendGuildRankDefinition(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "GY"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "GY");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2374,8 +2372,8 @@ SendResult CgConnection::SendGuildMemberRankChange(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "uHb"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "uHb");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2404,8 +2402,8 @@ SendResult CgConnection::SendDuelRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ik"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ik");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2434,8 +2432,8 @@ SendResult CgConnection::SendSpectateRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "IMv"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "IMv");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2464,8 +2462,8 @@ SendResult CgConnection::SendContactCardRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "vcAz"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "vcAz");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2494,8 +2492,8 @@ SendResult CgConnection::SendGuildInvitation(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "npzi"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "npzi");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2523,8 +2521,8 @@ SendResult CgConnection::RequestGuildMemberDeletion(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "dbQC"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "dbQC");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2545,8 +2543,8 @@ SendResult CgConnection::SendContactMail(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "CV"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "CV");
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(impl_->workspaceCapacity);
     std::uint8_t* const firstToken = impl_->FormatProtocolIntegerToken_517120(first);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -2573,8 +2571,8 @@ SendResult CgConnection::SendGuildMail(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "uId"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "uId");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2611,8 +2609,8 @@ SendResult CgConnection::SendContactPetMail(const std::int32_t first, const std:
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "rMsv"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "rMsv");
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(impl_->workspaceCapacity);
     std::uint8_t* const firstToken = impl_->FormatProtocolIntegerToken_517120(first);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -2651,8 +2649,8 @@ SendResult CgConnection::SendGuildPetMail(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "PfqV"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "PfqV");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2704,8 +2702,8 @@ SendResult CgConnection::RequestProfileCategoryUpdates(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "HoW"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "HoW");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2731,8 +2729,8 @@ SendResult CgConnection::SendPlayerProfile(const std::int32_t field1,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ot"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ot");
 
     const std::int32_t capacity1 = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2801,8 +2799,8 @@ SendResult CgConnection::RequestPlayerProfile(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "TLKH"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "TLKH");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2831,8 +2829,8 @@ SendResult CgConnection::RequestMiniMailContactDeletion(const std::int32_t value
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "wD"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "wD");
 
     const std::int32_t valueCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2861,8 +2859,8 @@ SendResult CgConnection::SendMiniMail(const std::wstring_view text,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "GH"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "GH");
 
     const std::int32_t textCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2890,8 +2888,8 @@ SendResult CgConnection::SetProfileVisibilityRequest(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "lz"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "lz");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2917,8 +2915,8 @@ SendResult CgConnection::SendChatMessage(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "uSr"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "uSr");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -2978,8 +2976,8 @@ SendResult CgConnection::SendPlayerOptions(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "dcMv"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "dcMv");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3001,8 +2999,8 @@ SendResult CgConnection::SendTeamJoinLeaveRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "zn"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "zn");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3042,8 +3040,8 @@ SendResult CgConnection::SendPetStates(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "LKQy"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "LKQy");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3096,8 +3094,8 @@ SendResult CgConnection::MovePetSlotRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ukuy"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ukuy");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3125,8 +3123,8 @@ SendResult CgConnection::RequestSkillTargetAttributes(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "iET"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "iET");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3146,8 +3144,8 @@ SendResult CgConnection::SelectSkillTextTarget(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "McVa"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "McVa");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3167,8 +3165,8 @@ SendResult CgConnection::SelectItemTextTarget(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "mjCv"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "mjCv");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3189,8 +3187,8 @@ SendResult CgConnection::SendItemTargetPair(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "BG"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "BG");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3220,8 +3218,8 @@ SendResult CgConnection::SendWorldActionRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "MIS"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "MIS");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3259,8 +3257,8 @@ SendResult CgConnection::SendPlayerMotionRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "klF"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "klF");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3299,8 +3297,8 @@ SendResult CgConnection::SendSkillUseRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "sM"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "sM");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3344,8 +3342,8 @@ SendResult CgConnection::SelectTradePartnerRequest(const std::int32_t index)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "QeuC"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "QeuC");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolIntegerToken_517120(index);
@@ -3363,8 +3361,8 @@ SendResult CgConnection::SendTradeOffer(const std::wstring_view first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "aiAb"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "aiAb");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3402,8 +3400,8 @@ SendResult CgConnection::PublishStallRequest(const std::wstring_view first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ylGN"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ylGN");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3439,8 +3437,8 @@ SendResult CgConnection::CloseStallRequest()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "JMh"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "JMh");
     return impl_->SendProtocolBuffer_517480(
         impl_->contextId,
         reinterpret_cast<char*>(impl_->sendMessageBuffer));
@@ -3451,8 +3449,8 @@ SendResult CgConnection::RequestStallContents(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ElVN"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ElVN");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3472,8 +3470,8 @@ SendResult CgConnection::PurchaseStallOffer(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "wAo"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "wAo");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3493,8 +3491,8 @@ SendResult CgConnection::SelectBankPageRequest(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "rh"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "rh");
     const std::int32_t capacity =
         std::bit_cast<std::int32_t>(impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolIntegerToken_517120(value);
@@ -3510,8 +3508,8 @@ SendResult CgConnection::SendTradeDecision(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "OU"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "OU");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3531,8 +3529,8 @@ SendResult CgConnection::SelectPlayerTitleRequest(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "zGp"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "zGp");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3552,8 +3550,8 @@ SendResult CgConnection::DeletePlayerTitleRequest(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "tj"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "tj");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3573,8 +3571,8 @@ SendResult CgConnection::SetCustomPlayerTitleRequest(const std::wstring_view tex
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ACwB"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ACwB");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3594,8 +3592,8 @@ SendResult CgConnection::IncreasePlayerAttributeRequest(const std::int32_t value
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "IHw"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "IHw");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3616,8 +3614,8 @@ SendResult CgConnection::IncreasePetAttributeRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "kjSK"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "kjSK");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3646,8 +3644,8 @@ SendResult CgConnection::SwapPlayerSkillOrderRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Noeb"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Noeb");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3677,8 +3675,8 @@ SendResult CgConnection::DropPetRequest(const std::int32_t x,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "FvWm"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "FvWm");
     const std::int32_t xCapacity = std::bit_cast<std::int32_t>(impl_->workspaceCapacity);
     std::uint8_t* const xToken = impl_->FormatProtocolIntegerToken_517120(x);
     static_cast<void>(AppendProtocolText_5170D0(
@@ -3705,8 +3703,8 @@ SendResult CgConnection::SwapPetSkillOrderRequest(const std::int32_t first,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "HJQp"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "HJQp");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3743,8 +3741,8 @@ SendResult CgConnection::RenamePetRequest(const std::int32_t value,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ycX"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "ycX");
 
     const std::int32_t valueCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3782,8 +3780,8 @@ SendResult CgConnection::SendDialogResponse(const std::int32_t first,
     if (TacticalEndpoint() && (owner_.Tactical().Active() || owner_.Tactical().view)) {
         return SendResult::Unavailable;
     }
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "xD"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "xD");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3845,8 +3843,8 @@ SendResult CgConnection::DropItemRequest(const std::int32_t x, const std::int32_
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "QpfE"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "QpfE");
 
     const std::int32_t xCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3886,8 +3884,8 @@ SendResult CgConnection::BeginItemUseRequest(const std::int32_t x, const std::in
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ak"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Ak");
 
     const std::int32_t xCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3927,8 +3925,8 @@ SendResult CgConnection::MoveItemBetweenOwnersRequest(const std::int32_t sourceG
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Cpa"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Cpa");
 
     const std::int32_t sourceGroupCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -3974,8 +3972,8 @@ SendResult CgConnection::SendIuEPacket()
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "iuE"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "iuE");
     return impl_->SendProtocolBuffer_517480(
         impl_->contextId, reinterpret_cast<char*>(impl_->sendMessageBuffer));
 }
@@ -3985,8 +3983,8 @@ SendResult CgConnection::SendBattlePacket(const std::wstring_view text)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Rg"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "Rg");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolTextToken_517160(text);
@@ -4003,8 +4001,8 @@ SendResult CgConnection::DropGoldRequest(const std::int32_t x,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "woz"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "woz");
 
     const std::int32_t xCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -4037,8 +4035,8 @@ SendResult CgConnection::MoveItemStackRequest(const std::int32_t source,
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "yi"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "yi");
 
     const std::int32_t sourceCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -4070,8 +4068,8 @@ SendResult CgConnection::SendSkillRebirthSelection(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "fS"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "fS");
 
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
@@ -4090,8 +4088,8 @@ SendResult CgConnection::AcknowledgeBattleExit(const std::int32_t value)
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "eL"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "eL");
     const std::int32_t capacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);
     std::uint8_t* const token = impl_->FormatProtocolIntegerToken_517120(value);
@@ -4109,8 +4107,8 @@ SendResult CgConnection::SendPlayerPositionAndDirection(const std::int32_t first
 {
     const auto session = CaptureSession();
     if (!impl_->active) return SendResult::Unavailable;
-    static_cast<void>(BuildProtocolCommand_517510(
-        reinterpret_cast<char*>(impl_->sendMessageBuffer), "cZt"));
+    BuildProtocolCommand_517510(
+        reinterpret_cast<char*>(impl_->sendMessageBuffer), "cZt");
 
     const std::int32_t firstCapacity = std::bit_cast<std::int32_t>(
         impl_->workspaceCapacity);

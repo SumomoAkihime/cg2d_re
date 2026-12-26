@@ -301,10 +301,10 @@ std::uint16_t* ShowActorPetTimedStatusIcon_43DAD0(cg::yobi::YobiAction* const ac
 }
 
 // 原函数：0x00449C90。
-std::uint16_t EnableWorldActorModeMarker_449C90(cg::yobi::YobiAction* const action)
+void EnableWorldActorModeMarker_449C90(cg::yobi::YobiAction* const action)
 {
     if (action == nullptr) {
-        return 0;
+        return;
     }
     const auto* const payload = static_cast<const cg::yobi::detail::MapActorPayload*>(action->payload.mapActor);
     auto& flags = (*action->ownerSession->WorldScene().objects)[payload->index].flags42;
@@ -313,7 +313,6 @@ std::uint16_t EnableWorldActorModeMarker_449C90(cg::yobi::YobiAction* const acti
         sampledFlags |= 0x100u;
         flags = sampledFlags;
     }
-    return sampledFlags;
 }
 
 // 原函数：0x00449CC0。

@@ -1488,7 +1488,7 @@ static void ProcessBattleMTransitionHeader(
             FinishBattleEvent_43B6C0(scene);
             return;
         }
-        static_cast<void>(platform::SeedRandom_53B4BF(static_cast<std::uint32_t>(position)));
+        platform::SeedRandom_53B4BF(static_cast<std::uint32_t>(position));
         const std::int32_t xIndex = platform::RandomRange_46FAF0(0, 19);
         // 原X先借角色、读坐标，再借载荷；Y先借角色及载荷，再读坐标。
         const std::int32_t xPosition = scene->ownerSession->WorldScene().battle.mCasterPosition;
@@ -1622,7 +1622,7 @@ static void ProcessBattleMDataHeader(
         }
         YobiAction* const current = scene->ownerSession->WorldScene().battle.allEntries[scene->ownerSession->WorldScene().battle.mCasterPosition];
         if (current->payload.battleActor->rider13C8 != nullptr && riderValue != 0) {
-            static_cast<void>(SetBattleRider_4222B0(current, current->imageNo, riderValue));
+            SetBattleRider_4222B0(current, current->imageNo, riderValue);
         }
         FinishBattleEvent_43B6C0(scene);
         return;
@@ -3484,7 +3484,7 @@ void ParseBattleC_438550(session::ClientSession& session)
         }
         const auto inputFlags = static_cast<std::uint32_t>(detail::TakeBattleCInteger_438450(battle));
         const std::int32_t ridingImage = character_select::ResolveCharacterImageForVersion(session, detail::TakeBattleCInteger_438450(battle));
-        static_cast<void>(detail::SetBattleRider_4222B0(actor, actor->imageNo, ridingImage));
+        detail::SetBattleRider_4222B0(actor, actor->imageNo, ridingImage);
         for (std::int32_t index = 0; index < 2; ++index) {
             const std::int32_t gearImage = character_select::ResolveCharacterImageForVersion(session, detail::TakeBattleCInteger_438450(battle));
             const std::int32_t auxiliaryImage = character_select::ResolveCharacterImageForVersion(session, detail::TakeBattleCInteger_438450(battle));
@@ -3752,7 +3752,7 @@ void ParseBattleC_438550(session::ClientSession& session)
 
 // BEMS01：固定入口payload、各次取包fresh场景指针；仅CHT/BST消费，见doc/cg2d_battle_exit_message_scan_spec.md。
 // 原函数：0x0043BAA0。
-std::int32_t ConsumeBattleExitMessages_43BAA0(session::ClientSession& session)
+void ConsumeBattleExitMessages_43BAA0(session::ClientSession& session)
 {
     auto& battle = session.WorldScene().battle;
     YobiAction* const action = battle.sceneAction;
@@ -3761,7 +3761,7 @@ std::int32_t ConsumeBattleExitMessages_43BAA0(session::ClientSession& session)
     std::array<char, 256> message;
     for (;;) {
         if (detail::GetBattleMHeader_439070(battle, header.data()) == 1) {
-            return 1;
+            return;
         }
         std::int32_t kind = 0;
         while (kind < static_cast<std::int32_t>(detail::kBattleMHeaders553E94.size())

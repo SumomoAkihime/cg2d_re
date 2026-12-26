@@ -50,7 +50,7 @@
 
 namespace cg::render {
 
-static_assert(sizeof(std::uintptr_t) == 8, "SdlPresenter 要求 64 位原生窗口引用。");
+static_assert(sizeof(HWND) == 8, "SdlPresenter 要求 64 位原生窗口引用。");
 static_assert(sizeof(std::uint32_t) == 4, "SdlPresenter 要求每像素 4 字节。");
 
 static SdlPresenter gRendererPresenter;
@@ -395,17 +395,15 @@ SdlPresenter::~SdlPresenter()
 }
 
 bool SdlPresenter::Create(
-    std::uintptr_t nativeWindow, int width, int height, const char* driver) noexcept
+    HWND nativeWindow, int width, int height, const char* driver) noexcept
 {
     if (impl_ != nullptr) {
         return Fail(L"Create", L"实例已创建，须先调用 Destroy。");
     }
-    if (nativeWindow == 0) {
+    if (nativeWindow == nullptr) {
         return Fail(L"Create", L"外部原生窗口引用不能为零。");
     }
-    if (GetWindowThreadProcessId(
-            reinterpret_cast<HWND>(nativeWindow), nullptr)
-        != GetCurrentThreadId()) {
+    if (GetWindowThreadProcessId(nativeWindow, nullptr) != GetCurrentThreadId()) {
         return Fail(L"Create", L"外部窗口无效或不属于当前线程。");
     }
     if (!SDL_IsMainThread()) {
@@ -429,7 +427,7 @@ bool SdlPresenter::Create(
     }
     pending->width = width;
     pending->height = height;
-    pending->nativeWindow = reinterpret_cast<HWND>(nativeWindow);
+    pending->nativeWindow = nativeWindow;
     if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
         return FailSdl(L"SDL_InitSubSystem(VIDEO)");
     }
@@ -451,7 +449,7 @@ bool SdlPresenter::Create(
     if (!SDL_SetPointerProperty(
             pending->windowProperties,
             SDL_PROP_WINDOW_CREATE_WIN32_HWND_POINTER,
-            reinterpret_cast<void*>(nativeWindow))) {
+            nativeWindow)) {
         return FailSdl(L"SDL_SetPointerProperty(WIN32_HWND)");
     }
     // SDL 3.4.8 的 DX11 透明缓冲使用 DISCARD，避开本机 flip 前台约 30 FPS。
@@ -1311,7 +1309,7 @@ std::int32_t SaveScreenshotBitmap_453E80(
 // 原函数：0x00453760。
 void TakeScreenshot_453760(session::ClientSession& session)
 {
-    const HWND window = reinterpret_cast<HWND>(platform::gLegacyWindow);
+    const HWND window = platform::gLegacyWindow;
     const RECT game = platform::SessionGameRect(window);
     POINT origin {game.left, game.top};
     static_cast<void>(ClientToScreen(window, &origin));
@@ -1399,10 +1397,8 @@ void TakeScreenshot_453760(session::ClientSession& session)
                 } else {
                     static_cast<void>(DeleteObject(bitmap));
                     // 保留原成功支路的释放参数及失败残留，详见截图局部适配裁决。
-                    static_cast<void>(ReleaseDC(
-                        reinterpret_cast<HWND>(platform::gLegacyWindow), compatible));
-                    static_cast<void>(ReleaseDC(
-                        reinterpret_cast<HWND>(platform::gLegacyWindow), desktop));
+                    static_cast<void>(ReleaseDC(platform::gLegacyWindow, compatible));
+                    static_cast<void>(ReleaseDC(platform::gLegacyWindow, desktop));
                     if (SaveScreenshotBitmap_453E80(pixels, 640, 480, path.c_str()) != 0) {
                         message = std::format(L"画面已储存。({})" /* 原常量参考：0x005565BC。 */, path);
                     } else {
@@ -1494,9 +1490,7 @@ int IsLost_4536D0()
 int TestCooperativeLevel_44C6B0()
 {
     return SDL_IsMainThread()
-        && GetWindowThreadProcessId(
-               reinterpret_cast<HWND>(platform::gLegacyWindow), nullptr)
-            == GetCurrentThreadId();
+        && GetWindowThreadProcessId(platform::gLegacyWindow, nullptr) == GetCurrentThreadId();
 }
 
 } // namespace cg::render

@@ -209,7 +209,7 @@ public:
         if (target_ && target_ != &requested) Reset();
         if (&requested == &current) return;
         target_ = &requested;
-        const auto window = reinterpret_cast<HWND>(gLegacyWindow);
+        const auto window = gLegacyWindow;
         if (gRendererLost || !window || IsIconic(window) || !gWindowActiveState || !render::CanResizeRenderer()) return;
         canvas_ = current.width != requested.width || current.height != requested.height;
         const UINT effective = requested.dpi > 0 ? static_cast<UINT>(requested.dpi) : GetDpiForWindow(window);
@@ -298,7 +298,7 @@ public:
             return;
         }
         FlushQueues();
-        if (!RestoreWindow(reinterpret_cast<HWND>(gLegacyWindow))) gRendererLost = 1;
+        if (!RestoreWindow(gLegacyWindow)) gRendererLost = 1;
         if (bins_) {
             if (advanced && !bins_->RestoreBindings(host)) gRendererLost = 1;
             bins_->Publish();

@@ -650,12 +650,9 @@ void ReleaseCpuBackTextDc(const HDC dc) noexcept
 }
 
 // 原函数：0x004512C0。
-std::int32_t ClearSurface_4512C0(const std::uint32_t backgroundColor) noexcept
+HRESULT ClearSurface_4512C0(const std::uint32_t backgroundColor) noexcept
 {
-    if (gCpuBackSurface == nullptr) {
-        return -1;
-    }
-    return ClearGpuBack(backgroundColor) ? 0 : -1;
+    return gCpuBackSurface != nullptr && ClearGpuBack(backgroundColor) ? S_OK : E_FAIL;
 }
 
 // 原函数：0x00451350。
@@ -738,26 +735,25 @@ void DrawPaletteRectPrimitive_451350(RECT* rect, const std::uint16_t colorIndex,
     }
 }
 
-bool CopyBackToTemp() noexcept
+int CopyBackToTemp() noexcept
 {
     if (gCpuBackSurface == nullptr || gCpuTempSurface == nullptr) {
-        return false;
+        return -1;
     }
     SDL_Surface* const source = gCpuBackSurface->blitSurface.get();
     SDL_Surface* const destination = GetTextureSdlSurface(gCpuTempSurface);
     // 原空源 RECT 复制完整 Back；BltFast 不裁剪，目标无法容纳时失败。
     if (source == nullptr || destination == nullptr
         || source->w > destination->w || source->h > destination->h) {
-        return false;
+        return -1;
     }
     const SDL_Rect rectangle {0, 0, source->w, source->h};
-    if (!SynchronizeBackToCpu()) { return false; }
-    const bool copied = BlitWithoutSourceColorKey(source, rectangle, destination, rectangle);
-    if (copied) {
-        MarkTextureSurfaceModified(gCpuTempSurface);
-        CaptureGpuDisplayTemp();
+    if (!SynchronizeBackToCpu() || !BlitWithoutSourceColorKey(source, rectangle, destination, rectangle)) {
+        return -1;
     }
-    return copied;
+    MarkTextureSurfaceModified(gCpuTempSurface);
+    CaptureGpuDisplayTemp();
+    return 0;
 }
 
 bool BlitSurfaceRectangleToBack(

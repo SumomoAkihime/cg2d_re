@@ -89,8 +89,8 @@ std::uint32_t ReadSessionMouseWheelDelta(session::ClientSession& session) noexce
 
 void InitializeLegacyMouseStorage(session::ClientSession& session);
 
-// 原 sub_506870@[0x506870,0x50688B)。返回值保持为 0。
-std::int32_t ResetLegacyMouseState_506870(session::ClientSession& session);
+// 原 sub_506870@[0x506870,0x50688B)。
+void ResetLegacyMouseState_506870(session::ClientSession& session);
 
 // 原 MouseEvent::Reset_0@[0x506890,0x5068FF)，严格先赋 X、后赋 Y。
 void ResetLegacyMousePosition_506890(session::ClientSession& session, std::int32_t x, std::int32_t y);
@@ -103,13 +103,13 @@ void UpdateLegacyMouseLeftDown_506900(
     std::int32_t y);
 
 // 原 MouseEvent::UpdateLUp@[0x5069E0,0x506A8B)。
-std::int32_t UpdateLegacyMouseLeftUp_5069E0(
+void UpdateLegacyMouseLeftUp_5069E0(
     session::ClientSession& session,
     std::int32_t x,
     std::int32_t y);
 
 // 原 MouseEvent::UpdateLDbClick@[0x506A90,0x506B44)。
-std::uint32_t UpdateLegacyMouseLeftDoubleClick_506A90(
+void UpdateLegacyMouseLeftDoubleClick_506A90(
     session::ClientSession& session,
     std::int32_t x,
     std::int32_t y);
@@ -122,18 +122,18 @@ void UpdateLegacyMouseRightDown_506B50(
     std::int32_t y);
 
 // 原 sub_506C40@[0x506C40,0x506CEB)，对应右键抬起。
-std::int32_t UpdateLegacyMouseRightUp_506C40(
+void UpdateLegacyMouseRightUp_506C40(
     session::ClientSession& session,
     std::int32_t x,
     std::int32_t y);
 
 // 原 sub_506CF0@[0x506CF0,0x506DA4)，对应右键双击。
-std::uint32_t UpdateLegacyMouseRightDoubleClick_506CF0(
+void UpdateLegacyMouseRightDoubleClick_506CF0(
     session::ClientSession& session,
     std::int32_t x,
     std::int32_t y);
 
-// 原 sub_506DB0@[0x506DB0,0x506DC3)；按 32 位回绕累加滚轮增量并返回原增量。
-std::int32_t AddLegacyMouseWheelDelta_506DB0(session::ClientSession& session, std::int32_t delta) noexcept;
+// 原 sub_506DB0@[0x506DB0,0x506DC3)；按 32 位回绕累加滚轮增量。
+void AddLegacyMouseWheelDelta_506DB0(session::ClientSession& session, std::int32_t delta) noexcept;
 
 } // namespace cg::platform

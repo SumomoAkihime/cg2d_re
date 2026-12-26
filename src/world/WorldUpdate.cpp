@@ -180,11 +180,11 @@ void Update(session::ClientSession& session)
     case 5:
         session.WorldScene().frameBackgroundMode = 0;
         if (login::detail::BindSessionSavedAccount(session)) {
-            static_cast<void>(InitializeAlbum_518C20(session));
+            InitializeAlbum_518C20(session);
             session.WorldScene().chatInputHistory = {};
             session.WorldScene().mail.data->category = {};
         }
-        static_cast<void>(platform::ResetImeOpenStatus_4590A0(session));
+        platform::ResetImeOpenStatus_4590A0(session);
         detail::InitializeChatInputAndLog_449DA0(session);
         detail::ResetPendingPathEvent_46A9E0(session);
         detail::InitializeWorldMapState_467F30(session);

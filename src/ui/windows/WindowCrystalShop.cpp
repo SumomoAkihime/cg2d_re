@@ -713,7 +713,7 @@ static std::int32_t WindowCrystalShop_Draw(WindowInstance& callbackWindow, const
     const WindowDialogTextLine* line = npcLines.data() + 1 + 4 * (-1 - message);
     for (std::int32_t row = 0; row < 4; ++row) {
         if (!line->text.empty()) {
-            static_cast<void>(WindowItem_SplitTooltipLines(*callbackWindow.ownerSession, x, y, 3, 8, 0, line->text.data(), 0, 0));
+            WindowItem_SplitTooltipLines(*callbackWindow.ownerSession, x, y, 3, 8, 0, line->text.data(), 0, 0);
         }
         ++line;
         y += 10;
@@ -1257,7 +1257,7 @@ static std::int32_t WindowCrystalShop_HandleInventory(WindowInstance& callbackWi
             }
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     static_cast<void>(render::DrawText_456780(
         0, 0, 3, 1, 0, L"", 0, 0));
     for (std::int32_t slot = 0; slot < 20; ++slot) {
@@ -1383,7 +1383,7 @@ static std::int32_t WindowCrystalShop_HandleConfirmation(WindowInstance& callbac
     cg::yobi::DrawNineGrid_49BE00(
         245300, 0, 35, 640, 383, 226, -1,
         std::bit_cast<std::int32_t>(std::uint32_t{0x80FFFFFF}), 74, 54);
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 

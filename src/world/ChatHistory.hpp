@@ -24,12 +24,12 @@ namespace cg::world {
 void AppendChatMessage_44B050(
     session::ClientSession& session, std::wstring_view text, std::int32_t color, std::int32_t fontType);
 // 原函数：0x0050C940。
-std::int32_t SendPlayerChatInput_50C940(
+void SendPlayerChatInput_50C940(
     session::ClientSession& session, const input::InputContext* context, std::int32_t color); // 聊天时间/选项门禁后转义发送。 // CTS01：见聊天发送完整合同。
 // 原函数：0x0050C7A0。
-std::uint32_t HandlePlayerTimerReply_50C7A0(cg::network::CgConnection& networkConnection, std::int32_t seconds, std::int32_t mode); // PTP01：原首缩放/mode/剩余缩放/单 tick 序，返完整 gate/tick。
+void HandlePlayerTimerReply_50C7A0(cg::network::CgConnection& networkConnection, std::int32_t seconds, std::int32_t mode); // PTP01：原首缩放/mode/剩余缩放/单 tick 序。
 // 原函数：0x0050CE10。
-std::int32_t HandleSystemChatReply_50CE10(cg::network::CgConnection& networkConnection, const char* text); // 系统提示及可选内嵌音效。
+void HandleSystemChatReply_50CE10(cg::network::CgConnection& networkConnection, const char* text); // 系统提示及可选内嵌音效。
 // 原函数：0x0050CAE0。
 void HandlePlayerChatReply_50CAE0(cg::network::CgConnection& networkConnection, std::int32_t objectIndex, const char* payload,
     std::int32_t color, std::int32_t font); // 聊天回复：原名字过滤、日志与头顶生产。

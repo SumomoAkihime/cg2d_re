@@ -254,7 +254,7 @@ static std::int32_t WindowShopChoice_Draw(WindowInstance& callbackWindow, const 
         currentWindow->state |= 0x8000u;
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 57, 320));
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     return 1;
 }
 

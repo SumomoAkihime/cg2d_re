@@ -567,11 +567,11 @@ static std::int32_t WindowSettings_Draw(WindowInstance& callbackWindow, const st
 static void WindowSettings_Release(WindowInstance& releasedWindow)
 {
     login::detail::CaptureAudioPreferences_520470(*releasedWindow.ownerSession);
-    static_cast<void>(login::detail::CaptureClientPreferenceBytes_520590(*releasedWindow.ownerSession));
+    login::detail::CaptureClientPreferenceBytes_520590(*releasedWindow.ownerSession);
     const std::int32_t selected = releasedWindow.ownerSession->Connection().LoginRequests().selectedCharacterIndex;
-    static_cast<void>(login::detail::CaptureCharacterDisplaySettings_520510(*releasedWindow.ownerSession, selected));
-    static_cast<void>(login::detail::CapturePresetChatTexts_520640(*releasedWindow.ownerSession));
-    static_cast<void>(login::detail::CaptureContactSortMode_5206F0(*releasedWindow.ownerSession));
+    login::detail::CaptureCharacterDisplaySettings_520510(*releasedWindow.ownerSession, selected);
+    login::detail::CapturePresetChatTexts_520640(*releasedWindow.ownerSession);
+    login::detail::CaptureContactSortMode_5206F0(*releasedWindow.ownerSession);
     static_cast<void>(login::detail::SaveCurrentLoginRecord_520200(*releasedWindow.ownerSession));
     static_cast<void>(audio::PlaySe_52C450(*releasedWindow.ownerSession, 57, 320));
 }
@@ -1052,7 +1052,7 @@ static std::int32_t WindowSettings_ButtonMusicDecrease(WindowInstance& callbackW
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
         } else {
             platform::gMusicVolume = volume - 1;
-            static_cast<void>(audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession));
+            audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession);
             cg::text::FormatTo(gSettingsMusicTextD3041C, L"{}", platform::gMusicVolume);
             const std::int32_t width = WindowNumber_MeasureWidth(gSettingsMusicTextD3041C, 3);
             const std::int32_t x = ((37 - width) >> 1) + settingsPanel.offset + 69;
@@ -1094,7 +1094,7 @@ static std::int32_t WindowSettings_ButtonMusicIncrease(WindowInstance& callbackW
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
         } else {
             platform::gMusicVolume = volume + 1;
-            static_cast<void>(audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession));
+            audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession);
             cg::text::FormatTo(gSettingsMusicTextD3041C, L"{}", platform::gMusicVolume);
             const std::int32_t width = WindowNumber_MeasureWidth(gSettingsMusicTextD3041C, 3);
             const std::int32_t x = ((37 - width) >> 1) + settingsPanel.offset + 69;
@@ -1136,7 +1136,7 @@ static std::int32_t WindowSettings_ButtonSoundDecrease(WindowInstance& callbackW
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
         } else {
             platform::gEffectVolume = volume - 1;
-            static_cast<void>(audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession));
+            audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession);
             cg::text::FormatTo(gSettingsEffectTextD2EA64, L"{}", platform::gEffectVolume);
             const std::int32_t width = WindowNumber_MeasureWidth(gSettingsEffectTextD2EA64, 3);
             const std::int32_t x = ((37 - width) >> 1) + settingsPanel.offset + 69;
@@ -1178,7 +1178,7 @@ static std::int32_t WindowSettings_ButtonSoundIncrease(WindowInstance& callbackW
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 55, 320));
         } else {
             platform::gEffectVolume = volume + 1;
-            static_cast<void>(audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession));
+            audio::ApplyBgmVolume_52C3D0(*callbackWindow.ownerSession);
             cg::text::FormatTo(gSettingsEffectTextD2EA64, L"{}", platform::gEffectVolume);
             const std::int32_t width = WindowNumber_MeasureWidth(gSettingsEffectTextD2EA64, 3);
             const std::int32_t x = ((37 - width) >> 1) + settingsPanel.offset + 69;

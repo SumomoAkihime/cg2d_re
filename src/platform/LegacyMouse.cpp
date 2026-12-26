@@ -36,7 +36,7 @@ void InitializeLegacyMouseStorage(session::ClientSession& session)
 }
 
 // 原函数：0x00506870。
-std::int32_t ResetLegacyMouseState_506870(session::ClientSession& session)
+void ResetLegacyMouseState_506870(session::ClientSession& session)
 {
     auto& state = *session.UiFrame().mouse.state;
     const LegacyCryptInt::RawPayload zero{};
@@ -50,7 +50,6 @@ std::int32_t ResetLegacyMouseState_506870(session::ClientSession& session)
     std::memset(reinterpret_cast<std::uint8_t*>(&state) + tail, 0, sizeof(state) - tail);
     session.UiFrame().mouse.requestedCursor = 0;
     state.valueD68DB8 = -1;
-    return 0;
 }
 
 // 原函数：0x00506890。
@@ -84,7 +83,7 @@ void UpdateLegacyMouseLeftDown_506900(
 }
 
 // 原函数：0x005069E0。
-std::int32_t UpdateLegacyMouseLeftUp_5069E0(
+void UpdateLegacyMouseLeftUp_5069E0(
     session::ClientSession& session,
     const std::int32_t x,
     const std::int32_t y)
@@ -102,11 +101,10 @@ std::int32_t UpdateLegacyMouseLeftUp_5069E0(
 
     session.UiFrame().mouse.state->leftDownTick = 0;
     session.UiFrame().mouse.state->leftElapsed = 0;
-    return 0;
 }
 
 // 原函数：0x00506A90。
-std::uint32_t UpdateLegacyMouseLeftDoubleClick_506A90(
+void UpdateLegacyMouseLeftDoubleClick_506A90(
     session::ClientSession& session,
     const std::int32_t x,
     const std::int32_t y)
@@ -125,7 +123,6 @@ std::uint32_t UpdateLegacyMouseLeftDoubleClick_506A90(
     const std::uint64_t tick = ReadTickCount64();
     session.UiFrame().mouse.state->leftDownTick = tick;
     session.UiFrame().mouse.state->leftElapsed = 0;
-    return static_cast<std::uint32_t>(tick);
 }
 
 // 原函数：0x00506B50。
@@ -151,7 +148,7 @@ void UpdateLegacyMouseRightDown_506B50(
 }
 
 // 原函数：0x00506C40。
-std::int32_t UpdateLegacyMouseRightUp_506C40(
+void UpdateLegacyMouseRightUp_506C40(
     session::ClientSession& session,
     const std::int32_t x,
     const std::int32_t y)
@@ -169,11 +166,10 @@ std::int32_t UpdateLegacyMouseRightUp_506C40(
 
     session.UiFrame().mouse.state->rightDownTick = 0;
     session.UiFrame().mouse.state->rightElapsed = 0;
-    return 0;
 }
 
 // 原函数：0x00506CF0。
-std::uint32_t UpdateLegacyMouseRightDoubleClick_506CF0(
+void UpdateLegacyMouseRightDoubleClick_506CF0(
     session::ClientSession& session,
     const std::int32_t x,
     const std::int32_t y)
@@ -192,14 +188,12 @@ std::uint32_t UpdateLegacyMouseRightDoubleClick_506CF0(
     const std::uint64_t tick = ReadTickCount64();
     session.UiFrame().mouse.state->rightDownTick = tick;
     session.UiFrame().mouse.state->rightElapsed = 0;
-    return static_cast<std::uint32_t>(tick);
 }
 
 // 原函数：0x00506DB0。
-std::int32_t AddLegacyMouseWheelDelta_506DB0(session::ClientSession& session, const std::int32_t delta) noexcept
+void AddLegacyMouseWheelDelta_506DB0(session::ClientSession& session, const std::int32_t delta) noexcept
 {
     session.UiFrame().mouse.state->tailReset += static_cast<std::uint32_t>(delta);
-    return delta;
 }
 
 } // namespace cg::platform

@@ -117,7 +117,7 @@ void ProcessOuterScene_45C2D0(network::CgConnection& connection)
     } else if (result == 2) {
         static_cast<void>(detail::PlaySe(connection.Owner(), 54, 320, 240));
         static_cast<void>(::PostMessageW(
-            reinterpret_cast<HWND>(platform::gLegacyWindow), 0x10, 0, 0));
+            platform::gLegacyWindow, 0x10, 0, 0));
     } else if (result < 0) {
         connection.Owner().WorldScene().sceneState = 8;
         sceneUi.outerLoginErrorMessage = L"不正确的帐号和密码。" /* 原55C584「不正確的帳號和密碼。」；20B正文，字面量隐式追加NUL。 */;

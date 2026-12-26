@@ -75,10 +75,10 @@ static WindowInstance* WindowConfirmation_RequestClose(WindowInstance& callbackW
 static wchar_t* WindowConfirmation_RefreshText(WindowInstance& callbackWindow); // 十一文本清理与宽字符LF分行刷新。
 
 // 原函数：0x004AE9C0。
-static std::int32_t WindowConfirmation_RefreshButtons(WindowInstance& callbackWindow); // 六按钮逐项显隐，原最终偏移216。
+static void WindowConfirmation_RefreshButtons(WindowInstance& callbackWindow); // 六按钮逐项显隐。
 
 // 原函数：0x004AEA10。
-static std::int32_t WindowConfirmation_PadText(WindowInstance& callbackWindow, std::wstring& destination, std::wstring_view text); // 按原GBK列宽单位补空格，正文保持UTF-16。
+static void WindowConfirmation_PadText(WindowInstance& callbackWindow, std::wstring& destination, std::wstring_view text); // 按原GBK列宽单位补空格，正文保持UTF-16。
 
 // 原函数：0x004AE5F0。
 static std::int32_t WindowConfirmation_Update(WindowInstance& callbackWindow, std::int32_t value);
@@ -190,7 +190,7 @@ static std::int32_t WindowConfirmation_Update(WindowInstance& callbackWindow, co
 {
     auto& confirmation = callbackWindow.ownerSession->UiFrame().native.confirmation;
     if (value == -1) {
-        static_cast<void>(WindowConfirmation_RefreshButtons(callbackWindow));
+        WindowConfirmation_RefreshButtons(callbackWindow);
         static_cast<void>(WindowConfirmation_RefreshText(callbackWindow));
         const WindowCallback callback = confirmation.initializeCC4250;
         if (callback != nullptr) {
@@ -269,7 +269,7 @@ static wchar_t* WindowConfirmation_RefreshText(WindowInstance& callbackWindow)
     wchar_t* token = std::wcstok(text.data(), L"\n" /* 原常量参考：0x005531C4。 */, &context);
     std::int32_t row = 0;
     while (token != nullptr) {
-        static_cast<void>(WindowConfirmation_PadText(callbackWindow, line, token));
+        WindowConfirmation_PadText(callbackWindow, line, token);
         auto* const dataElement = currentWindow->FindElementById(NativeElementKey(row));
         if (dataElement) {
             auto* const data = dataElement->data.text;
@@ -282,11 +282,11 @@ static wchar_t* WindowConfirmation_RefreshText(WindowInstance& callbackWindow)
 }
 
 // 原函数：0x004AE9C0。
-static std::int32_t WindowConfirmation_RefreshButtons(WindowInstance& callbackWindow)
+static void WindowConfirmation_RefreshButtons(WindowInstance& callbackWindow)
 {
     auto& confirmation = callbackWindow.ownerSession->UiFrame().native.confirmation;
     WindowInstance* const currentWindow = &callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     std::int32_t mask = confirmation.visibleMaskCC4240;
     for (std::int32_t index = 11; index < 17; ++index) {
         if (auto* const indexedElement = currentWindow->FindElementById(NativeElementKey(index)); indexedElement) indexedElement->visible = 0;
@@ -295,11 +295,10 @@ static std::int32_t WindowConfirmation_RefreshButtons(WindowInstance& callbackWi
         }
         mask >>= 1;
     }
-    return 216;
 }
 
 // 原函数：0x004AEA10。
-static std::int32_t WindowConfirmation_PadText(WindowInstance& callbackWindow, std::wstring& destination, const std::wstring_view text)
+static void WindowConfirmation_PadText(WindowInstance& callbackWindow, std::wstring& destination, const std::wstring_view text)
 {
     auto& confirmation = callbackWindow.ownerSession->UiFrame().native.confirmation;
     std::int32_t length = 0; // 原GBK排版单位：ASCII一列，其余完整字符两列。
@@ -314,7 +313,6 @@ static std::int32_t WindowConfirmation_PadText(WindowInstance& callbackWindow, s
         --spaces;
     }
     destination += text;
-    return 0;
 }
 
 } // namespace detail

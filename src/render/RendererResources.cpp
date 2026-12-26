@@ -196,9 +196,9 @@ void PublishRendererPixelFormat32_44BB1E() noexcept
 std::int8_t RendererInit_44B630()
 {
     platform::gRendererLost = 0;
-    const HDC dc = ::GetDC(reinterpret_cast<HWND>(platform::gLegacyWindow));
+    const HDC dc = ::GetDC(platform::gLegacyWindow);
     platform::gDeviceBitsPerPixel = ::GetDeviceCaps(dc, BITSPIXEL);
-    ::ReleaseDC(reinterpret_cast<HWND>(platform::gLegacyWindow), dc);
+    ::ReleaseDC(platform::gLegacyWindow, dc);
     if ((platform::gRendererFlags & 8u) != 0 && platform::gDeviceBitsPerPixel < 16) {
         platform::ShowWideMessage(L"桌面颜色深度低于16位，无法初始化显示画面。", kConfirmCaption, 0x10);
         return 1;

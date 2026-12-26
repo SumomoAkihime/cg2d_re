@@ -112,7 +112,7 @@ void FinishWindowSelectorPreview(YobiAction* const action, const std::uint32_t f
 
 
 // 原函数：0x0045E6E0。
-std::int32_t AdvanceCharacterPreviewAnimation(YobiAction* const action)
+void AdvanceCharacterPreviewAnimation(YobiAction* const action)
 {
     // 原55B2C0，每项依次为动作、持续次数、基图号偏移。
     static constexpr std::array<std::array<std::int32_t, 3>, 16> kPreviewAnimationSequence {{
@@ -139,9 +139,9 @@ std::int32_t AdvanceCharacterPreviewAnimation(YobiAction* const action)
     }
     const std::int32_t counter = action->field1D0 + 1;
     action->field1D0 = counter;
-    std::int32_t result = action->phase;
-    if (counter >= kPreviewAnimationSequence[result][1]) {
-        const std::int32_t next = result + 1;
+    const std::int32_t currentPhase = action->phase;
+    if (counter >= kPreviewAnimationSequence[currentPhase][1]) {
+        const std::int32_t next = currentPhase + 1;
         action->field1D0 = 0;
         action->phase = next;
         if (static_cast<std::uint32_t>(next) >= 16) {
@@ -154,11 +154,9 @@ std::int32_t AdvanceCharacterPreviewAnimation(YobiAction* const action)
         if (offset != 0) {
             action->imageNo = base + offset;
         }
-        result = kPreviewAnimationSequence[current][0];
-        action->characterAction = result;
+        action->characterAction = kPreviewAnimationSequence[current][0];
     }
     action->lastCharacterAction = -1;
-    return result;
 }
 
 } // namespace cg::yobi

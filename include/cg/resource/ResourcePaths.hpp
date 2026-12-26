@@ -60,7 +60,7 @@ extern wchar_t* gCoordinateInfoPaths[BinLoaderMaxGroups]; // 原全局：0x0062D
 int BuildResourcePaths();
 
 // 原 sub_45A130@[0x45A130,0x45A184)；BLM01直接重建，旧缓存不能验证配置组覆盖。
-std::int32_t LoadAutoMapColor_45A130(wchar_t* const* graphicInfoPaths);
+void LoadAutoMapColor_45A130(wchar_t* const* graphicInfoPaths);
 
 // 原oldMapRes@927F48；BLM01扩展，newMapRes高下标仍借同表的mapNo-200000位置。
 extern std::uint8_t gAutoMapColors927F48[AutoMapColorCapacity]; // 原全局：0x00927F48。

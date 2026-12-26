@@ -218,21 +218,19 @@ static session::ClientSession* ConsumePhysicalPressOwner(
 }
 
 // 原函数：0x00459760。
-int ClearKeyFlags_459760(session::ClientSession& session) noexcept
+void ClearKeyFlags_459760(session::ClientSession& session) noexcept
 {
     for (std::size_t index = 0; index < LegacyKeyStateCount; ++index) {
         session.UiFrame().keyStates[index] &= 0xEAu;
     }
-    return static_cast<int>(LegacyKeyStateCount);
 }
 
 // 原函数：0x00459780。
-int ResetKeyState_459780(session::ClientSession& session) noexcept
+void ResetKeyState_459780(session::ClientSession& session) noexcept
 {
     for (std::size_t index = 0; index < LegacyKeyStateCount; ++index) {
         session.UiFrame().keyStates[index] &= 0xE8u;
     }
-    return static_cast<int>(LegacyKeyStateCount);
 }
 
 bool IsSessionInputTarget(const session::ClientSession& session) noexcept
@@ -340,7 +338,7 @@ void RouteSessionKeyRelease(const std::uint32_t key, const bool useCurrentWhenUn
 
 static MouseCoordinates MapMouseCoordinates(const std::uint32_t packedCoordinates)
 {
-    const RECT game = SessionGameRect(reinterpret_cast<HWND>(gLegacyWindow));
+    const RECT game = SessionGameRect(gLegacyWindow);
     if (!IsRectEmpty(&game)) {
         // 跨标题或窗口左侧抬起时先按有符号坐标向下取整，再转回原 W16。
         const auto map = [](const int offset, const int logical, const int physical) {
@@ -385,11 +383,11 @@ void RouteSessionMouseRelease(const bool leftButton, const LPARAM screenCoordina
     auto* const target = ConsumePhysicalPressOwner(gMousePressOwners[leftButton ? 0 : 1], false);
     if (target == nullptr || GamepadOwnsPress(gGamepadMouseOwners[leftButton ? 0 : 1], *target)) return;
     const MouseCoordinates coordinates = MapNonClientMouseCoordinates(
-        reinterpret_cast<HWND>(gLegacyWindow), static_cast<std::uint32_t>(screenCoordinates));
+        gLegacyWindow, static_cast<std::uint32_t>(screenCoordinates));
     if (leftButton) {
-        static_cast<void>(UpdateLegacyMouseLeftUp_5069E0(*target, coordinates.x, coordinates.y));
+        UpdateLegacyMouseLeftUp_5069E0(*target, coordinates.x, coordinates.y);
     } else {
-        static_cast<void>(UpdateLegacyMouseRightUp_506C40(*target, coordinates.x, coordinates.y));
+        UpdateLegacyMouseRightUp_506C40(*target, coordinates.x, coordinates.y);
     }
 }
 
@@ -412,7 +410,7 @@ LRESULT CALLBACK WindowProcedure(
     switch (message) {
     case WM_ACTIVATE: {
         if (inputSession != nullptr) {
-            static_cast<void>(ResetKeyState_459780(*inputSession));
+            ResetKeyState_459780(*inputSession);
         }
         const bool activating = wParam32 == WA_ACTIVE || wParam32 == WA_CLICKACTIVE;
         if (activating && render::gRenderer != nullptr) {
@@ -616,8 +614,8 @@ LRESULT CALLBACK WindowProcedure(
 
     case WM_IME_COMPOSITION:
         if (auto* const imeSession = FindWindowImeSession()) {
-            static_cast<void>(HandleImeCompositionFlags_459580(*imeSession, std::bit_cast<std::int16_t>(
-                static_cast<std::uint16_t>(lParam32))));
+            HandleImeCompositionFlags_459580(*imeSession, std::bit_cast<std::int16_t>(
+                static_cast<std::uint16_t>(lParam32)));
         }
         return 0;
 
@@ -661,8 +659,7 @@ LRESULT CALLBACK WindowProcedure(
         auto* const target = ConsumePhysicalPressOwner(gMousePressOwners[0], true);
         if (target == nullptr || GamepadOwnsPress(gGamepadMouseOwners[0], *target)) return 0;
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
-        static_cast<void>(
-            UpdateLegacyMouseLeftUp_5069E0(*target, coordinates.x, coordinates.y));
+        UpdateLegacyMouseLeftUp_5069E0(*target, coordinates.x, coordinates.y);
         return 0;
     }
 
@@ -674,8 +671,7 @@ LRESULT CALLBACK WindowProcedure(
         }
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
         gMousePressOwners[0] = session::GetClientHost().CurrentId();
-        static_cast<void>(
-            UpdateLegacyMouseLeftDoubleClick_506A90(*inputSession, coordinates.x, coordinates.y));
+        UpdateLegacyMouseLeftDoubleClick_506A90(*inputSession, coordinates.x, coordinates.y);
         return 0;
     }
 
@@ -696,8 +692,7 @@ LRESULT CALLBACK WindowProcedure(
         auto* const target = ConsumePhysicalPressOwner(gMousePressOwners[1], true);
         if (target == nullptr || GamepadOwnsPress(gGamepadMouseOwners[1], *target)) return 0;
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
-        static_cast<void>(
-            UpdateLegacyMouseRightUp_506C40(*target, coordinates.x, coordinates.y));
+        UpdateLegacyMouseRightUp_506C40(*target, coordinates.x, coordinates.y);
         return 0;
     }
 
@@ -709,8 +704,7 @@ LRESULT CALLBACK WindowProcedure(
         }
         const MouseCoordinates coordinates = MapMouseCoordinates(lParam32);
         gMousePressOwners[1] = session::GetClientHost().CurrentId();
-        static_cast<void>(
-            UpdateLegacyMouseRightDoubleClick_506CF0(*inputSession, coordinates.x, coordinates.y));
+        UpdateLegacyMouseRightDoubleClick_506CF0(*inputSession, coordinates.x, coordinates.y);
         return 0;
     }
 

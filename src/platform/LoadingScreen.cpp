@@ -36,12 +36,12 @@ std::int32_t InitLoading_457B10(network::CgConnection& connection)
     auto* const colorBytes = reinterpret_cast<unsigned char*>(&descriptor.color);
     for (;;) {
         if (PumpWindowMessages() == 0) {
-            static_cast<void>(ShutdownClient_457A40());
+            ShutdownClient_457A40();
             return 0;
         }
         render::ResetPendingGraphicQueue();
         cg::render::gTextQueue.count = 0;
-        static_cast<void>(render::ResetGraphicCache_456D30());
+        render::ResetGraphicCache_456D30();
         if ((static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(connection.Owner())) & 3u) != 0
             || (ReadSessionKeyState(connection.Owner(), 13) & 2u) != 0
             || (ReadSessionKeyState(connection.Owner(), 32) & 2u) != 0
@@ -53,7 +53,7 @@ std::int32_t InitLoading_457B10(network::CgConnection& connection)
 
         switch (phase) {
         case 0: {
-            static_cast<void>(render::ClearSurface_4512C0(connection.Owner().WorldScene().backgroundColor));
+            render::ClearSurface_4512C0(connection.Owner().WorldScene().backgroundColor);
             descriptor = {};
             colorBytes[3] = 0xFF;
             static_cast<void>(render::SelectSessionPalette(connection.Owner(), 19, 1));
@@ -191,7 +191,7 @@ std::int32_t InitLoading_457B10(network::CgConnection& connection)
         case 21:
             image = 0;
             static_cast<void>(render::SelectSessionPalette(connection.Owner(), 0, 1));
-            static_cast<void>(render::ClearSurface_4512C0(connection.Owner().WorldScene().backgroundColor));
+            render::ClearSurface_4512C0(connection.Owner().WorldScene().backgroundColor);
             phase = 22;
             if (resource::ProbePaletteCapability_45C970() < 0) {
                 phase = 24;
@@ -200,7 +200,7 @@ std::int32_t InitLoading_457B10(network::CgConnection& connection)
         case 22:
             image = 0;
             static_cast<void>(render::SelectSessionPalette(connection.Owner(), 19, 1));
-            static_cast<void>(render::ClearSurface_4512C0(connection.Owner().WorldScene().backgroundColor));
+            render::ClearSurface_4512C0(connection.Owner().WorldScene().backgroundColor);
             phase = 23;
             break;
         case 23:
@@ -327,7 +327,7 @@ std::int32_t InitLoading_457B10(network::CgConnection& connection)
         UpdateCursor_506E00(connection.Owner());
         render::SortTextures_520790();
         UpdateQueuedTextAndGraphicHover_507140(connection.Owner());
-        static_cast<void>(render::UpdatePalette_450BB0());
+        render::UpdatePalette_450BB0();
         ClearKeyFlags_459760(connection.Owner());
         const double threshold = gFrameThreshold + gLastRenderDt;
         const std::uint64_t tick = ReadTickCount64();

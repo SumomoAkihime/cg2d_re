@@ -271,10 +271,10 @@ static std::int32_t WindowPetAttributes_AllocationLimit(const world::PetRuntimeR
 
 // 窗口17完整属性刷新；显示逐项取号，加点判断单独固定宠物，见window_17.md。
 // 原函数：0x00490780。
-static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
+static void WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
     world::PollPetNameColors(*callbackWindow->ownerSession);
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
@@ -292,15 +292,12 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         }
         return;
     };
-    const auto copyTextBeforeScan = [currentWindow](const std::int32_t element, const std::wstring_view text) -> std::size_t {
+    const auto copyTextBeforeScan = [currentWindow](const std::int32_t element, const std::wstring_view text) {
         auto* const dataElement = currentWindow->FindElementById(NativeElementKey(element));
         if (dataElement) {
             auto* const data = dataElement->data.text;
-            const std::size_t length = text.size() + 1;
             data->text = text;
-            return length;
         }
-        return 0;
     };
     constexpr std::int32_t valueElements[] {
         14, 15, 16, 17, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28,
@@ -309,7 +306,7 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
     std::wstring buffer;
     const auto writeNumber = [&](const std::int32_t element, const std::int32_t value) {
         buffer = std::format(L"{:>3}", value);
-        static_cast<void>(copyTextBeforeScan(element, buffer));
+        copyTextBeforeScan(element, buffer);
     };
     if (selectedPet().used != 0) {
         if (auto* const nameElement = currentWindow->FindElementById(WindowPetAttributesElementId::Element15); nameElement) {
@@ -343,7 +340,7 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         } else {
             if (customName) {
                 if (auto* const element15 = currentWindow->FindElementById(WindowPetAttributesElementId::Element15); element15) element15->visible = 1;
-                static_cast<void>(copyTextBeforeScan(14, business.petNameDraftD45E74));
+                copyTextBeforeScan(14, business.petNameDraftD45E74);
             } else {
                 if (originalNameElement) originalNameElement->visible = 1;
                 copyTextAfterScan(14, business.petNameDraftD45E74);
@@ -419,7 +416,7 @@ static std::uint32_t WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         }
     }
     buffer = std::format(L"{}/{}", business.selectedPetCC3E5C + 1, 5);
-    return static_cast<std::uint32_t>(copyTextBeforeScan(18, buffer));
+    copyTextBeforeScan(18, buffer);
 }
 
 // 窗口17初始化仅采样名称/序号并发声，不代替窗口16的拖动槽初始化。
@@ -447,7 +444,7 @@ static std::int32_t WindowPetAttributes_Update(WindowInstance& callbackWindow, c
         return 1;
     }
     if (value == -1) {
-        static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
+        WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession);
         WindowPetDetail_InitializeDraft(&callbackWindow);
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 56, 320));
         return 1;
@@ -457,7 +454,7 @@ static std::int32_t WindowPetAttributes_Update(WindowInstance& callbackWindow, c
     }
     business.previousPetCC4888 = business.selectedPetCC3E5C;
     if (WindowPetDetail_HasPetSequenceChanges(*callbackWindow.ownerSession) != 0 || WindowPetDetail_ReadDraftFlag(*callbackWindow.ownerSession) != 0) {
-        static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
+        WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession);
         WindowPetDetail_InitializeDraft(&callbackWindow);
         WindowPetDetail_ResetDraftFlag(*callbackWindow.ownerSession);
         WindowInstance* const window = currentWindow;
@@ -472,7 +469,7 @@ static std::int32_t WindowPetAttributes_Update(WindowInstance& callbackWindow, c
         currentWindow->state |= 0x8000u;
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 57, 320));
     }
-    static_cast<void>(WindowPetAttributes_Refresh(&callbackWindow));
+    WindowPetAttributes_Refresh(&callbackWindow);
     return 1;
 }
 

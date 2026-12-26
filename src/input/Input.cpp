@@ -772,7 +772,7 @@ void AppendChar_44ADB0(session::ClientSession& session, const wchar_t character)
 }
 
 // 原函数：0x0044B340。
-std::int32_t ProcessPresetHotkeys_44B340(session::ClientSession& session)
+void ProcessPresetHotkeys_44B340(session::ClientSession& session)
 {
     auto& inputs = session.UiFrame().native.inputs;
     std::int32_t base = 0;
@@ -782,18 +782,15 @@ std::int32_t ProcessPresetHotkeys_44B340(session::ClientSession& session)
         base = 8;
     }
     std::int32_t selected = -1;
-    std::int32_t result = 0;
     for (std::int32_t index = 0; index < 8; ++index) {
-        result = platform::ReadKeyPressFlag_4597B0(session, 0x70 + index);
-        if (result != 0) {
+        if (platform::ReadKeyPressFlag_4597B0(session, 0x70 + index) != 0) {
             selected = base + index;
         }
     }
     if (selected >= 0) {
         LoadInitialText_44A160(session, ContextText(inputs.hotkeys[selected]).c_str());
-        return audio::PlaySe_52C450(session, 51, 320);
+        static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
     }
-    return result;
 }
 
 // 原函数：0x0044B330。
@@ -1055,7 +1052,7 @@ void HandleInputEnterKey_44AB60(session::ClientSession& session)
         }
         const std::int32_t color = inputs.chat.color;
         history.cursor62683C = -1;
-        static_cast<void>(world::SendPlayerChatInput_50C940(session, context, color));
+        world::SendPlayerChatInput_50C940(session, context, color);
         session.UiFrame().inputState.currentContext->totalByteLength = 0;
         session.UiFrame().inputState.currentContext->caretByteOffset = 0;
         session.UiFrame().inputState.currentContext->clearText();

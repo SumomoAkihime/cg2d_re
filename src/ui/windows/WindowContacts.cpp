@@ -132,7 +132,7 @@ static std::int32_t WindowContacts_Update(WindowInstance& callbackWindow, std::i
 static std::int32_t WindowContacts_Draw(WindowInstance& callbackWindow, std::int32_t value); // 完整滚动/闪烁/内容刷新后绘制窗口21。
 
 // 原函数：0x004A09E0。
-static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow); // 三行/九行联系人完整内容刷新，不调用公共Draw。
+static void WindowContacts_Refresh(WindowInstance* callbackWindow); // 三行/九行联系人完整内容刷新，不调用公共Draw。
 
 // 原函数：0x004A1690。
 static void WindowContacts_SetDisplayMode(WindowInstance* callbackWindow, std::int32_t mode, std::int32_t category); // 显示模式后接名单类别布局。
@@ -426,16 +426,16 @@ static std::int32_t WindowContacts_Draw(WindowInstance& callbackWindow, const st
 {
     static_cast<void>(WindowContacts_DragScroll(&callbackWindow, value));
     static_cast<void>(WindowMail_AdvanceUnreadBlink(*callbackWindow.ownerSession));
-    static_cast<void>(WindowContacts_Refresh(&callbackWindow));
+    WindowContacts_Refresh(&callbackWindow);
     WindowRuntime_DrawCurrent(callbackWindow);
     return 1;
 }
 
 // 原函数：0x004A09E0。
-static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
+static void WindowContacts_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
     const std::int32_t category = business.valuesD67B40[6];
     const std::uint32_t sortMode = business.mailSortModeD67B3C;
@@ -618,7 +618,7 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
                 break;
             }
         }
-        return 108;
+        return;
     }
 
     if (business.valuesD67B40[6] == 1) {
@@ -715,7 +715,6 @@ static std::int32_t WindowContacts_Refresh(WindowInstance* callbackWindow)
             break;
         }
     }
-    return 3672;
 }
 
 // 原函数：0x004A1690。

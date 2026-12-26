@@ -254,8 +254,8 @@ static WindowAnimationData* WindowSkillResult_RefreshResult(session::ClientSessi
             element32->data.animation->action,
             resultState.result != 0 ? 5 : 10);
     }
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     return WindowCraft_ConfigurePreviews_47D220(window, 1, 3, 1, resultState.result != 0 ? 6 : 8, 5);
 }
 

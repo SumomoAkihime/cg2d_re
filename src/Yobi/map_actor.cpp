@@ -1227,7 +1227,7 @@ void ResetMapFollowerFromPath(
             std::bit_cast<std::int16_t>(leader->pathCountOrDrawOrder_270) - position;
         const std::int32_t y = leader->pathY248[index];
         const std::int32_t x = leader->pathX220[index];
-        static_cast<void>(world::SetPlayerMapCoordinates_519EC0(session, x, y));
+        world::SetPlayerMapCoordinates_519EC0(session, x, y);
     } else {
         slot->pathCountOrDrawOrder_270 = 0;
         YobiAction* const follower = slot;

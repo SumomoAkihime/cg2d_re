@@ -13,20 +13,20 @@ namespace cg::world {
 
 // World::Update@0x51C430 的直接目标声明；保留原地址及调用契约，提供者按所属模块实现。
 // 原函数：0x0045F190。
-std::int32_t UpdateCapability3LoginScene_45F190(network::CgConnection& connection); // 原 0x45F190。
+void UpdateCapability3LoginScene_45F190(network::CgConnection& connection); // 原 0x45F190。
 // 原函数：0x00464840。
-std::int32_t UpdateCapability4LoginScene_464840(network::CgConnection& connection); // 原 0x464840。
+void UpdateCapability4LoginScene_464840(network::CgConnection& connection); // 原 0x464840。
 // 原函数：0x00476680。
 void DrawChatRangeOverlay_476680(session::ClientSession& session); // 原 [476680,476739)：玩家范围覆盖入队及显示倒计时。
 // 原函数：0x0050C870。
-std::int32_t __cdecl HandlePlayerWorldTimeReply_50C870(cg::network::CgConnection& networkConnection, std::int32_t playerValue,
+void __cdecl HandlePlayerWorldTimeReply_50C870(cg::network::CgConnection& networkConnection, std::int32_t playerValue,
     std::int32_t timeOffset, std::int32_t pathValue,
-    std::int32_t adjustment); // GTP01：PudO 校时，持有 category，两 time/旧 adjustment 与最后 S32 返回保。
+    std::int32_t adjustment); // GTP01：PudO 校时，持有 category，保留两次时间采样及旧 adjustment 的使用顺序。
 // 原函数：0x0050E1A0。
 void HandleDirectionalMapEffectsReply_50E1A0(cg::network::CgConnection& networkConnection, std::int32_t mask, std::int32_t value,
     const char* unusedText); // 三效果半字写入后调用既有46E0D0。
 // 原函数：0x0050E210。
-std::int32_t HandleNotificationSoundReply_50E210(cg::network::CgConnection& networkConnection, std::int32_t value); // 九种指定音效，其他值透传。
+void HandleNotificationSoundReply_50E210(cg::network::CgConnection& networkConnection, std::int32_t value); // 按九种指定值播放音效，忽略其他值。
 // 原函数：0x0050E650。
 void HandleMapSceneEffectReply_50E650(cg::network::CgConnection& networkConnection, std::int32_t mode, std::int32_t duration,
     std::int32_t floor, std::int32_t mapX, std::int32_t mapY); // PVfz原序转449700，socket未用。
@@ -49,8 +49,8 @@ void RequestFacingPlayerGuildInvitation_470670(session::ClientSession& session);
 void RequestPlayerEmote_4FA8E0(session::ClientSession& session, std::int32_t index); // 既有弃返回调用的动作命令接口。
 // 原函数：0x004410E0。
 std::int32_t GetActorStatusIconCount_4410E0();                 // 原 [0x4410E0,0x4410E6)，无参返回 17。
-// 原 [51D640,51D6E3)：场景地图画入 Back 后复制到 Temp，返回同次 tick。
-std::uint32_t CaptureMapTilesForTransition_51D640(session::ClientSession& session);
+// 原 [51D640,51D6E3)：场景地图画入 Back 后复制到 Temp，随后采样渲染时间。
+void CaptureMapTilesForTransition_51D640(session::ClientSession& session);
 
 namespace detail {
 
@@ -61,7 +61,7 @@ void __cdecl UpdatePlayerCountdown_458F40(session::ClientSession& session); // G
 // 原函数：0x00458F00。
 void __cdecl UpdateDayPeriodPaletteAndTimers_458F00(session::ClientSession& session); // GTP01：类别变化后可选过渡，末尾总推进同源倒计时；原残值 ABI 待。
 // 原函数：0x00519EB0。
-std::int32_t __cdecl SetPlayerObjectIndex_519EB0(session::ClientSession& session, std::int32_t value); // GTP01：真实玩家 W32 对象号写回/原 S32 透传。
+void __cdecl SetPlayerObjectIndex_519EB0(session::ClientSession& session, std::int32_t value); // GTP01：真实玩家 W32 对象号写回。
 // 原函数：0x00455C60。
 void ResetTimedMapNotice_455C60(session::ClientSession& session); // 仅清既有62B5B0，不关闭窗口。
 // 原函数：0x00455FC0。
@@ -73,13 +73,13 @@ std::uintptr_t RequestEmoteWithResult_4FA8E0(session::ClientSession& session, st
 // 原函数：0x004D3170。
 void ResetCurrentDialogType_4D3170(session::ClientSession& session); // 原 [0x4D3170,0x4D317B)，重置 0x581800 为 -1。
 // 原函数：0x00455BD0。
-std::int32_t InitializeWorldSceneFlags_455BD0(session::ClientSession& session); // GVC01保留有效状态重置及返回0，已清理原无消费者槽。
+void InitializeWorldSceneFlags_455BD0(session::ClientSession& session); // GVC01保留有效状态重置，已清理原无消费者槽。
 // 原函数：0x00504A30。
-std::int32_t InitializeGameplayNotifications_504A30(session::ClientSession& session); // 原 [0x504A30,0x504A43)，调用 44A090、清两槽并返回 0。
+void InitializeGameplayNotifications_504A30(session::ClientSession& session); // 原 [0x504A30,0x504A43)，调用 44A090、清两槽。
 // 原函数：0x00504100。
-std::int32_t ResetSceneUiState_504100(session::ClientSession& session); // 原 [0x504100,0x504113)，顺序清三槽、返回 0。
+void ResetSceneUiState_504100(session::ClientSession& session); // 原 [0x504100,0x504113)，顺序清两槽。
 // 原函数：0x0045EBB0。
-std::int32_t ProcessLogoutScene_45EBB0(session::ClientSession& session); // 原 0x45EBB0。
+void ProcessLogoutScene_45EBB0(session::ClientSession& session); // 原 0x45EBB0。
 // 原函数：0x0045EEE0。
 std::int32_t ProcessLogoutTransition_45EEE0(session::ClientSession& session); // 原45EEE0，场景7过渡初始化/绘制，仅完成时返回1。
 // 原函数：0x0045ED80。
@@ -91,7 +91,7 @@ void DrawNormalScene_51C7D0(session::ClientSession& session); // 原 World::Draw
 // 原函数：0x0051D5B0。
 void* __cdecl PrepareMapTransitionObservationState_51D5B0(session::ClientSession& session); // 原 [0x51D5B0,0x51D63A)；非空链尾返指针，空链 EAX 未定义；46ADA0 透传位型。
 // 原函数：0x0051D750。
-std::uint32_t CaptureSceneAndSelectEvenVariant_51D750(session::ClientSession& session); // 原 0x51D750；完整 EAX 写入/返回，六调用点均弃值。
+void CaptureSceneAndSelectEvenVariant_51D750(session::ClientSession& session); // 原 0x51D750；取随机数后清低位，写入完整 W32 变体值。
 
 // 原 0x51FDE0；第三槽保持原 32 位载荷，浮点目标自行解释位模式。
 std::int32_t ProcessSceneTransitionEffect_51FDE0(

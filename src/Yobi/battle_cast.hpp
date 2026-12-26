@@ -122,7 +122,7 @@ void UpdateBattleAction97_40D1A0(YobiAction* action); // BSTL01：当前目标hi
 // 原函数：0x0040D1D0。
 void UpdateBattleAction98_40D1D0(YobiAction* action); // BSTL01：双选图门禁/两次skill读取/铺格生产。
 // 原函数：0x0040D390。
-std::int32_t UpdateBattleAction99_40D390(YobiAction* action); // BCPY01：rate25→推进→清两帧字段→返回0。
+void UpdateBattleAction99_40D390(YobiAction* action); // BCPY01：rate25→推进→清两帧字段。
 // 原函数：0x0040D3C0。
 void UpdateBattleAction100_40D3C0(YobiAction* action); // BCPY01：入口frameIndex先目标，S8序列/分档/fresh结束哨兵。
 // 原函数：0x0040D580。

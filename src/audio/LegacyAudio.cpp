@@ -530,50 +530,47 @@ std::int32_t SelectBgmTarget_52C9C0(session::ClientSession& session, const std::
 }
 
 // 原函数：0x0052C910。
-std::int32_t UpdateBgmRequest_52C910(session::ClientSession& session)
+void UpdateBgmRequest_52C910(session::ClientSession& session)
 {
     const std::int32_t stage = session.Audio().bgmStage;
     switch (stage) {
     case 0: {
         const std::int32_t request = session.Audio().bgmRequest;
-        std::int32_t result = request;
         if (request != 0) {
             const std::int32_t current = session.Audio().bgmRecordIndex;
             const std::int32_t target = session.Audio().bgmTarget;
-            result = current;
             if (current != target) {
                 const volatile std::int16_t& selected =
                     session.Connection().LoginRequests().selectedCharacterIndex;
                 const std::int32_t selectedValue = selected;
                 session.Audio().bgmStage = 1;
-                static_cast<void>(login::detail::CaptureCharacterBgmTarget_520750(session, selectedValue));
-                result = login::detail::SaveCurrentLoginRecord_520200(session);
+                login::detail::CaptureCharacterBgmTarget_520750(session, selectedValue);
+                static_cast<void>(login::detail::SaveCurrentLoginRecord_520200(session));
             }
         }
         session.Audio().bgmRequest = 0;
-        return result;
+        return;
     }
     case 1: {
-        const std::uint32_t result = BeginBgmFadeOut_52B990(session);
+        static_cast<void>(BeginBgmFadeOut_52B990(session));
         ++session.Audio().bgmStage;
-        return std::bit_cast<std::int32_t>(result);
+        return;
     }
     case 2: {
         const std::int32_t flag = session.Audio().bgmFadeOutActive;
         if (flag == 0) {
             session.Audio().bgmStage = 3;
         }
-        return flag;
+        return;
     }
     case 3: {
         const std::int32_t target = session.Audio().bgmTarget;
-        const std::int32_t result = LoadAndPlayBGM(
-            session, std::bit_cast<std::uint32_t>(target));
+        static_cast<void>(LoadAndPlayBGM(session, std::bit_cast<std::uint32_t>(target)));
         session.Audio().bgmStage = 0;
-        return result;
+        return;
     }
     default:
-        return stage;
+        return;
     }
 }
 
@@ -984,21 +981,19 @@ std::int32_t __cdecl ApplySpatialSoundRequest_52C680(
 }
 
 // 原 [0x52CB50,0x52CC3D)：遍历唯一请求表；失败的播放请求仍清计数。
-std::int32_t __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& session)
+void __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& session)
 {
     if (cg::session::GetClientHost().CurrentSession() != &session) {
         for (auto& request : session.Audio().soundRequests) {
             request.channelIndex = -1;
             request.requestCount = 0;
         }
-        return -1;
+        return;
     }
-    std::int32_t result = -1;
     for (std::size_t index = 0; index < session.Audio().soundRequests.size(); ++index) {
         SoundRequestRecord& request = session.Audio().soundRequests[index];
         if (request.requestCount == 0) {
             const std::int32_t channel = request.channelIndex;
-            result = channel;
             if (channel == -1) {
                 continue;
             }
@@ -1008,7 +1003,6 @@ std::int32_t __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& 
                 const std::int32_t reread = request.channelIndex;
                 gSoundChannels104D0C8[static_cast<std::size_t>(
                     reread)].value30 = 0;
-                result = reread * 3;
             }
             request.channelIndex = -1;
             continue;
@@ -1036,11 +1030,10 @@ std::int32_t __cdecl ProcessSpatialSoundRequests_52CB50(session::ClientSession& 
             request.targetPanIndex = previousPanIndex + (std::clamp)(
                 desired - previousPanIndex, -2, 2);
         }
-        result = ApplySpatialSoundRequest_52C680(
-            session, static_cast<std::int32_t>(index), static_cast<std::int32_t>(isNew));
+        static_cast<void>(ApplySpatialSoundRequest_52C680(
+            session, static_cast<std::int32_t>(index), static_cast<std::int32_t>(isNew)));
         request.requestCount = 0;
     }
-    return result;
 }
 
 // 原 [0x52CCA0,0x52CCD1) 与独占尾块 [0x52CC40,0x52CC96)。
@@ -1061,8 +1054,8 @@ void UpdateAudioPlayback_52CCA0(session::ClientSession& session)
             }
         }
     }
-    static_cast<void>(ProcessSpatialSoundRequests_52CB50(session));
-    static_cast<void>(UpdateBgmRequest_52C910(session));
+    ProcessSpatialSoundRequests_52CB50(session);
+    UpdateBgmRequest_52C910(session);
 
     if (session.Audio().bgmActive == 0) {
         session.Audio().bgmFadeOutActive = 0;
@@ -1218,37 +1211,32 @@ std::int32_t LoadAndPlayBGM(session::ClientSession& session, const std::uint32_t
     return 1;
 }
 
-// 原52C3D0：先失败标志/当前号/enable，再原0..15钳制；实际缓冲不存在透传level。
-static std::int32_t ApplySessionBgmVolume(session::ClientSession& session)
+// 原52C3D0：先检查禁用标志、当前曲目和音乐开关，再将音量限制到 0..15。
+static void ApplySessionBgmVolume(session::ClientSession& session)
 {
-    std::int32_t result = std::bit_cast<std::int32_t>(gAudioDisabled_10507D4);
-    if (result == 0 && session.Audio().bgmRecordIndex != -1) {
-        result = platform::gEnableMusic;
-        if (result != 0) {
-            result = platform::gMusicVolume;
-            if (result > 15) { result = 15; platform::gMusicVolume = result; }
-            else if (result < 0) { result = 0; platform::gMusicVolume = result; }
-            if (gSdlAudioBackend.HasBgm(session.Audio().bgmPlayback)) {
-                const auto index = result * gRecords[static_cast<std::size_t>(session.Audio().bgmRecordIndex)].value40 / 15;
-                return gSdlAudioBackend.SetBgmVolume(session.Audio().bgmPlayback, gSoundVolValue10505D0[static_cast<std::size_t>(index)])
-                    ? 0 : std::bit_cast<std::int32_t>(0x80004005u);
-            }
-        }
+    if (gAudioDisabled_10507D4 != 0 || session.Audio().bgmRecordIndex == -1 || platform::gEnableMusic == 0) {
+        return;
     }
-    return result;
+    std::int32_t level = platform::gMusicVolume;
+    if (level > 15) { level = 15; platform::gMusicVolume = level; }
+    else if (level < 0) { level = 0; platform::gMusicVolume = level; }
+    if (gSdlAudioBackend.HasBgm(session.Audio().bgmPlayback)) {
+        const auto index = level * gRecords[static_cast<std::size_t>(session.Audio().bgmRecordIndex)].value40 / 15;
+        static_cast<void>(gSdlAudioBackend.SetBgmVolume(
+            session.Audio().bgmPlayback, gSoundVolValue10505D0[static_cast<std::size_t>(index)]));
+    }
 }
 
-std::int32_t ApplyBgmVolume_52C3D0(session::ClientSession& session)
+void ApplyBgmVolume_52C3D0(session::ClientSession& session)
 {
     UpdateFileBgm();
-    const std::int32_t result = ApplySessionBgmVolume(session);
+    ApplySessionBgmVolume(session);
     for (auto& entry : cg::session::GetClientHost().Sessions()) {
         if (&entry.session != &session) {
-            static_cast<void>(ApplySessionBgmVolume(entry.session));
+            ApplySessionBgmVolume(entry.session);
         }
         ApplyFixedMusicVolume_455400(entry.session, 127);
     }
-    return result;
 }
 
 // 原455030：两个S32生成Waves四F32参数，效果失败不改变父的加载/播放返回。
@@ -1332,7 +1320,7 @@ std::int32_t ShutdownFixedMusic_454EE0()
 }
 
 // 原函数：0x00454C30。
-std::int32_t InitializeMusic_454C30(session::ClientSession& session, std::uintptr_t)
+std::int32_t InitializeMusic_454C30(session::ClientSession& session, HWND)
 {
     if (platform::CheckLegacyDxCapability_458DC0() != 0) { return 1; }
     static_cast<void>(ShutdownFixedMusic_454EE0());

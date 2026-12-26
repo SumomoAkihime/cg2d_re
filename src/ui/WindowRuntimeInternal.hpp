@@ -207,7 +207,7 @@ std::int32_t WindowPetDetail_ReadDraftFlag(session::ClientSession& session);
 void WindowPetDetail_InitializeDraft(WindowInstance* callbackWindow);
 
 // 原函数：0x00492350。
-std::int32_t WindowPetDetail_SavePetSequences(session::ClientSession& session);
+void WindowPetDetail_SavePetSequences(session::ClientSession& session);
 
 // 原函数：0x00492390。
 std::int32_t WindowPetDetail_HasPetSequenceChanges(session::ClientSession& session);

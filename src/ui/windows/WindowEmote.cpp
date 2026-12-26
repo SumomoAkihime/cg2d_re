@@ -35,7 +35,7 @@ namespace detail {
 // 回调与内部函数前置声明。
 
 // 原函数：0x00495FC0。
-static std::int32_t WindowEmote_ResetSelection(session::ClientSession& session); // 清零唯一18B选择区，返回0。
+static void WindowEmote_ResetSelection(session::ClientSession& session); // 清零唯一18B选择区。
 
 // 原函数：0x00495FE0。
 static std::int32_t WindowEmote_ButtonEmote(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 情绪窗18按钮，请求被拒仍更新选择并发声。
@@ -147,13 +147,13 @@ static void WindowEmote_ClearSelection(session::ClientSession& session)
 static std::int32_t WindowEmote_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
     if (WindowProfile_CheckDistance(*callbackWindow.ownerSession, 1, 1) != 0) {
-        static_cast<void>(WindowEmote_ResetSelection(*callbackWindow.ownerSession));
+        WindowEmote_ResetSelection(*callbackWindow.ownerSession);
     }
     return 1;
 }
 
 // 原函数：0x00495F70。
-std::int32_t WindowEmote_Select(session::ClientSession& session, const std::int32_t index)
+void WindowEmote_Select(session::ClientSession& session, const std::int32_t index)
 {
     WindowEmote_ClearSelection(session);
     session.UiFrame().native.emoteSelection[index] = 1;
@@ -161,14 +161,13 @@ std::int32_t WindowEmote_Select(session::ClientSession& session, const std::int3
         static_cast<std::int32_t>(session.WorldScene().map.crypt->playerY);
     const std::int32_t x =
         static_cast<std::int32_t>(session.WorldScene().map.crypt->playerX);
-    return WindowProfile_SaveOrigin(session, x, y);
+    static_cast<void>(WindowProfile_SaveOrigin(session, x, y));
 }
 
 // 原函数：0x00495FC0。
-static std::int32_t WindowEmote_ResetSelection(session::ClientSession& session)
+static void WindowEmote_ResetSelection(session::ClientSession& session)
 {
     WindowEmote_ClearSelection(session);
-    return 0;
 }
 
 // 原函数：0x00495FE0。
@@ -198,7 +197,7 @@ static std::int32_t WindowEmote_ButtonEmote(WindowInstance& callbackWindow, cons
         }
         if ((state & MouseFlag_LDownEvent) != 0) {
             world::RequestPlayerEmote_4FA8E0(*callbackWindow.ownerSession, kEmoteButtonActions[index]);
-            static_cast<void>(WindowEmote_Select(*callbackWindow.ownerSession, index));
+            WindowEmote_Select(*callbackWindow.ownerSession, index);
             static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
             consumed = 1;
         }

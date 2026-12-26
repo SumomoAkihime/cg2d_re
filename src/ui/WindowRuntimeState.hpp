@@ -371,7 +371,7 @@ cg::yobi::YobiAction* WindowMiniMap_Open(
     session::ClientSession& session,
     std::uint32_t flags, std::uint32_t mode, cg::yobi::YobiAction** completionSlot); // 小地图184x159展开，完成槽原生T**。
 // 原函数：0x00495F70。
-std::int32_t WindowEmote_Select(session::ClientSession& session, std::int32_t index); // 清18B后选中指定字节，Y/X快照交4D3020。
+void WindowEmote_Select(session::ClientSession& session, std::int32_t index); // 清18B后选中指定字节，Y/X快照交4D3020。
 // 原函数：0x00498520。
 void WindowBattleCommand_Dispatch(session::ClientSession& session); // 完整六态战斗命令分派，所有出口共用倒计时尾。
 // 原函数：0x0043C950。
@@ -387,9 +387,9 @@ void WindowRuntime_IncrementOperationCount(session::ClientSession& session); // 
 // 原函数：0x00479660。
 void WindowRuntime_DecrementOperationCount(session::ClientSession& session); // 原操作计数减1及严格零时的退出发送/技能状态刷新。
 // 原函数：0x0047D170。
-std::int32_t WindowCraft_SetPreviewPositions(
+void WindowCraft_SetPreviewPositions(
     WindowInstance* window, std::int32_t anchor, std::int32_t first, std::int32_t second,
-    std::int32_t dx, std::int32_t dy); // 双预览定位/显隐，返回原36B元素数值偏移。
+    std::int32_t dx, std::int32_t dy); // 设置双预览位置和显隐。
 // 原函数：0x0047D220。
 WindowAnimationData* WindowCraft_ConfigurePreviews_47D220(
     WindowInstance* window, std::int32_t first, std::int32_t second,
@@ -680,7 +680,7 @@ void WindowBank_DrawStoredPetTooltip(
 // 原函数：0x004EA670。
 std::int32_t WindowPet_HasSkill25600(session::ClientSession& session, std::int32_t index); // 原25600技能检查，返回0/1。
 // 原函数：0x0048C130。
-std::int32_t WindowPetDrag_Start(session::ClientSession& session, std::int32_t sourceIndex, std::int32_t mode);
+void WindowPetDrag_Start(session::ClientSession& session, std::int32_t sourceIndex, std::int32_t mode);
 // 原函数：0x0048BF10。
 std::int32_t WindowItemDrag_Start(session::ClientSession& session, std::int32_t sourceIndex, std::int32_t mode); // IDE01：mode先发布/真实kind2入口及S32透传，十三CALL只来源，完整回调/owner及运行待。
 // 原函数：0x00474550。
@@ -691,7 +691,7 @@ std::uint8_t WindowInput_HandleNumber(
 // 原函数：0x004C1FB0。
 std::int32_t WindowRuntime_ButtonClose(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // WCL01：持同窗口/graphic置关闭位，返回0/1，未在本回调释放。
 // 原函数：0x004FBA30。
-std::int32_t WindowItem_SplitTooltipLines(
+void WindowItem_SplitTooltipLines(
     session::ClientSession& session,
     std::int32_t x, std::int32_t y, std::uint8_t renderMode,
     std::int32_t fontType, std::int8_t color, std::wstring_view text,
@@ -707,7 +707,7 @@ std::int32_t WindowItem_DrawTooltip(
 std::int32_t WindowItem_DrawEquipmentTooltip(session::ClientSession& session, std::int32_t index,
     std::int32_t page, const world::PlayerItemRecord* playerItem = nullptr); // 玩家/所选宠物装备提示。
 // 原函数：0x0048B350。
-std::int32_t WindowItem_DrawDescriptionTooltip(session::ClientSession& session, std::int32_t index, std::int32_t page); // SPD01：W32标题字段/页*768八行描述，四次CryptInt及真实提示返回保持。
+void WindowItem_DrawDescriptionTooltip(session::ClientSession& session, std::int32_t index, std::int32_t page); // SPD01：W32标题字段/页*768八行描述，保留四次CryptInt读取顺序。
 // 原函数：0x0048B750。
 std::int32_t WindowItem_DrawWorkTooltip(session::ClientSession& session, std::int32_t page); // CC3210独立详情提示，缓存数值键400。
 // 原函数：0x004AC200。
@@ -715,7 +715,7 @@ std::int32_t WindowBank_ButtonCloseIcon(WindowInstance& callbackWindow, ElementI
 // 原函数：0x004A9350。
 std::int32_t WindowBank_ButtonClose(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 窗口38/41共用关闭按钮。
 // 原函数：0x004B4140。
-std::int32_t WindowTrade_DrawRemotePetTooltip(
+void WindowTrade_DrawRemotePetTooltip(
     session::ClientSession& session,
     std::int32_t x, std::int32_t y, std::int32_t index); // 外部宠物提示，重量行固定Y=31。
 // 原函数：0x004B3BF0。
@@ -753,7 +753,7 @@ WindowInstance* WindowItemStorage_Open(
 // 原函数：0x004FB8F0。
 std::int32_t WindowItem_ResetItemDrag(session::ClientSession& session); // 物品拖动重置，不等同窗口拖动。
 // 原函数：0x004FB920。
-std::int32_t WindowItem_CancelMatchingItemDrag(session::ClientSession& session, std::int32_t index); // 仅清与本次回复槽号相同的非负拖动编号。
+void WindowItem_CancelMatchingItemDrag(session::ClientSession& session, std::int32_t index); // 仅清与本次回复槽号相同的非负拖动编号。
 // 原函数：0x004E5DA0。
 void WindowTrade_SwapRemoteItems(session::ClientSession& session, std::int32_t side, std::int32_t first, std::int32_t second); // 交易整条换位。
 // 原函数：0x004E1840。
@@ -849,23 +849,23 @@ void WindowDrag_Reset(session::ClientSession& session); // 仅阶段4/5调用mes
 // 原函数：0x00503CB0。
 std::int32_t WindowRuntime_CycleNameMode(); // 73ECBC先减后负值归2，返回归位前结果。
 // 原函数：0x004A6D80。
-std::int32_t WindowChat_ResetState(session::ClientSession& session); // 聊天初始范围、回看、数量、调整请求和颜色。
+void WindowChat_ResetState(session::ClientSession& session); // 聊天初始范围、回看、数量、调整请求和颜色。
 // 原函数：0x004C9130。
 std::int32_t WindowRuntime_SaveSettings(session::ClientSession& session); // 打开成功才捕获并保存；原打开失败同样返回1。
 // 原函数：0x004A53D0。
 WindowInstance* WindowMailCompose_Open(session::ClientSession& session); // 先写D2F0B8.+26C，再真实打开22，返回借用窗口。
 // 原函数：0x004705D0。
-std::int32_t WindowRuntime_Initialize(session::ClientSession& session); // 启动UI完整初始化，返回category加载结果。
+void WindowRuntime_Initialize(session::ClientSession& session); // 初始化窗口并加载个人资料分类。
 // 原函数：0x004B5A90。
 void WindowMessageBoard_ResetRecords(session::ClientSession& session); // 四条记录只清已证字段和四个文本首字节。
 // 原函数：0x004B6970。
-std::int32_t WindowMessageBoard_ReceiveRecords(session::ClientSession& session, std::int32_t flags, char* text); // 原位反转义后生产同源四记录。
+void WindowMessageBoard_ReceiveRecords(session::ClientSession& session, std::int32_t flags, char* text); // 原位反转义后生产同源四记录。
 // 原函数：0x004A5390。
-std::int32_t WindowMail_ResetComposeState(session::ClientSession& session); // 五组选择槽及D2F0B8已证前缀重置。
+void WindowMail_ResetComposeState(session::ClientSession& session); // 五组选择槽及D2F0B8已证前缀重置。
 // 原函数：0x0048C150。
-std::int32_t WindowPetList_ResetSelection(session::ClientSession& session); // 所选宠物与两组五槽按原序重置。
+void WindowPetList_ResetSelection(session::ClientSession& session); // 所选宠物与两组五槽按原序重置。
 // 原函数：0x004A0940。
-std::int32_t WindowMail_ResetSelectionState(session::ClientSession& session); // D67B40七槽交错清零。
+void WindowMail_ResetSelectionState(session::ClientSession& session); // D67B40七槽交错清零。
 // 原函数：0x004A3600。
 std::int32_t WindowMail_DeleteContact(WindowInstance& callbackWindow, ElementId elementId, std::int32_t unusedState); // FPkR发送、重读清理及保存。
 // 原函数：0x004A3660。
@@ -922,13 +922,13 @@ std::int32_t WindowGuildDetails_CanEdit(session::ClientSession& session, std::in
 // 原函数：0x004A3990。
 std::int32_t WindowGuildDetails_CanEditRank(session::ClientSession& session, std::int32_t index, std::int32_t mask); // 当前职级门禁通过后读取指定职级。
 // 原函数：0x004CC6A0。
-std::int32_t WindowBlacklist_ResetState(session::ClientSession& session); // 三个UI数值依序写5/0/0。
+void WindowBlacklist_ResetState(session::ClientSession& session); // 三个UI数值依序写5/0/0。
 // 原函数：0x004CBD30。
 void WindowAdventureLog_InitializeDate(session::ClientSession& session); // 首次借用会话日历并写同源日志文件名。
 // 原函数：0x004A8330。
 WindowInstance* WindowChat_SwitchMode(session::ClientSession& session); // 标旧聊天窗关闭、开另一窗后发布模式，透传新窗T*。
 // 原函数：0x004A6DB0。
-std::int32_t WindowChat_ResetScrollRequests(session::ClientSession& session); // 仅重置回看、两调整请求与数量。
+void WindowChat_ResetScrollRequests(session::ClientSession& session); // 仅重置回看、两调整请求与数量。
 // 原函数：0x0044B170。
 std::int32_t WindowChat_ClearHistory(session::ClientSession& session); // 清512条日志首字节，再清数量与回看。
 // 原函数：0x004A7710。

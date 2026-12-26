@@ -93,7 +93,7 @@ namespace detail {
 static std::int32_t WindowProfileSearch_Update(WindowInstance& callbackWindow, std::int32_t value); // 窗口61首次刷结果，距离关闭后仍同步关键词。
 
 // 原函数：0x004CA450。
-static std::uint32_t WindowProfileSearch_DrawKeyword(WindowInstance* callbackWindow); // 活动输入与关键词显示互斥，返回含NUL的UTF-16码元数。
+static void WindowProfileSearch_DrawKeyword(WindowInstance* callbackWindow); // 活动输入与关键词显示互斥。
 
 // 原函数：0x004CA500。
 static void WindowProfileSearch_RefreshResults(WindowInstance* callbackWindow); // 固定20条结果、三组标题刷新；不重新显示已隐藏的非空行。
@@ -261,10 +261,10 @@ static void WindowProfileSearch_RefreshResults(WindowInstance* callbackWindow)
 }
 
 // 原函数：0x004CA450。
-static std::uint32_t WindowProfileSearch_DrawKeyword(WindowInstance* callbackWindow)
+static void WindowProfileSearch_DrawKeyword(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
     if (currentWindow->ownerSession->UiFrame().inputState.currentContext == &inputs.profileSearch) {
         if (auto* const element7 = currentWindow->FindElementById(WindowProfileSearchElementId::Element7); element7) element7->visible = 0;
@@ -273,20 +273,15 @@ static std::uint32_t WindowProfileSearch_DrawKeyword(WindowInstance* callbackWin
             *currentWindow->ownerSession,
             &inputs.profileSearchPrototype, window->x, window->y, 1));
         const std::wstring& text = input::ContextText(*inputs.profileSearchPrototype.input.context);
-        const auto length = static_cast<std::uint32_t>(text.size() + 1);
         callbackWindow->ownerSession->UiFrame().native.business.profileSearchKeyword1075988 = text;
-        return length;
+        return;
     }
     if (auto* const element7 = currentWindow->FindElementById(WindowProfileSearchElementId::Element7); element7) element7->visible = 1;
     auto* const element72 = currentWindow->FindElementById(WindowProfileSearchElementId::Element7);
     if (element72) {
         std::wstring& text = element72->data.text->text;
-        const auto length = static_cast<std::uint32_t>(
-            callbackWindow->ownerSession->UiFrame().native.business.profileSearchKeyword1075988.size() + 1);
         text = callbackWindow->ownerSession->UiFrame().native.business.profileSearchKeyword1075988;
-        return length;
     }
-    return 0;
 }
 
 // 原函数：0x004CA410。
@@ -301,7 +296,7 @@ static std::int32_t WindowProfileSearch_Update(WindowInstance& callbackWindow, c
     if (WindowProfile_CheckDistance(*callbackWindow.ownerSession, 2, 2) != 0) {
         currentWindow->state |= 0x8000u;
     }
-    static_cast<void>(WindowProfileSearch_DrawKeyword(&callbackWindow));
+    WindowProfileSearch_DrawKeyword(&callbackWindow);
     return 1;
 }
 

@@ -197,20 +197,19 @@ static std::uint8_t ReadCreationSnapshotByte(const std::int32_t& value)
 }
 
 // 原函数：0x0050E770。
-std::uint8_t HandlePukVersionReply_50E770(cg::network::CgConnection& networkConnection, const std::int32_t pukVersion)
+void HandlePukVersionReply_50E770(cg::network::CgConnection& networkConnection, const std::int32_t pukVersion)
 {
     const std::uint8_t version = static_cast<std::uint8_t>(pukVersion);
     networkConnection.PukVersion() = version;
-    return version;
 }
 
 // 原函数：0x0045E7B0。
-std::int32_t ResetCharacterCreationRequest_45E7B0(network::CgConnection& connection)
+void ResetCharacterCreationRequest_45E7B0(network::CgConnection& connection)
 {
     const std::int32_t selected = connection.LoginRequests().selectedCharacterIndex;
     connection.CharacterSelectUi().creationProgress.phase = 0;
     world::detail::ResetCharacterProfile_5345A0(connection.Owner(), selected);
-    return world::detail::SavePlayerProfilesFile_534770(connection.Owner());
+    static_cast<void>(world::detail::SavePlayerProfilesFile_534770(connection.Owner()));
 }
 
 // 原函数：0x0045E7D0。
@@ -670,7 +669,7 @@ std::int32_t UpdateCharacterAppearanceSelection_462930(network::CgConnection& co
 }
 
 // 原函数：0x00463100。
-std::uint32_t InitializeCharacterCreationAttributes_463100(network::CgConnection& connection)
+void InitializeCharacterCreationAttributes_463100(network::CgConnection& connection)
 {
     auto& draft = connection.CharacterSelectUi().creationDraft;
     cg::yobi::YobiAction* const first = draft.createActions[0];
@@ -700,7 +699,6 @@ std::uint32_t InitializeCharacterCreationAttributes_463100(network::CgConnection
         draft.attributePhase9A5AFC = 1;
         draft.graphicGeneration9A4B88 = version >= 5 ? 1 : 0;
     }
-    return version;
 }
 
 // 返回原创建页提示阶段；10 表示可以确认。
@@ -1151,7 +1149,7 @@ std::int32_t UpdateCharacterCreationAttributes_4631D0(network::CgConnection& con
 }
 
 // 原函数：0x004642C0。
-std::int32_t SaveCharacterCreationDraftSnapshot_4642C0(network::CgConnection& connection)
+void SaveCharacterCreationDraftSnapshot_4642C0(network::CgConnection& connection)
 {
     auto& draft = connection.CharacterSelectUi().creationDraft;
     auto& submission = connection.CharacterSelectUi().creationSubmission;
@@ -1185,11 +1183,10 @@ std::int32_t SaveCharacterCreationDraftSnapshot_4642C0(network::CgConnection& co
     snapshot.input9A4F38 = draft.input9A51E8;
     snapshot.value9A5664 = value9A5668;
     snapshot.value9A5954 = value9A4B80;
-    return value9A4B80;
 }
 
 // 原函数：0x00464380。
-std::uint8_t RestoreCharacterCreationDraftSnapshot_464380(network::CgConnection& connection)
+void RestoreCharacterCreationDraftSnapshot_464380(network::CgConnection& connection)
 {
     auto& draft = connection.CharacterSelectUi().creationDraft;
     auto& snapshot = connection.CharacterSelectUi().creationSnapshot;
@@ -1224,7 +1221,6 @@ std::uint8_t RestoreCharacterCreationDraftSnapshot_464380(network::CgConnection&
     draft.styleIndex9A5668 = value9A5664;
     draft.input9A51E8 = snapshot.input9A4F38;
     draft.colorIndex9A4B80 = value9A5954;
-    return value9A5954;
 }
 
 // 原函数：0x00464290。
@@ -1572,10 +1568,9 @@ static void UpdateCharacterGraphic(
 
 // 原函数：0x00460FF0。
 #pragma optimize("", off)
-std::int32_t ProcessScene_460FF0(network::CgConnection& connection)
+void ProcessScene_460FF0(network::CgConnection& connection)
 {
     VM_DOLPHIN_WHITE_START
-    std::int32_t sceneResult;
     auto& sceneUi = connection.CharacterSelectUi();
     // 单次执行块使普通提前退出先经过VM结束标记，不改变后续帧的状态流转。
     do {
@@ -1772,7 +1767,7 @@ std::int32_t ProcessScene_460FF0(network::CgConnection& connection)
         const std::uint32_t secondaryState = static_cast<std::uint32_t>(connection.Owner().WorldScene().sceneState);
         if (secondaryState <= 20u
             && (secondaryState <= 9u || secondaryState >= 19u)) {
-            sceneResult = cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 245060, 0, -1), true);
+            cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(0, 0, 3, 245060, 0, -1), true);
             break;
         }
 
@@ -1861,27 +1856,23 @@ std::int32_t ProcessScene_460FF0(network::CgConnection& connection)
 
 #ifndef _DEBUG
         if (connection.Owner().WorldScene().sceneState == kUsageNoticeState) {
-            sceneResult = 0;
-            break; // 等待时不执行页尾升级发送／状态复位，但仍经过VM_HARD_END。
+            break; // 等待时不执行页尾升级发送／状态复位，但仍经过VM_DOLPHIN_WHITE_END。
         }
 #endif
 
-        sceneResult = sceneUi.updateAvailable;
-        if (sceneResult != 0) {
+        if (sceneUi.updateAvailable != 0) {
             const std::uint8_t pukVersion = connection.PukVersion();
-            sceneResult = static_cast<std::int32_t>(pukVersion);
             if (pukVersion == 0u || pukVersion == 2u) {
-                sceneResult = static_cast<std::int32_t>(connection.SendVersionUpgradeRequest(2, state::kVersion20));
+                static_cast<void>(connection.SendVersionUpgradeRequest(2, state::kVersion20));
             } else if (pukVersion == 5u || pukVersion == 6u) {
-                sceneResult = static_cast<std::int32_t>(connection.SendVersionUpgradeRequest(4, state::kVersion30));
+                static_cast<void>(connection.SendVersionUpgradeRequest(4, state::kVersion30));
             } else if (pukVersion == 7u) {
-                sceneResult = static_cast<std::int32_t>(connection.SendVersionUpgradeRequest(5, detail::gVersionPayload9A5C10));
+                static_cast<void>(connection.SendVersionUpgradeRequest(5, detail::gVersionPayload9A5C10));
             }
             connection.Owner().WorldScene().sceneState = 0;
         }
     } while (false);
     VM_DOLPHIN_WHITE_END
-    return sceneResult;
 }
 #pragma optimize("", on)
 

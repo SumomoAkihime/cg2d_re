@@ -60,7 +60,7 @@ static void DrawFiveCapability3Images()
         cg::render::QueueOriginalPaletteGraphic_45F090(638, 478, 3, 245151, 0, -1));
 }
 
-static std::int32_t DrawCapability3CommonTail(network::CgConnection& connection)
+static void DrawCapability3CommonTail(network::CgConnection& connection)
 {
     auto& sceneUi = connection.LoginSceneUi();
     auto& intro = sceneUi.capability3Intro;
@@ -99,18 +99,17 @@ static std::int32_t DrawCapability3CommonTail(network::CgConnection& connection)
 
     const std::int32_t fourthAlpha = intro.alpha9A4D08;
     if (fourthAlpha != 0) {
-        return cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(
+        static_cast<void>(cg::render::StretchGraphicToScreen(cg::render::QueueOriginalPaletteGraphic_45F090(
             0,
             0,
             3,
             245151,
             0,
-            ComposeWhiteAlpha(fourthAlpha)));
+            ComposeWhiteAlpha(fourthAlpha))));
     }
-    return fourthAlpha;
 }
 
-static std::int32_t ProcessCapability3InputAndDraw(network::CgConnection& connection)
+static void ProcessCapability3InputAndDraw(network::CgConnection& connection)
 {
     auto& sceneUi = connection.LoginSceneUi();
     const std::int32_t result = cg::login::ProcessCapability3Input_45FA70(connection, 0);
@@ -121,7 +120,7 @@ static std::int32_t ProcessCapability3InputAndDraw(network::CgConnection& connec
     } else if (result == 2) {
         static_cast<void>(cg::login::detail::PlaySe(connection.Owner(), 54, 320, 240));
         static_cast<void>(::PostMessageW(
-            reinterpret_cast<HWND>(cg::platform::gLegacyWindow),
+            cg::platform::gLegacyWindow,
             0x10,
             0,
             0));
@@ -134,7 +133,7 @@ static std::int32_t ProcessCapability3InputAndDraw(network::CgConnection& connec
     return DrawCapability3CommonTail(connection);
 }
 
-static std::int32_t ProcessCapability3CommonDispatch(
+static void ProcessCapability3CommonDispatch(
     network::CgConnection& connection, const std::int32_t sampledState)
 {
     if (std::bit_cast<std::uint32_t>(sampledState) < 4U) {
@@ -155,14 +154,14 @@ static std::int32_t ProcessCapability3CommonDispatch(
     return DrawCapability3CommonTail(connection);
 }
 
-static std::int32_t DispatchCapability3FromCurrentState(network::CgConnection& connection)
+static void DispatchCapability3FromCurrentState(network::CgConnection& connection)
 {
     const std::int32_t sampledState = connection.Owner().WorldScene().sceneState;
     return ProcessCapability3CommonDispatch(connection, sampledState);
 }
 
 // 原函数：0x0045F190。
-std::int32_t UpdateCapability3LoginScene_45F190(network::CgConnection& connection)
+void UpdateCapability3LoginScene_45F190(network::CgConnection& connection)
 {
     auto& sceneUi = connection.LoginSceneUi();
     auto& intro = sceneUi.capability3Intro;

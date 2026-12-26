@@ -315,7 +315,7 @@ static void WindowItem_TransferQuantity(
     std::int32_t targetMode, std::int32_t target); // IMT01：两低U8模式/原-1及同mode两fresh组读取保持，发送原不消费；全互通待。
 
 // 原函数：0x0048B930。
-static std::int32_t WindowItem_DrawDescriptionLines(
+static void WindowItem_DrawDescriptionLines(
     session::ClientSession& session,
     std::int32_t x, std::int32_t y, const wchar_t* title, std::int8_t titleColor,
     const std::wstring_view* lines, std::int32_t unusedStride, std::int32_t lineCount,
@@ -453,7 +453,7 @@ static void WindowItem_TransferQuantity(
 }
 
 // 原函数：0x0048B930。
-static std::int32_t WindowItem_DrawDescriptionLines(
+static void WindowItem_DrawDescriptionLines(
     session::ClientSession& session,
     const std::int32_t x, const std::int32_t y,
     const wchar_t* const title, const std::int8_t titleColor,
@@ -465,7 +465,7 @@ static std::int32_t WindowItem_DrawDescriptionLines(
     const std::uint32_t color = 0xFFFFFFFFu;
     descriptor.color = color;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    static_cast<void>(render::ClearTextQueueTail_456D50(5));
+    render::ClearTextQueueTail_456D50(5);
     static_cast<void>(render::DrawText_456780(
         0, 0, 5, 1, 0, L"", 0, 0));
     if (title != nullptr) {
@@ -482,9 +482,9 @@ static std::int32_t WindowItem_DrawDescriptionLines(
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y));
             const std::int32_t shortX =
                 std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x));
-            static_cast<void>(WindowItem_SplitTooltipLines(
+            WindowItem_SplitTooltipLines(
                 session,
-                shortX + 10, shortY + lineY + 22, 5, 12, 0, *lines, 0, 0));
+                shortX + 10, shortY + lineY + 22, 5, 12, 0, *lines, 0, 0);
         }
         lineY += 13;
         ++lines;
@@ -495,10 +495,10 @@ static std::int32_t WindowItem_DrawDescriptionLines(
             std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 127)),
             5, 12, footerColor, footer, 0, 0));
     }
-    return render::DrawGraphic3_520970(
+    static_cast<void>(render::DrawGraphic3_520970(
         std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x)),
         std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y)),
-        230, 244317, 0, 1, 0, &descriptor);
+        230, 244317, 0, 1, 0, &descriptor));
 }
 
 // ISP01：借同一列表/原动态count，state低BYTE消费；循环尾先重取count再推进槽。
@@ -768,9 +768,9 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
         const bool left =
             (callbackWindow.ownerSession->UiFrame().mouse.state->mouseX < 320);
         const std::int32_t x = (callbackWindow.ownerSession->UiFrame().mouse.state->mouseX + static_cast<std::int32_t>(left ? 60 : -257));
-        static_cast<void>(WindowItem_DrawDescriptionLines(
+        WindowItem_DrawDescriptionLines(
             *callbackWindow.ownerSession,
-            x, y, L"", 0, text, 31, 4, nullptr, 0));
+            x, y, L"", 0, text, 31, 4, nullptr, 0);
     }
     const std::int32_t mappedImage =
         character_select::ResolveCharacterImageForVersion(*callbackWindow.ownerSession, callbackWindow.ownerSession->WorldScene().player->imageNo);
@@ -1077,7 +1077,7 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
             }
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
     for (std::int32_t position = 0; position < 20; ++position) {
         const auto& item = callbackWindow.ownerSession->WorldScene().playerItems[position + 8];
@@ -1477,7 +1477,7 @@ std::int32_t WindowInventory_HandleItemSelection(WindowInstance& callbackWindow,
                 223, callbackWindow.ownerSession->UiFrame().hoverFramePaletteIndex, 0);
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(3));
+    render::ClearTextQueueTail_456D50(3);
     static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
     const std::int8_t mode = std::bit_cast<std::int8_t>(inventory.selectionMode);
     if (mode != 1 && mode != 2) {

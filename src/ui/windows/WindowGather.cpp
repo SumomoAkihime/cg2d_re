@@ -466,8 +466,8 @@ static WindowAnimationData* WindowGather_Cancel(session::ClientSession& session,
     }
     if (auto* const element32 = window ? window->FindElementById(WindowGatherElementId::Element3) : nullptr; element32) element32->data.animation->value04 = 0;
     gather.resultImage = -1;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     WindowAnimationData* const data = WindowCraft_ConfigurePreviews_47D220(window, 1, 3, 1, 0, 5);
     skillOperation.sendMode = 0;
     gather.extra = 0;
@@ -531,8 +531,8 @@ static WindowAnimationData* WindowGather_InitializeAction(session::ClientSession
     const std::uint64_t deadline = duration + tick;
     skillOperation.previewTick = tick;
     gather.deadline = deadline;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     if (skillOperation.sendMode != 0) {
         return WindowCraft_ConfigurePreviews_47D220(window, 1, 3, 1, 0, 5);
     }
@@ -627,8 +627,8 @@ static WindowAnimationData* WindowGather_ShowResult(session::ClientSession& sess
     const std::uint64_t tick = platform::ReadTickCount64();
     gather.tick = tick;
     skillOperation.previewTick = tick;
-    static_cast<void>(WindowCraft_SetPreviewPositions(
-        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2));
+    WindowCraft_SetPreviewPositions(
+        window, 2, 1, 3, kCraftPreviewOffsetX57D7D0, kCraftPreviewOffsetY57D7D2);
     if (skillOperation.sendMode != 0) {
         return WindowCraft_ConfigurePreviews_47D220(window, 1, 3, 1, gather.result != 0 ? 6 : 8, 5);
     }

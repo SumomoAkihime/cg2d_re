@@ -38,7 +38,7 @@ static std::int32_t WindowPetMailCompose_HandleGiftItem(WindowInstance& callback
 static std::int32_t WindowPetMailCompose_HandleSendButtons(WindowInstance& callbackWindow, ElementId elementId, std::int32_t state); // 四按钮，两类发送保留不同失败声音。
 
 // 原函数：0x004A6AC0。
-static std::uint8_t WindowPetMailCompose_RefreshPet(WindowInstance& window); // 宠物名称/颜色和携带物品图、数量刷新。
+static void WindowPetMailCompose_RefreshPet(WindowInstance& window); // 宠物名称/颜色和携带物品图、数量刷新。
 
 // 原函数：0x004A6D30。
 static std::int32_t WindowPetMailCompose_HasGiftPet(session::ClientSession& session, std::int32_t index); // 同源flags6AA完整W16恰3。
@@ -152,7 +152,7 @@ static std::int32_t WindowPetMailCompose_Update(WindowInstance& callbackWindow, 
     if ((*callbackWindow.ownerSession->WorldScene().petRecords)[pet].used == 0) {
         currentWindow->state |= 0x8000u;
     }
-    static_cast<void>(WindowPetMailCompose_RefreshPet(callbackWindow));
+    WindowPetMailCompose_RefreshPet(callbackWindow);
     WindowInstance* const groupWindow = WindowRuntime_States(*callbackWindow.ownerSession)[WindowId_GroupSelect].window;
     if (groupWindow != nullptr && business.prefixD2F0B8.value10 != 1) {
         groupWindow->state |= 0x8000u;
@@ -390,13 +390,13 @@ static std::int32_t WindowPetMailCompose_HandleSendButtons(WindowInstance& callb
 }
 
 // 原函数：0x004A6AC0。
-static std::uint8_t WindowPetMailCompose_RefreshPet(WindowInstance& callbackWindow)
+static void WindowPetMailCompose_RefreshPet(WindowInstance& callbackWindow)
 {
     world::PollPetNameColors(*callbackWindow.ownerSession);
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     auto& inputs = callbackWindow.ownerSession->UiFrame().native.inputs;
     WindowInstance* const currentWindow = &callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     const std::int32_t category = business.prefixD2F0B8.value00;
     if (category == 0 || category == 1) {
         const std::int32_t target = business.prefixD2F0B8.value04;
@@ -452,7 +452,7 @@ static std::uint8_t WindowPetMailCompose_RefreshPet(WindowInstance& callbackWind
     const WindowInstance* const window = currentWindow;
     const std::int32_t y = window->y;
     const std::int32_t x = window->x;
-    return WindowInput_ActivateElement(*callbackWindow.ownerSession, &inputs.mailPrototype, x, y, 2);
+    static_cast<void>(WindowInput_ActivateElement(*callbackWindow.ownerSession, &inputs.mailPrototype, x, y, 2));
 }
 
 } // namespace detail

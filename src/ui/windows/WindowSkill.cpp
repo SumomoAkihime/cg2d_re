@@ -88,7 +88,7 @@ static void WindowSkill_HandleDrag(
     std::int32_t message, std::int32_t unused, std::int32_t sourceIndex); // kind4拖动，仅message0推进。
 
 // 原函数：0x004797A0。
-static std::int32_t WindowSkill_StartDrag(session::ClientSession& session, std::int32_t sourceIndex); // 安装479700并透传返回。
+static void WindowSkill_StartDrag(session::ClientSession& session, std::int32_t sourceIndex); // 安装479700拖动回调。
 
 // 原函数：0x00479C80。
 static void WindowSkill_ShowTechniques(session::ClientSession& session, WindowInstance* window, std::int32_t pairIndex); // 切技术模式，负参数保留原技能。
@@ -813,7 +813,7 @@ static void WindowSkill_DrawSkillRow(
     }
     const auto skillIndex = std::bit_cast<std::int16_t>(session.WorldScene().playerSkills.pairs[pairIndex].index);
     const auto* const skill = &session.WorldScene().playerSkills.skills[skillIndex];
-    static_cast<void>(render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer)));
+    render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer));
     static_cast<void>(render::DrawText_456780(
         0, 0, static_cast<std::uint8_t>(textLayer), 12, 0, L"", 0, 0));
     const std::int8_t nameColor = enabled != 0 ? 0 : 7;
@@ -863,9 +863,9 @@ static void WindowSkill_HandleDrag(
 }
 
 // 原函数：0x004797A0。
-static std::int32_t WindowSkill_StartDrag(session::ClientSession& session, const std::int32_t sourceIndex)
+static void WindowSkill_StartDrag(session::ClientSession& session, const std::int32_t sourceIndex)
 {
-    return WindowDrag_Start(session, 4, sourceIndex, WindowSkill_HandleDrag);
+    static_cast<void>(WindowDrag_Start(session, 4, sourceIndex, WindowSkill_HandleDrag));
 }
 
 // 原函数：0x0047B820。
@@ -930,7 +930,7 @@ static std::int32_t WindowSkill_HandleSkillRow(WindowInstance& callbackWindow, c
             consumed = 1;
         }
     } else if ((events & MouseFlag_Hover) != 0 && (events & MouseFlag_RDownEvent) != 0 && operations.skillCount == 0) {
-        static_cast<void>(WindowSkill_StartDrag(*callbackWindow.ownerSession, pairIndex));
+        WindowSkill_StartDrag(*callbackWindow.ownerSession, pairIndex);
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 51, 320));
         consumed = 1;
     }
@@ -1051,7 +1051,7 @@ static void WindowSkill_HandleTechniqueRow(
             nameColor = 6;
         }
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer)));
+    render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer));
     static_cast<void>(render::DrawText_456780(
         0, 0, static_cast<std::uint8_t>(textLayer), 12, 0, L"", 0, 0));
     const auto& name =
@@ -1096,7 +1096,7 @@ static void WindowSkill_HandleRecipeRow(
     if (session.WorldScene().playerSkills.skills[skillState.index].recipes8E8[recipe].itemId < 0) {
         return;
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer)));
+    render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer));
     static_cast<void>(render::DrawText_456780(
         0, 0, static_cast<std::uint8_t>(textLayer), 12, 0, L"", 0, 0));
     const auto* const row = &session.WorldScene().playerSkills.skills[skillState.index].recipes8E8[recipe];
@@ -1491,7 +1491,7 @@ static void WindowSkill_DrawPetSkillRow(
     if (record->name[0] == '\0') {
         return;
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer)));
+    render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer));
     static_cast<void>(render::DrawText_456780(
         0, 0, static_cast<std::uint8_t>(textLayer), 12, 0, L"", 0, 0));
     const std::int32_t position = world::GetBattlePetPosition_405B40(
@@ -1530,7 +1530,7 @@ static void WindowSkill_DrawRidingSkillRow(
     if (record->name[0] == '\0') {
         return;
     }
-    static_cast<void>(render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer)));
+    render::ClearTextQueueTail_456D50(static_cast<std::int8_t>(textLayer));
     static_cast<void>(render::DrawText_456780(
         0, 0, static_cast<std::uint8_t>(textLayer), 12, 0, L"", 0, 0));
     const std::int32_t position = session.WorldScene().battle.currentPosition;

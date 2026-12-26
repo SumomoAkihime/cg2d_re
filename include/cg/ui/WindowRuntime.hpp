@@ -196,7 +196,7 @@ bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowIn
 bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
     std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept;
 // 原函数：0x00504120。
-std::int32_t WindowRuntime_Render(session::ClientSession& session); // 转生计时到期发送/清标志后，透传完整窗口更新返回。
+void WindowRuntime_Render(session::ClientSession& session); // 转生计时到期发送/清标志后，更新窗口。
 // 原函数：0x00472240。
 void WindowRuntime_CloseByCategory(session::ClientSession& session, std::uint32_t mask); // 按原71槽顺序关闭并清槽。
 // DLP01：非零phase才取消，可选message1/4后重取phase；八槽清理末按该样本进入2/6。
@@ -283,17 +283,17 @@ void WindowTrade_ReceiveTargetReply(cg::network::CgConnection& networkConnection
 // 原函数：0x0050E3F0。
 void WindowTrade_ReceiveStartReply(cg::network::CgConnection& networkConnection, char* text, std::int32_t unusedValue); // 特殊状态发送拒绝；正常路径原位反转义。
 // 原函数：0x0050E440。
-std::int32_t WindowTrade_ReceiveCancelReply(cg::network::CgConnection& networkConnection);
+void WindowTrade_ReceiveCancelReply(cg::network::CgConnection& networkConnection);
 // 原函数：0x0050E470。
-std::int32_t WindowTrade_ReceiveStateReply(cg::network::CgConnection& networkConnection, std::int32_t value);
+void WindowTrade_ReceiveStateReply(cg::network::CgConnection& networkConnection, std::int32_t value);
 // 原函数：0x0050E4A0。
-std::int32_t WindowTrade_ReceiveItemReply(cg::network::CgConnection& networkConnection, const char* text);
+void WindowTrade_ReceiveItemReply(cg::network::CgConnection& networkConnection, const char* text);
 // 原函数：0x0050E4D0。
-std::int32_t WindowTrade_ReceivePetReply(cg::network::CgConnection& networkConnection, std::int32_t index, const char* text);
+void WindowTrade_ReceivePetReply(cg::network::CgConnection& networkConnection, std::int32_t index, const char* text);
 // 原函数：0x0050E500。
-std::int32_t WindowTrade_ReceivePetSkillReply(cg::network::CgConnection& networkConnection, std::int32_t index, const char* text);
+void WindowTrade_ReceivePetSkillReply(cg::network::CgConnection& networkConnection, std::int32_t index, const char* text);
 // 原函数：0x0050E530。
-std::int32_t WindowTrade_ReceiveRemoteResetReply(cg::network::CgConnection& networkConnection); // 清第0组，返回D2E2B0改写前值。
+void WindowTrade_ReceiveRemoteResetReply(cg::network::CgConnection& networkConnection); // 清第0组，D2E2B0为2时改为1。
 // 原函数：0x0050E570。
 void WindowTrade_ReceiveCloseReply(cg::network::CgConnection& networkConnection, std::int32_t value); // 关闭只置标志，弃原混合返回。
 

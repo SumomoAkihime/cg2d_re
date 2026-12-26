@@ -199,13 +199,12 @@ std::uint8_t LoadGraphicIndependentPalette_523140(GraphicCacheItem32* const grap
 }
 
 // 原函数：0x005208F0。
-std::uint32_t BackupValues_5208F0(session::ClientSession& session)
+void BackupValues_5208F0(session::ClientSession& session)
 {
     const std::uint32_t currentXBits = session.WorldScene().map.worldXBits;
     const std::uint32_t currentYBits = session.WorldScene().map.worldYBits;
     session.WorldScene().map.ripplePreviousWorldXBits = currentXBits;
     session.WorldScene().map.ripplePreviousWorldYBits = currentYBits;
-    return currentXBits;
 }
 
 // 原函数：0x00520910。
@@ -306,7 +305,7 @@ void FillDirtyArea_520AD0(const GraphicCacheItem32* const graphic)
 }
 
 // 原函数：0x00521870。
-std::int32_t ApplyScreenRipple_521870(session::ClientSession& session, const bool submitPixels)
+void ApplyScreenRipple_521870(session::ClientSession& session, const bool submitPixels)
 {
     // 原四个W32栈矩形字段先发布；只原有字段写入，不整块清零。
     std::array<std::int32_t, 4> sourceRectangle;
@@ -318,12 +317,12 @@ std::int32_t ApplyScreenRipple_521870(session::ClientSession& session, const boo
     const std::int32_t gate = world::ReadRippleGateOnce(session);
     if (gate != 0) {
         session.WorldScene().map.rippleStrengthBits = 0;
-        return gate;
+        return;
     }
 
     if (world::IsMapFloorAllowed_448240(session) == 0) {
         session.WorldScene().map.rippleStrengthBits = 0;
-        return 0;
+        return;
     }
 
     const std::int32_t mapFloor = session.WorldScene().map.floor;
@@ -334,7 +333,7 @@ std::int32_t ApplyScreenRipple_521870(session::ClientSession& session, const boo
     }
 
     if (submitPixels) {
-        static_cast<void>(CopyBackToTemp());
+        CopyBackToTemp();
     }
 
     float xDelta;
@@ -384,9 +383,7 @@ std::int32_t ApplyScreenRipple_521870(session::ClientSession& session, const boo
     if (strength < 100) {
         const std::int32_t updatedStrength = strength + 2;
         session.WorldScene().map.rippleStrengthBits = std::bit_cast<std::uint32_t>(updatedStrength);
-        return updatedStrength;
     }
-    return strength;
 }
 
 // 原函数：0x00520790。

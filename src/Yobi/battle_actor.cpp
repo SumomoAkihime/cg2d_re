@@ -166,7 +166,7 @@ void UpdateBattleActor_404DB0(YobiAction* const action)
         static_cast<void>(UpdateBattleAction21_408750(action));
         break;
     case BattleAction_ResolveBoomerangHits:
-        static_cast<void>(UpdateBattleAction22_4087C0(action));
+        UpdateBattleAction22_4087C0(action);
         break;
     case BattleAction_ReturnBoomerang:
         static_cast<void>(UpdateBattleAction23_4090F0(action));
@@ -397,7 +397,7 @@ void UpdateBattleActor_404DB0(YobiAction* const action)
         static_cast<void>(UpdateBattleAction98_40D1D0(action));
         break;
     case BattleAction_SetAnimationRate25:
-        static_cast<void>(UpdateBattleAction99_40D390(action));
+        UpdateBattleAction99_40D390(action);
         break;
     case BattleAction_PlayAttackAnimationSequence:
         static_cast<void>(UpdateBattleAction100_40D3C0(action));
@@ -687,7 +687,7 @@ void UpdateBattleActor_404DB0(YobiAction* const action)
         static_cast<void>(UpdateBattleAction230_4160A0(action));
         break;
     case BattleAction_DecelerateWithTrail:
-        static_cast<void>(UpdateBattleAction231_416150(action));
+        UpdateBattleAction231_416150(action);
         break;
     case BattleAction_RushIntoTargetWithTrail:
         static_cast<void>(UpdateBattleAction232_416220(action));

@@ -248,16 +248,14 @@ void WindowPetDetail_InitializeDraft(WindowInstance* callbackWindow)
 }
 
 // 原函数：0x00492350。
-std::int32_t WindowPetDetail_SavePetSequences(session::ClientSession& session)
+void WindowPetDetail_SavePetSequences(session::ClientSession& session)
 {
     auto& business = session.UiFrame().native.business;
-    std::int32_t sequence;
     for (std::int32_t row = 0; row < 5; ++row) {
         const auto index = std::bit_cast<std::int16_t>(session.WorldScene().petPairs[row].index);
-        sequence = (*session.WorldScene().petRecords)[index].value6D0;
+        const std::int32_t sequence = (*session.WorldScene().petRecords)[index].value6D0;
         business.petSequencesCAFEB0[row] = sequence;
     }
-    return sequence;
 }
 
 // 原函数：0x00492390。
@@ -276,10 +274,10 @@ std::int32_t WindowPetDetail_HasPetSequenceChanges(session::ClientSession& sessi
 
 // 窗口16完整刷新；复制取样和空宠物显隐差异见window_16.md。
 // 原函数：0x0048F8F0。
-static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
+static void WindowPetDetail_Refresh(WindowInstance* callbackWindow)
 {
     WindowInstance* const currentWindow = callbackWindow;
-    if (!currentWindow) return 0;
+    if (!currentWindow) return;
     auto& business = callbackWindow->ownerSession->UiFrame().native.business;
     world::PollPetNameColors(*callbackWindow->ownerSession);
     auto& inputs = currentWindow->ownerSession->UiFrame().native.inputs;
@@ -298,15 +296,12 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
         }
         return;
     };
-    const auto copyTextBeforeScan = [currentWindow](const std::int32_t element, const std::wstring_view text) -> std::size_t {
+    const auto copyTextBeforeScan = [currentWindow](const std::int32_t element, const std::wstring_view text) {
         auto* const dataElement = currentWindow->FindElementById(NativeElementKey(element));
         if (dataElement) {
             auto* const data = dataElement->data.text;
-            const std::size_t length = text.size() + 1;
             data->text = text;
-            return length;
         }
-        return 0;
     };
     std::wstring buffer;
     if (selectedPet().used != 0) {
@@ -333,7 +328,7 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
         } else {
             if (auto* const element10 = currentWindow->FindElementById(WindowPetDetailElementId::Element10); element10) element10->visible = 1;
             if (customName) {
-                static_cast<void>(copyTextBeforeScan(9, business.petNameDraftD45E74));
+                copyTextBeforeScan(9, business.petNameDraftD45E74);
             } else {
                 copyTextAfterScan(9, business.petNameDraftD45E74);
             }
@@ -381,16 +376,16 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
             tribeData->text = tribeName;
         }
         buffer = std::format(L"{:>3}", selectedPet().values70[10]);
-        static_cast<void>(copyTextBeforeScan(15, buffer));
+        copyTextBeforeScan(15, buffer);
         buffer = std::format(L"{:>2}", selectedPet().value6A4);
-        static_cast<void>(copyTextBeforeScan(16, buffer));
+        copyTextBeforeScan(16, buffer);
         buffer = std::format(L"{:>3}", selectedPet().value08);
-        static_cast<void>(copyTextBeforeScan(18, buffer));
+        copyTextBeforeScan(18, buffer);
         const auto& weightPet = selectedPet();
         const std::int32_t maxWeight = weightPet.values6D8[2];
         const std::int32_t weight = weightPet.values6D8[1];
         buffer = std::format(L"{:>6}/{:>6}", weight, maxWeight);
-        static_cast<void>(copyTextBeforeScan(19, buffer));
+        copyTextBeforeScan(19, buffer);
 
         const auto& imagePet = selectedPet();
         auto* imageElementsWindow = currentWindow;
@@ -461,7 +456,7 @@ static std::uint32_t WindowPetDetail_Refresh(WindowInstance* callbackWindow)
         if (auto* const element11 = currentWindow->FindElementById(WindowPetDetailElementId::Element11); element11) element11->visible = 0;
     }
     buffer = std::format(L"{}/{}", business.selectedPetCC3E5C + 1, 5);
-    return static_cast<std::uint32_t>(copyTextBeforeScan(17, buffer));
+    copyTextBeforeScan(17, buffer);
 }
 
 // 窗口16主更新，入口-1负责共享详情拖动槽的初始化。
@@ -474,7 +469,7 @@ static std::int32_t WindowPetDetail_Update(WindowInstance& callbackWindow, const
     if (!currentWindow) return 0;
     if (value == -1) {
         business.previousPetCC4888 = business.selectedPetCC3E5C;
-        static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
+        WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession);
         WindowPetDetail_InitializeDraft(&callbackWindow);
         business.petTechniqueD2D66C = -1;
         business.petTechniqueValueD2F784 = -1;
@@ -486,7 +481,7 @@ static std::int32_t WindowPetDetail_Update(WindowInstance& callbackWindow, const
     }
     business.previousPetCC4888 = business.selectedPetCC3E5C;
     if (WindowPetDetail_HasPetSequenceChanges(*callbackWindow.ownerSession) != 0 || WindowPetDetail_ReadDraftFlag(*callbackWindow.ownerSession) != 0) {
-        static_cast<void>(WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession));
+        WindowPetDetail_SavePetSequences(*callbackWindow.ownerSession);
         WindowPetDetail_InitializeDraft(&callbackWindow);
         WindowPetDetail_ResetDraftFlag(*callbackWindow.ownerSession);
         inputs.petNamePrototype.text = business.petNameDraftD45E74;
@@ -501,7 +496,7 @@ static std::int32_t WindowPetDetail_Update(WindowInstance& callbackWindow, const
         currentWindow->state |= 0x8000u;
         static_cast<void>(audio::PlaySe_52C450(*callbackWindow.ownerSession, 57, 320));
     }
-    static_cast<void>(WindowPetDetail_Refresh(&callbackWindow));
+    WindowPetDetail_Refresh(&callbackWindow);
     return 1;
 }
 

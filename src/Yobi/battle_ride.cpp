@@ -851,7 +851,7 @@ void UpdateBattleAction230_4160A0(YobiAction* const action)
 }
 
 // 原函数：0x00416150。
-std::int32_t UpdateBattleAction231_416150(YobiAction* const action)
+void UpdateBattleAction231_416150(YobiAction* const action)
 {
     const double speed = static_cast<double>(action->motionMagnitude54) - 0.45F;
     auto* const payload = action->payload.battleActor;
@@ -878,7 +878,6 @@ std::int32_t UpdateBattleAction231_416150(YobiAction* const action)
     if (previous >= 2) {
         payload->valueFF0 = 0;
     }
-    return previous;
 }
 
 } // namespace detail

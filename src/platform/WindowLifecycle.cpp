@@ -46,15 +46,15 @@ static RECT SessionOuterRect(const UINT dpi) noexcept
 static void ApplyWindowDpi(HWND window, UINT dpi, const RECT* suggested);
 
 // 原465A30：改变系统桌面背景色；原颜色由启动链保存，ShutdownClient_457A40末尾恢复。
-int SetWindowedDesktopColor()
+void SetWindowedDesktopColor()
 {
     const INT element = COLOR_BACKGROUND;
     const COLORREF color = 0x00A4A0A0;
-    return SetSysColors(1, &element, &color);
+    SetSysColors(1, &element, &color);
 }
 
 // 原 WndInit@0x4669F0；WO01固定窗口模式，保留创建及已有窗口的处理。
-int InitializeWindow(session::ClientSession& session)
+void InitializeWindow(session::ClientSession& session)
 {
     // 首次创建窗口时应用已解析的尺寸，重建窗口复用布局。
     static bool layoutInitialized = false;
@@ -65,27 +65,25 @@ int InitializeWindow(session::ClientSession& session)
     world::CenterBattleLayoutToWindow(session);
     const DWORD style = 0x00CA0000;
     SetWindowedDesktopColor();
-    const UINT dpi = gLegacyWindow != 0
-        ? GetDpiForWindow(reinterpret_cast<HWND>(gLegacyWindow)) : GetDpiForSystem();
+    const UINT dpi = gLegacyWindow != nullptr ? GetDpiForWindow(gLegacyWindow) : GetDpiForSystem();
     const RECT rect = SessionOuterRect(dpi);
 
     if (gLegacyWindow) {
         // GWL_STYLE 的值仍是 32 位 LONG，不是需要 Ptr 宽化的窗口指针字段。
-        SetWindowLongW(reinterpret_cast<HWND>(gLegacyWindow), GWL_STYLE, static_cast<LONG>(style));
-        ShowWindow(reinterpret_cast<HWND>(gLegacyWindow), gShowCommand);
+        SetWindowLongW(gLegacyWindow, GWL_STYLE, static_cast<LONG>(style));
+        ShowWindow(gLegacyWindow, gShowCommand);
         SetWindowPos(
-            reinterpret_cast<HWND>(gLegacyWindow), HWND_NOTOPMOST,
+            gLegacyWindow, HWND_NOTOPMOST,
             gStartX, gStartY, rect.right - rect.left, rect.bottom - rect.top,
             SWP_FRAMECHANGED);
     } else {
-        HWND window = CreateWindowExW(
+        gLegacyWindow = CreateWindowExW(
             0, gWindowClassName, gWindowClassName, style,
             gStartX, gStartY, rect.right - rect.left, rect.bottom - rect.top,
             nullptr, nullptr, reinterpret_cast<HINSTANCE>(gInstance), nullptr);
-        gLegacyWindow = reinterpret_cast<std::uintptr_t>(window);
     }
 
-    const HWND created = reinterpret_cast<HWND>(gLegacyWindow);
+    const HWND created = gLegacyWindow;
     if (created != nullptr) {
         gAppliedWindowDpi = dpi;
         const UINT actualDpi = GetDpiForWindow(created);
@@ -93,8 +91,8 @@ int InitializeWindow(session::ClientSession& session)
     }
 
     // 原 0x466B56 的公共尾部；已有窗口也必须再次 ShowWindow。
-    ShowWindow(reinterpret_cast<HWND>(gLegacyWindow), gShowCommand);
-    return UpdateWindow(reinterpret_cast<HWND>(gLegacyWindow));
+    ShowWindow(gLegacyWindow, gShowCommand);
+    UpdateWindow(gLegacyWindow);
 }
 
 // 原 0x466D50；移除并派发整个队列，遇到 WM_QUIT 立即返回零。
@@ -106,7 +104,7 @@ int PumpWindowMessages()
             return 0;
         }
         if (message.message != WM_KEYDOWN
-            || message.hwnd != reinterpret_cast<HWND>(gLegacyWindow)
+            || message.hwnd != gLegacyWindow
             || RouteSessionKeyDown(static_cast<std::uint32_t>(message.wParam),
                 static_cast<std::uint32_t>(message.lParam))) {
             TranslateMessage(&message);
@@ -114,7 +112,7 @@ int PumpWindowMessages()
         DispatchMessageW(&message);
     }
     // SDL 3.4.8 的外部窗口过程可能直接消费 WM_DPICHANGED。
-    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    const HWND window = gLegacyWindow;
     if (window != nullptr && !IsIconic(window)) {
         const UINT dpi = GetDpiForWindow(window);
         if (dpi != 0 && dpi != gAppliedWindowDpi) ApplyWindowDpi(window, dpi, nullptr);
@@ -205,22 +203,29 @@ static FrameLayout Layout(HWND window) noexcept
     value.minimize = value.close;
     OffsetRect(&value.minimize, -buttonWidth, 0);
     const int toolWidth = Scale(28, value.dpi);
-    value.next = {value.minimize.left - toolWidth, top, value.minimize.left, top + height};
-    value.previous = value.next;
-    OffsetRect(&value.previous, -toolWidth, 0);
     const int iconSize = Scale(18, value.dpi);
     const int iconTop = top + (height - iconSize) / 2;
     value.icon = {value.border + Scale(10, value.dpi), iconTop,
         value.border + Scale(10, value.dpi) + iconSize, iconTop + iconSize};
     const LONG left = value.icon.right + Scale(8, value.dpi);
+    if (gEntries.size() <= 1) {
+        // 单开只保留新增入口，空矩形让翻页按钮同时退出绘制和命中检测。
+        value.add = {left, top, left + toolWidth, top + height};
+        return value;
+    }
+    value.next = {value.minimize.left - toolWidth, top, value.minimize.left, top + height};
+    value.previous = value.next;
+    OffsetRect(&value.previous, -toolWidth, 0);
     const LONG available = std::max<LONG>(1, value.previous.left - Scale(24 + 28, value.dpi) - left);
-    value.capacity = std::min<std::size_t>(5, available);
+    // 游戏区可固定像素宽度，标题栏仍跟随系统 DPI。给标签正文留出独立于关闭按钮的点击区。
+    const LONG minTabWidth = std::max(1, Scale(64, value.dpi));
+    value.capacity = static_cast<std::size_t>(std::clamp<LONG>(available / minTabWidth, 1, 5));
     value.tabWidth = available / static_cast<LONG>(value.capacity);
     value.first = (gFirstTab / value.capacity) * value.capacity;
-    if (!gEntries.empty() && value.first >= gEntries.size()) {
+    if (value.first >= gEntries.size()) {
         value.first = ((gEntries.size() - 1) / value.capacity) * value.capacity;
     }
-    value.count = gEntries.empty() ? 0 : std::min(value.capacity, gEntries.size() - value.first);
+    value.count = std::min(value.capacity, gEntries.size() - value.first);
     value.tabs = {left, top, left + static_cast<LONG>(value.count) * value.tabWidth, top + height};
     value.add = {value.tabs.right, top, value.tabs.right + toolWidth, top + height};
     return value;
@@ -253,7 +258,7 @@ static bool ButtonEnabled(const FrameLayout& layout, const Button button) noexce
     if (button == Button::Close || button == Button::Minimize) return true;
     if (!gReady) return false;
     if (button == Button::Previous) return layout.first != 0;
-    if (button == Button::Next) return layout.first + layout.count < gEntries.size();
+    if (button == Button::Next) return layout.count != 0 && layout.first + layout.count < gEntries.size();
     return true;
 }
 
@@ -371,12 +376,35 @@ static void PaintFrame(HWND window) noexcept
 static bool DrawCaption(HWND window, SDL_Renderer* renderer, SessionCaptionAssets& assets)
 {
     const FrameLayout layout = Layout(window);
-    assets.labels.resize(layout.count);
+    assets.labels.resize(layout.count == 0 ? 1 : layout.count);
     SessionCaptionAssets::TextRasterizer rasterizer;
     constexpr COLORREF titleColor = RGB(27, 29, 32);
     if (!SetColor(renderer, RGB(74, 78, 82)) || !SDL_RenderClear(renderer)
         || !Fill(renderer, layout.title, titleColor)) return false;
     const COLORREF textColor = gCaptionActive ? RGB(240, 242, 244) : RGB(159, 164, 170);
+    const auto drawLabel = [&](std::size_t index, const RECT& label, std::wstring name, COLORREF tint, int underline) {
+        const int width = label.right - label.left;
+        const int height = label.bottom - label.top;
+        if (name.empty() || width <= 0 || height <= 0) return true;
+        std::replace_if(name.begin(), name.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }, L' ');
+        auto& cached = assets.labels[index];
+        if (!cached.texture || cached.text != name || cached.width != width
+            || cached.height != height || cached.dpi != layout.dpi) {
+            auto texture = rasterizer.MakeLabel(renderer, name, width, height, layout.dpi);
+            if (!texture) return false;
+            cached = {std::move(name), width, height, layout.dpi, std::move(texture)};
+        }
+        // 下划线只影响本次采样范围，不影响居中排版和文字缓存。
+        const SDL_FRect source {0, 0, float(width), float(height - underline)};
+        const SDL_FRect dest {float(label.left), float(label.top), source.w, source.h};
+        return SDL_SetTextureColorMod(cached.texture.get(), GetRValue(tint), GetGValue(tint), GetBValue(tint))
+            && SDL_RenderTexture(renderer, cached.texture.get(), &source, &dest);
+    };
+    if (layout.count == 0) {
+        const int gap = Scale(8, layout.dpi);
+        const RECT label {layout.add.right + gap, layout.title.top, layout.minimize.left - gap, layout.title.bottom};
+        if (!drawLabel(0, label, gTitle, textColor, 0)) return false;
+    }
     for (std::size_t index = 0; index < layout.count; ++index) {
         const auto& entry = gEntries[layout.first + index];
         const RECT tab = TabRect(layout, index);
@@ -393,27 +421,13 @@ static bool DrawCaption(HWND window, SDL_Renderer* renderer, SessionCaptionAsset
             && !Fill(renderer, close, RGB(160, 45, 53))) return false;
         if (!Symbol(renderer, close, Button::CloseSession, textColor, layout.dpi)) return false;
         const RECT label {tab.left + Scale(10, layout.dpi), tab.top, close.left - Scale(4, layout.dpi), tab.bottom};
-        const int width = label.right - label.left;
-        const int height = label.bottom - label.top;
         std::wstring name = entry.label + (entry.disconnected ? L" [断线]" : L"") + entry.details;
-        std::replace_if(name.begin(), name.end(), [](wchar_t c) { return c == L'\r' || c == L'\n'; }, L' ');
-        if (name.empty() || width <= 0 || height <= 0) continue;
-        auto& cached = assets.labels[index];
-        if (!cached.texture || cached.text != name || cached.width != width
-            || cached.height != height || cached.dpi != layout.dpi) {
-            auto texture = rasterizer.MakeLabel(renderer, name, width, height, layout.dpi);
-            if (!texture) return false;
-            cached = {std::move(name), width, height, layout.dpi, std::move(texture)};
-        }
         const COLORREF tint = entry.disconnected ? RGB(229, 180, 93) : textColor;
-        // 下划线只影响本次采样范围，不影响居中排版和文字缓存。
-        const SDL_FRect source {0, 0, float(width), float(height - (entry.selected ? Scale(2, layout.dpi) : 0))};
-        const SDL_FRect dest {float(label.left), float(label.top), source.w, source.h};
-        if (!SDL_SetTextureColorMod(cached.texture.get(), GetRValue(tint), GetGValue(tint), GetBValue(tint))
-            || !SDL_RenderTexture(renderer, cached.texture.get(), &source, &dest)) return false;
+        if (!drawLabel(index, label, std::move(name), tint, entry.selected ? Scale(2, layout.dpi) : 0)) return false;
     }
     for (const auto button : {Button::New, Button::Previous, Button::Next, Button::Minimize, Button::Close}) {
         const RECT& rect = ButtonRect(layout, button);
+        if (IsRectEmpty(&rect)) continue;
         const FrameTarget targetButton {button, 0};
         const bool enabled = ButtonEnabled(layout, button);
         if (enabled && (gHovered == targetButton || gPressed == targetButton)) {
@@ -454,7 +468,7 @@ static LRESULT CALLBACK TooltipProcedure(HWND window, const UINT message, const 
         Fill(dc, rectangle, RGB(74, 78, 82));
         InflateRect(&rectangle, -1, -1);
         Fill(dc, rectangle, RGB(248, 249, 250));
-        const UINT dpi = WindowDpi(reinterpret_cast<HWND>(gLegacyWindow));
+        const UINT dpi = WindowDpi(gLegacyWindow);
         InflateRect(&rectangle, -Scale(8, dpi), -Scale(5, dpi));
         const HGDIOBJ font = SelectObject(dc, Font(dpi));
         SetBkMode(dc, TRANSPARENT);
@@ -541,7 +555,7 @@ static void RefreshCaptionEntries(HWND window, const bool revealCurrent, const b
     gEntriesDirty = false;
     const FrameLayout layout = Layout(window);
     gFirstTab = layout.first;
-    if (revealCurrent) {
+    if (revealCurrent && layout.capacity != 0) {
         for (std::size_t index = 0; index < gEntries.size(); ++index) {
             if (gEntries[index].selected && (index < layout.first || index >= layout.first + layout.count)) {
                 gFirstTab = (index / layout.capacity) * layout.capacity;
@@ -1025,7 +1039,7 @@ void RefreshSessionWindow()
         if (current->Disconnected()) title += L" [断线]\0\0\0\0\0\0\0\0";
         title += L" // 开启者，你今天爆揍一顿小吸兽了吗？\0\0\0\0\0\0\0\0";
     }
-    const HWND window = reinterpret_cast<HWND>(gLegacyWindow);
+    const HWND window = gLegacyWindow;
     const bool titleChanged = title != gTitle;
     if (titleChanged) {
         gTitle = title;
@@ -1052,7 +1066,7 @@ void ShutdownSessionWindow() noexcept
     if (gDragging || gPressed.button != Button::None) {
         gDragging = false;
         gPressed = {};
-        if (GetCapture() == reinterpret_cast<HWND>(gLegacyWindow)) ReleaseCapture();
+        if (GetCapture() == gLegacyWindow) ReleaseCapture();
     }
     gCommands.clear();
     gEntries.clear();

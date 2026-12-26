@@ -187,21 +187,20 @@ std::uint8_t* EncodeProtocolBase62_517730(
     return destination;
 }
 
-// 原 [0x50E6C0,0x50E6D8)：只转发后三个 W32 参数，透传空间音频生产者返回。
-std::int32_t __cdecl HandleSpatialSoundSourceReply_50E6C0(cg::network::CgConnection& connection,
+// 原 [0x50E6C0,0x50E6D8)：转发后三个 W32 参数到空间音频生产者。
+void __cdecl HandleSpatialSoundSourceReply_50E6C0(cg::network::CgConnection& connection,
     const std::int32_t index,
     const std::int32_t sourceX,
     const std::int32_t sourceY)
 {
-    return audio::UpdateNearestSpatialSoundSource_52CDE0(connection.Owner(), index, sourceX, sourceY);
+    static_cast<void>(audio::UpdateNearestSpatialSoundSource_52CDE0(connection.Owner(), index, sourceX, sourceY));
 }
 
 // 原 [0x50CF60,0x50CF6A)：直接发布完整第二参数。
-std::int32_t HandleRemainingAttributePointsReply_50CF60(cg::network::CgConnection& connection,
+void HandleRemainingAttributePointsReply_50CF60(cg::network::CgConnection& connection,
     const std::int32_t value)
 {
     connection.Owner().WorldScene().unspentAttributePoints = value;
-    return value;
 }
 
 // 原 [0x50CF20,0x50CF55)：仅第二参数控制固定提示入队。
@@ -218,27 +217,25 @@ void HandleFailureNoticeReply_50CF20(cg::network::CgConnection& connection,
     world::AppendChatMessage_44B050(connection.Owner(), L"失败了！", 4, 3);
 }
 
-// 原 [0x50D3B0,0x50D3BC)：GVC01清理无消费存储，保留低W16转换、返回及协议入口。
-std::uint16_t Sub_50D3B0(cg::network::CgConnection&,
+// 原 [0x50D3B0,0x50D3BC)：仅写 FF0D34 的低 16 位。GVC01 已移除无读取的存储，保留协议分发与截取。
+void Sub_50D3B0(cg::network::CgConnection&,
     const std::int32_t value)
 {
-    const std::uint16_t bits = static_cast<std::uint16_t>(value);
-    return bits;
+    static_cast<void>(static_cast<std::uint16_t>(value));
 }
 
 // 原 [0x50E310,0x50E33B)：先读门禁，只有合法范围才依序发布两槽。
-std::int32_t HandleMapBgmChangeReply_50E310(cg::network::CgConnection& connection,
+void HandleMapBgmChangeReply_50E310(cg::network::CgConnection& connection,
     const std::int32_t value)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0U) {
-        return std::bit_cast<std::int32_t>(gate);
+        return;
     }
     if (value >= 200 && value <= 249) {
         connection.Owner().WorldScene().pendingMapBgmIndex = static_cast<std::uint32_t>(value);
         connection.Owner().WorldScene().mapBgmChangePending = 1;
     }
-    return value;
 }
 
 // 原 [0x50E630,0x50E64C)：唯一 caller 不消费未定义的早退 EAX。
@@ -253,12 +250,12 @@ void HandlePaletteTransitionReply_50E630(cg::network::CgConnection& connection,
 }
 
 // 原 [0x50D700,0x50D73A)：非零门禁直接返回，零时按原序发布三槽。
-std::int32_t HandleDuelPointResultReply_50D700(cg::network::CgConnection& connection,
+void HandleDuelPointResultReply_50D700(cg::network::CgConnection& connection,
     const char* const payload)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0U) {
-        return std::bit_cast<std::int32_t>(gate);
+        return;
     }
 
     connection.Owner().WorldScene().battleResult.pendingMode = 2;
@@ -267,7 +264,6 @@ std::int32_t HandleDuelPointResultReply_50D700(cg::network::CgConnection& connec
     const std::int32_t second =
         ParseDelimitedBase62_52D0D0(payload, '|', 2);
     connection.Owner().WorldScene().battleResult.dpTotal = second;
-    return second;
 }
 
 // LDT01：外层图号先转换；有记录先生产12字段再检查mode，无记录先检查mode。
@@ -369,23 +365,23 @@ void HandleMapActorTransitionReply_50DD80(cg::network::CgConnection& connection,
 }
 
 // 原函数：0x0050E830。
-std::int32_t HandleGuildMailResetReply_50E830(cg::network::CgConnection& connection)
+void HandleGuildMailResetReply_50E830(cg::network::CgConnection& connection)
 {
     const std::uint32_t state = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (state != 0) {
-        return std::bit_cast<std::int32_t>(state);
+        return;
     }
     cg::world::detail::ClearCurrentCharacterGuildMail_5194C0(connection.Owner());
-    return cg::world::detail::SaveGuildMailFile_519550(connection.Owner());
+    static_cast<void>(cg::world::detail::SaveGuildMailFile_519550(connection.Owner()));
 }
 
-// GMR01：原gate位型早退/记录五域重置→活动计数发布→同key邮件删除，原完整S32返回保。
+// GMR01：门禁通过后重置记录五域，发布活动计数，再删除同 key 邮件。
 // 原函数：0x0050F130。
-std::int32_t HandleGuildMemberRemovalReply_50F130(cg::network::CgConnection& connection, const std::int32_t key)
+void HandleGuildMemberRemovalReply_50F130(cg::network::CgConnection& connection, const std::int32_t key)
 {
     const std::uint32_t gate = connection.Owner().WorldScene().gameplayRepliesSuppressed;
     if (gate != 0) {
-        return std::bit_cast<std::int32_t>(gate);
+        return;
     }
     const std::int32_t index = cg::world::FindActiveOrderedRecordIndex_5195C0(connection.Owner(), key);
     if (index >= 0 && static_cast<std::size_t>(index) < connection.Owner().WorldScene().guild.orderedRecords.size()) {
@@ -398,7 +394,7 @@ std::int32_t HandleGuildMemberRemovalReply_50F130(cg::network::CgConnection& con
     }
     connection.Owner().WorldScene().guild.orderedRecordCount =
         cg::world::CountRecordsValue08EqualOne_50EF50(connection.Owner());
-    return world::detail::DeleteGuildMailEntry_5194F0(connection.Owner(), key);
+    static_cast<void>(world::detail::DeleteGuildMailEntry_5194F0(connection.Owner(), key));
 }
 
 // GMR01：原字段/反转义→持有排序index→生产→外部记录名通知→存档/SE63/消息，四参未读边界保。
