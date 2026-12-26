@@ -1,4 +1,5 @@
 #include "cg/tactical/TacticalControl.hpp"
+#include "cg/tactical/TacticalAutoBattle.hpp"
 
 #include "cg/core/m_log.hpp"
 #include "cg/platform/Startup.hpp"
@@ -201,6 +202,8 @@ void ControlCoordinator::Refresh(session::ClientHost& host, bool canAutoFocus, s
     const auto currentId = host.CurrentId();
     const bool switched = std::exchange(manualSelection_, false)
         || (previousCurrent_ != 0 && previousCurrent_ != currentId);
+
+    if (switched || modeChanged || requested) AutoBattleSwitched();
 
     // 已入场成员的相对次序保留，重新绑定角色的分页重新加入。
     for (auto& group : groups_) {

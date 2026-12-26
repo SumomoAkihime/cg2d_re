@@ -283,11 +283,17 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         const int labelRow = command.kind == tactical::Kind::Escape ? kCommandCount - 1 : i;
         const int sy = defend ? 0 : labelRow * 20;
         const render::PngRectangle source{sx, sy, sx + 64, sy + 20};
-        const int labelX = x + row->width - 78 + int(pressed);
+        // 数字跟随可见行，不与图标号或指令枚举绑定。完整佣兵的第七行保持原操作。
+        const bool numbered = i < kCommandCount;
+        const int labelX = x + row->width - (numbered ? 80 : 78) + int(pressed);
         if (render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
                 &source, labelX, center - 10, 64, 20,
                 0xFFFFFFFFu, 223) < 0) {
             CenterText(labelX, center - 10, 64, 20, command.label, 12, true, 3, enabled ? kTitleInk : kMutedInk);
+        }
+        if (numbered) {
+            CenterText(x + row->width - 15, center - 10, 14, 20, std::to_wstring(i + 1),
+                12, true, 3, enabled ? kTitleInk : kMutedInk);
         }
     }
     return 1;
@@ -586,9 +592,9 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
             return L"选择已公开固定落区的准备敌人。落区内存活友军（含自己）防御、魔防各 +20%，持续各自 1 次行动。不打断敌人，之后进入落区不补发。";
         default: break;
         }
-        if (const auto* tech = PlayerTechnique(source, *skill); tech && !tech->description.empty()) return tech->description;
         const auto description = LocalTacticalSkillDescription(skill->tech, skill->name);
         if (!description.empty()) return std::wstring(description);
+        if (const auto* tech = PlayerTechnique(source, *skill); tech && !tech->description.empty()) return tech->description;
         return L"此技能未提供本地效果说明。对象、范围、消耗与 AT 以上方当前数据为准。";
     }
     switch (row.choice.kind) {
@@ -848,6 +854,15 @@ bool HandleTacticalMenuKey(session::ClientSession& session, int key)
     if (!tactical::CommandFrameReady(session) || !session.Tactical().controls) return false;
     auto& controls = *session.Tactical().controls;
     if (controls.optionMenu || controls.selection) return false;
+    if (key >= '1' && key < '1' + kCommandCount) {
+        const int index = key - '1';
+        if (!controls.commands || controls.commandsCollapsed || controls.skills
+            || index >= tactical::CurrentCommandMenuLayout(session).rowCount) return false;
+        controls.commandFocus = index;
+        controls.menuKeyboardFocus = CommandEnabled(session, CommandFor(session, index));
+        ActivateCommand(session, index);
+        return true;
+    }
     controls.menuKeyboardFocus = true;
     if (controls.skills) {
         const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight);

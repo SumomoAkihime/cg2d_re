@@ -1,5 +1,7 @@
 # MCP 参数与回执
 
+有 `navigate` 授权时，另见[大地图导航](navigation.md)。以下为基础操作。
+
 每个工具都传 `run_id`。从本次工具列表中读取 `inputSchema.properties.run_id.enum[0]`，也可看工具描述。使用返回的 `structuredContent`。若宿主只展示文本，解析第一段 JSON。先检查 `isError` 和 `error.code`。不把不同来源的结果合并。
 
 | 工具 | 除 run_id 以外的参数 | 主要用途 |

@@ -3,6 +3,7 @@
 #include "../NativeMenuSkin.hpp"
 #include "../ArcaneDialSkin.hpp"
 #include "../ArcaneButtonSkin.hpp"
+#include "../TacticalSkillDescriptions.hpp"
 #include "cg/tactical/ArcaneEquipment.hpp"
 #include "cg/tactical/ArcaneVariants.hpp"
 #include "cg/render/Canvas.hpp"
@@ -486,9 +487,11 @@ std::wstring spellHint(const arcane::Spell& spell,const arcane::Snapshot* guide=
         area=spell.diameter<=3?L"小圆":spell.diameter<=5?L"中圆":L"大圆";
     auto result=spell.name;
     if(!area.empty())result+=L" "+area;
-    if(!spell.effect.empty())result+=L" "+spell.effect;
-    if(spell.mp>=0)result+=L" "+std::to_wstring(spell.mp)+L"mp";
-    if(!spell.available)result+=L" 需求"+pointsText(spell.required);
+    if(spell.mp>=0)result+=L"  "+std::to_wstring(spell.mp)+L" MP";
+    const auto description=LocalTacticalSkillDescription(spell.tech,spell.name);
+    if(!description.empty()){result+=L"\n";result.append(description);}
+    else if(!spell.effect.empty())result+=L"\n"+spell.effect;
+    if(!spell.available)result+=L"\n需求 "+pointsText(spell.required);
     if(!guide||guide->catalog<11)return result;
     // 图鉴只显示当前下发目录中仍满足点数、可用且不互斥的示例，不改写服务端解锁状态。
     for(const auto& source:arcane::QuestVariants) {
@@ -668,7 +671,7 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
     if(state.tab==3) {
         const auto& socket=snapshot.sockets[state.socket];
         const bool open=(snapshot.openMask&(1<<state.socket))!=0;
-        result.push_back(socketName(state.socket)+L"  Lv"+std::to_wstring(socket.grade)+L"  "+socketStatus(snapshot,state.socket));
+        result.push_back(socketName(state.socket)+L"  Lv"+std::to_wstring(open?socket.grade:0)+L"  "+socketStatus(snapshot,state.socket));
         if(snapshot.mpCapacity)result.push_back(socketMpText(snapshot,state.socket));
         if(open&&socket.grade>=snapshot.maxSocketGrade)
             result.push_back(socket.grade>=3?L"该晶孔已达到最高等级。":L"当前职业阶段无法继续升级。");
@@ -678,7 +681,7 @@ std::vector<std::wstring> details(const arcane::State& state,int lineWidth=0,int
             const auto& cost=quote?quote->cost:(open?socket.upgradeCost:socket.openCost);
             result.push_back(workshopPoints(open?L"升级费用":L"开孔费用",cost,lineWidth,font));
         }
-        result.push_back(workshopPoints(L"持有碎片",snapshot.materials,lineWidth,font));
+        result.emplace_back();
         result.push_back(L"王宫可升Lv2，大师可升Lv3。");
         result.push_back(L"同链晶孔依次开放。");
         if(!snapshot.workshopAvailable)result.push_back(L"请重新与导力工房师交谈。");
@@ -863,7 +866,7 @@ std::int32_t click(WindowInstance& window,ElementId id,std::int32_t mouse) {
         } else if(id==Modifiers&&state.snapshot)session.UiFrame().hoverText=arcane::ModifiersText(state.snapshot->modifiers);
         else if(id>=SocketFirst&&id<SocketFirst+7&&state.snapshot) {
             const int index=static_cast<int>(id-SocketFirst);const auto& socket=state.snapshot->sockets[index];
-            session.UiFrame().hoverText=socketName(index)+L" Lv"+std::to_wstring(socket.grade)+L" · "+socketStatus(*state.snapshot,index);
+            session.UiFrame().hoverText=socketName(index)+L" Lv"+std::to_wstring((state.snapshot->openMask&(1<<index))?socket.grade:0)+L" · "+socketStatus(*state.snapshot,index);
             if(const auto& mp=state.snapshot->mpCapacity) {
                 session.UiFrame().hoverText+=L"\n"+socketMpText(*state.snapshot,index);
                 if(!mp->native)session.UiFrame().hoverText+=L"\n星盘基础 MP "+std::to_wstring(mp->base);
@@ -1046,6 +1049,7 @@ void drawDetails(WindowInstance& window,const Layout& box,arcane::State& state) 
     std::vector<std::wstring> lines;
     const int lineWidth=box.rightWidth-18;
     for(const auto& paragraph:details(state,lineWidth,box.font())) {
+        if(paragraph.empty()){lines.emplace_back();continue;}
         const auto wrapped=render::Font::split(paragraph,box.font(),lineWidth);
         lines.insert(lines.end(),wrapped.begin(),wrapped.end());
     }
@@ -1197,7 +1201,7 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
         if(socket&&!awaiting&&locked) {
             const auto [faceLeft,top,faceRight,bottom]=arcaneDialSkin::LockedSocketLabelBounds(socketDiameter);
             const int font=box.hd()?1:bottom-top>=13.0f?13:8;
-            const auto label=L"Lv"+std::to_wstring(socket->grade);
+            const std::wstring label=L"Lv0";
             const int labelWidth=render::TextMeasure(label,font);
             const int labelHeight=render::GetFontMetrics(font).sHeight;
             const int labelX=x+static_cast<int>(std::lround((faceLeft+faceRight-labelWidth)/2));
@@ -1363,7 +1367,7 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
             const auto& socket = snapshot->sockets[index];
             label = socketName(index);
             selectedRow = index == state.socket;
-            trailing = (snapshot->openMask & (1 << index)) != 0 ? L"Lv" + std::to_wstring(socket.grade) : L"未开放";
+            trailing = (snapshot->openMask & (1 << index)) != 0 ? L"Lv" + std::to_wstring(socket.grade) : L"Lv0";
             valueColor=(snapshot->openMask&(1<<index))?PersonalUnlockedTextColor:PersonalMutedTextColor;
             school = snapshot->required[index];
         } else {

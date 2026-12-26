@@ -358,6 +358,7 @@ set(cg2d_re_startup_sources
     src/tactical/StatusPresentation.cpp
     src/tactical/TacticalProtocol.cpp
     src/ui/TacticalBattleControls.cpp
+    src/ui/TacticalAutoBattle.cpp
     src/world/TacticalBattleView.cpp
     src/render/GraphicPendingQueue.cpp
     src/platform/MouseDispatch.cpp

@@ -10,7 +10,7 @@ def clean(s):
     return " ".join(s.split()).split("|")[0].strip()
 
 
-def generate(data):
+def generate(data, navigation=None):
     stats = Counter()
     maps = {}
     for f in sorted((data / "map").iterdir()):
@@ -37,12 +37,14 @@ def generate(data):
         return m in maps and 0 <= x < maps[m][0] and 0 <= y < maps[m][1]
 
     warps, people = defaultdict(set), defaultdict(set)
+    unsafe = set()
     for line in (data / "warp.txt").read_text(encoding="utf-8-sig").splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         _, m, x, y, dest, dx, dy = map(int, line.split("\t"))
         stats["warp_rows"] += 1
         if not valid(m, x, y) or not valid(dest, dx, dy):
+            unsafe.add((m, x, y))
             stats["warp_without_verified_map_or_bounds"] += 1
             continue
         warps[m, x, y].add((dest, dx, dy))
@@ -73,6 +75,20 @@ def generate(data):
         else:
             stats["empty_name"] += 1
 
+    if navigation is not None:
+        # 只有一个经核对的落点才能作自动换图。任何原始歧义均不可自动踩格。
+        edges = []
+        for (m, x, y), values in sorted(warps.items()):
+            if len(values) != 1 or (m, x, y) in unsafe or (m, x, y) in people:
+                continue
+            dest, dx, dy = next(iter(values))
+            if m != dest:
+                edges.append([m, x, y, dest, dx, dy])
+        automatic = {tuple(edge[:3]) for edge in edges}
+        manual = [[*k, sorted({maps[d][2] or f"地图{d}" for d, _, _ in warps[k]})]
+                  for k in sorted(warps) if k not in automatic]
+        navigation.update(version=1, maps=maps, edges=edges, manual=manual,
+                          actors=[[m,x,y,n] for (m,x,y), names in sorted(people.items()) for n in sorted(names)])
     lines = []
     for m, x, y in sorted(set(warps) | set(people)):
         k = m, x, y
@@ -98,8 +114,15 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("data", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--navigation", type=Path, help="另存供 MCP 使用的 UTF-8 导航索引")
     args = parser.parse_args()
-    result, counts = generate(args.data)
+    navigation = {} if args.navigation else None
+    result, counts = generate(args.data, navigation)
+    if args.navigation:
+        if args.output.exists() or args.navigation.resolve() == args.output.resolve():
+            parser.error("请指定两个不同的新文件")
+        with args.navigation.open("x", encoding="utf-8", newline="\n") as out:
+            json.dump(navigation, out, ensure_ascii=False, separators=(",", ":"))
     with args.output.open("xb") as out:
         out.write(result)
     print(json.dumps(counts, ensure_ascii=False, sort_keys=True))

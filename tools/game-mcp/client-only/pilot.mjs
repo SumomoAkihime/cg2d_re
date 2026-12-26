@@ -1,3 +1,4 @@
+import {mapMethods,navigator} from './navigation.mjs';
 import {projectArcane,rememberArcane,arcaneEvidence,zeros} from './arcane.mjs';
 // Single visible client session. All effects are observations, never authoritative receipts.
 import { setTimeout as wait } from 'node:timers/promises';
@@ -9,6 +10,7 @@ const text = { type: 'string', minLength: 1, maxLength: 96 };
 const integer = (minimum, maximum) => ({ type: 'integer', minimum, maximum });
 const choice = { expected_version: integer(1, Number.MAX_SAFE_INTEGER), option_id: text, target: integer(-1, 288) };
 const methods = [
+  ...mapMethods,
   ['observe', '查看当前角色、可见地图、窗口、行动者及选项。可选 frame 请求稳定野外单帧，arcane_detail 查看完整魔法目录。', {frame:{type:'boolean'},arcane_detail:{type:'boolean'}}, []],
   ['options', '只读预览当前选项。战棋先不传 target 查目标，再传其中一项核对格子或单位。', choice, ['expected_version','option_id']],
   ['act', '按本轮授权提交一次已观察选项。移动和交谈不带 target。战棋使用预览给出的 target。请查回执，不能盲重试。',
@@ -18,14 +20,15 @@ const methods = [
   ['summary', '查看本轮权限、动作统计、未决和停止原因。', {}, []],
 ];
 
-export function toolRegistry(run) {
-  return new Map(methods.map(([method, description, properties, required]) => {
+export function toolRegistry(run, cfg) {
+  const enabled=cfg?.long && cfg.allow.includes('navigate');
+  return new Map(methods.filter(([name])=>enabled||!name.startsWith('map_')).map(([method, description, properties, required]) => {
     const name = 'playtest_' + method;
     return [name, { method, definition: {
       name, description: description + ' 纯客户端，本轮 run_id=' + run,
       inputSchema: { type: 'object', additionalProperties: false, required: ['run_id', ...required],
         properties: { run_id: { ...text, enum: [run] }, ...properties } },
-      annotations: { readOnlyHint: method !== 'act' },
+      annotations: { readOnlyHint: !['act','map_navigate','map_resume','map_cancel'].includes(method) },
     } }];
   }));
 }
@@ -166,7 +169,7 @@ function meters(state) {
     items: state.inventory.items?.map(v => pick(v, 'slot id count quantity equipment')) };
 }
 
-export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, grant, state: prior, control }) {
+export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, grant, state: prior, control, atlasData }) {
   const source = cfg.replay ? 'offline_replay' : 'client_only';
   const run = cfg.run, expires = grant ? (grant.deadline ?? Infinity) : now() + cfg.minutes * 60000;
   let spent=prior?.spent??0, last=prior?.last??0, revision=grant?.revision, connection, failures=0;
@@ -349,8 +352,30 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
     return { view, opts, z, session_id };
   }
 
-  async function dispatch(method, args) {
+  // 导航与外部工具共用串行队列。新目标只能派发已预览的短路段或经核准的单步入口。
+  const nav=navigator({cfg,gate,log,now,atlasData,
+    clock(fn){tail=tail.then(fn).catch(()=>{halted??='NAVIGATION_ERROR';});},
+    async observe(){return {...await observe(),revision};},
+    receipt:id=>receipts.get(id),
+    cancel:id=>dispatch('act',{run_id:run,option_id:'cancel_walk',action_id:id,expected_version:version},true),
+    async preview({session_id,z},target,approach){
+      const p=z.map;
+      const r=await raw.call('field.route',{session_id,playtest_binding:z.playtest_binding,segment:true,
+        expected_floor:p.floor,expected_x:p.x,expected_y:p.y,x:target.x,y:target.y,approach});
+      if(r.isError||!r.value.result?.ok)fail(r.value.result?.error?.code??r.value.error?.code??'NO_SAFE_SEGMENT');
+      return r.value.result.path;
+    },
+    async send({view},leg){
+      const option_id=leg.kind==='walk'?'nav-'+view.action_id:leg.option_id;
+      offered={version:view.state_version,action_id:view.action_id};
+      if(leg.kind==='walk')previewRoute={version:view.state_version,id:option_id,path:leg.path};
+      try{return await dispatch('act',{run_id:run,action_id:view.action_id,expected_version:view.state_version,option_id},leg);}
+      finally{offered=previewRoute=undefined;}
+    }
+  });
+  async function dispatch(method, args, internal) {
     if (args.run_id !== run) fail('WRONG_RUN');
+    if (method.startsWith('map_'))return nav.call(method,args);
     if (method === 'summary') {
       const counts = { submitted: 0, observed: 0, unknown: 0, rejected: 0 };
       for (const v of receipts.values()) counts[v.status]++;
@@ -393,6 +418,7 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
     }
     const { view, z, opts, session_id } = await observe();
     if (reading) {
+      if(cfg.allow.includes('navigate'))view.navigation=nav.state();
       if(view.arcane?.available && !args.arcane_detail){
         const {spells}=view.arcane;
         view.arcane.spell_count=spells.length;
@@ -419,7 +445,11 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
     }
     if (pending) fail('ACTION_PENDING');
     if (args.expected_version !== version) fail('STALE_VERSION');
-    const o = opts.get(args.option_id) ?? fail('UNKNOWN_OPTION');
+    const o = internal?.kind==='walk' && stable(z) && z.can_act && !z.map.copilot && cfg.allow.includes('walk')
+      ? {kind:'walk',option_id:args.option_id,x:internal.landing.x,y:internal.landing.y,permitted:true}
+      : opts.get(args.option_id) ?? fail('UNKNOWN_OPTION');
+    if(!internal && method==='act' && nav.active() && !z.battle?.active)fail('NAVIGATION_ACTIVE');
+    if(internal?.kind==='step' && (o.kind!=='step'||o.x!==internal.landing.x||o.y!==internal.landing.y))fail('STALE_ROUTE');
     const submit = method === 'act';
     if ((submit || grant) && !o.permitted) fail('NOT_AUTHORIZED');
     if (submit && !view.can_act) fail('ACTION_LIMIT');
@@ -539,7 +569,7 @@ export function createPilot(raw, cfg, { record, signal, marker, now = Date.now, 
     return publicReceipt(a);
   }
   log('start', { allow:cfg.allow, max_actions:grant?null:cfg.max_actions, expires_ms:Number.isFinite(expires)?expires:null });
-  return { name: cfg.replay ? 'cg2d-offline-replay' : 'cg2d-client-only', registry: toolRegistry(run), call(method, args) {
+  return { name: cfg.replay ? 'cg2d-offline-replay' : 'cg2d-client-only', registry: toolRegistry(run,cfg), call(method, args) {
     const task = tail.then(async () => {
       try {
         const value=await dispatch(method,args);

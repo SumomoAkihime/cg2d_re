@@ -966,7 +966,7 @@ static int heuristic(Point a, Point b)
     return value > std::numeric_limits<int>::max() ? std::numeric_limits<int>::max() : static_cast<int>(value);
 }
 
-static bool buildTimedFullPath(session::ClientSession& session, Point start, Point target, uint64_t timeLimitMs, std::vector<Point>& path)
+static bool buildTimedFullPath(session::ClientSession& session, Point start, Point target, uint64_t timeLimitMs, std::vector<Point>& path, bool navigation = false)
 {
     path.clear();
 
@@ -975,8 +975,33 @@ static bool buildTimedFullPath(session::ClientSession& session, Point start, Poi
         return false;
     }
 
-    auto walkable = [&session](Point p) {
-        return inDiskBounds(session, p) && cachedKnownOrDiskCell(session, p) != kKnownBlocked;
+    // 玩家大地图沿用原路径。导航将已收到的空白墙体、传送格和未知缓存分开，
+    // 避免在墙角反复接近一条短段执行器必然拒绝的捷径。
+    const auto& disk = session.Lua().copilot.data->diskMap;
+    const auto cell = [&session,&disk](Point p) {
+        int lx=0,ly=0;
+        const auto& map=session.WorldScene().map;
+        if (toLocal(session,p,lx,ly)) {
+            const auto i=ly*map.spanX+lx;
+            if ((map.data.hits[i]&255u)==10) return kKnownBlocked;
+            if (map.data.tiles[i] || map.data.objects[i]>2) return kKnownWalkable;
+            if (map.data.hits[i]) return kKnownBlocked;
+        }
+        const auto i=static_cast<std::size_t>(p.y)*disk.width+p.x;
+        if ((disk.hitData[i]&255u)==10) return kKnownBlocked;
+        if (disk.tileData[i] || disk.objData[i]>2) return kKnownWalkable;
+        return disk.hitData[i] ? kKnownBlocked : 0;
+    };
+    auto walkable = [&session,navigation,&cell,start](Point p) {
+        if (!inDiskBounds(session,p)) return false;
+        if (navigation) {
+            const int kind=cell(p);
+            if (kind==kKnownBlocked) return false;
+            // 未下载的空缓存常被视口外围标为不可走。仅允许远端搜索跨过未知区，
+            // 不能从脚下直接穿过未知的墙角。实际路段仍由 ShortRoute 验证。
+            if (kind==0) return pointDistance(start,p)>8 && !isDynamicBlocked(session,p);
+        }
+        return cachedKnownOrDiskCell(session,p)!=kKnownBlocked;
     };
     if (!walkable(target)) {
         return false;
@@ -1050,6 +1075,7 @@ static bool buildTimedFullPath(session::ClientSession& session, Point start, Poi
             }
 
             int moveCost = diagonal ? 14 : 10;
+            if (navigation && cell(next)==0) moveCost+=12;
             int nextCost = currentState.cost + moveCost;
             uint64_t nextKey = makeKey(next.x, next.y);
             SearchState& nextState = states[nextKey];
@@ -1728,6 +1754,56 @@ std::vector<std::pair<int,int>> ShortRoute(session::ClientSession& session, int 
         state.shortResult = "walking";
     }
     return route;
+}
+
+// 远程目的地只用于挑选路点。缓存和未探索区域不作为执行许可。
+std::vector<std::pair<int,int>> NavigationSegment(session::ClientSession& session, int x, int y, bool approach)
+{
+    using namespace copilot_detail;
+    auto& map = session.WorldScene().map;
+    if (!map.crypt || !isValidMap(session) || getAutoCopliotState(session) ||
+        x < 0 || y < 0 || x >= static_cast<int>(map.width) || y >= static_cast<int>(map.height)) return {};
+    const Point from{map.crypt->playerX.Peek(),map.crypt->playerY.Peek()}, goal{x,y};
+    const int radius = approach ? 1 : 0;
+    if (pointDistance(from,goal) <= radius) return {};
+    std::vector<std::pair<int,int>> best;
+    if (pointDistance(from,goal) <= 32 + radius) {
+        for (int dy=-radius; dy<=radius; ++dy) for (int dx=-radius; dx<=radius; ++dx) {
+            if (approach && !dx && !dy) continue;
+            auto leg = ShortRoute(session,x+dx,y+dy,false);
+            if (leg.empty() || (!best.empty() && leg.size() >= best.size())) continue;
+            if (approach && std::find(leg.begin(),leg.end(),std::pair{x,y}) != leg.end()) continue;
+            best = std::move(leg);
+        }
+        if (!best.empty()) return best;
+    }
+    syncVisibleCache(session);
+    const bool hasDisk=loadDiskMap(session) && inDiskBounds(session,from) && inDiskBounds(session,goal);
+    std::vector<Point> route;
+    const auto deadline = nowMs()+65;
+    std::vector<Point> goals;
+    for (int dy=-radius;dy<=radius;++dy) for (int dx=-radius;dx<=radius;++dx) {
+        if (approach && !dx && !dy) continue;
+        if (x+dx>=0 && y+dy>=0 && x+dx<static_cast<int>(map.width) && y+dy<static_cast<int>(map.height))
+            goals.push_back({x+dx,y+dy});
+    }
+    std::stable_sort(goals.begin(),goals.end(),[from](Point a,Point b){return heuristic(from,a)<heuristic(from,b);});
+    for (const auto dest:goals) {
+        const auto tick=nowMs();
+        if (tick>=deadline) break;
+        if (hasDisk ? buildTimedFullPath(session,from,dest,deadline-tick,route,true)
+                    : buildOptimisticPath(session,from,dest,route)) break;
+    }
+    // 仅返回能由短段接口完全重建的一段。最终提交仍会逐格比对路径。
+    for (auto i=std::min<std::size_t>(32,route.size()); i>0; --i) {
+        const auto dest=route[i-1];
+        int lx=0,ly=0;
+        if (!toLocal(session,dest,lx,ly)) continue;
+        auto leg=ShortRoute(session,dest.x,dest.y,false);
+        if (leg.empty() || (approach && std::find(leg.begin(),leg.end(),std::pair{x,y})!=leg.end())) continue;
+        return leg;
+    }
+    return {};
 }
 
 const char* ShortRouteStatus(session::ClientSession& session, bool cancel)

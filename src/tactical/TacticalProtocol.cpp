@@ -4,6 +4,7 @@
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalControl.hpp"
+#include "cg/tactical/TacticalAutoBattle.hpp"
 
 #include "cg/platform/MainLoop.hpp"
 #include "cg/session/ClientSession.hpp"
@@ -2355,6 +2356,7 @@ void ReceiveRejection(session::ClientSession& session, const std::string& payloa
     }
     auto feedback = RejectMessage(payload.starts_with('{') ? reason : payload);
     if (settleSubmission) {
+        AutoBattleRejected(session);
         battle.submitted = false;
         const auto submission = std::exchange(battle.pendingSubmission, std::nullopt);
         if (submission && battle.latest) {
@@ -2383,6 +2385,7 @@ void AcknowledgeExit(session::ClientSession& session)
 void EndLease(session::ClientSession& session, bool acknowledge) noexcept
 {
     auto& battle = session.Tactical();
+    AutoBattleEnded(session, acknowledge && !battle.latest->leftBattle);
     battle.closedLease = battle.latest->lease;
     battle.latest.reset();
     battle.pendingBagPage.reset();

@@ -9,7 +9,7 @@ description: 使用受限 playtest MCP 操作或观察战棋制魔力宝贝客�
 
 ## 开始时
 
-1. 只接受 `cg2d-client-only` 或 `cg2d-offline-replay`。从工具描述或 `run_id` 的枚举取本轮编号。六项工具以外的游戏、文件、终端或桌面操作都不使用。离线回放仅练习接口，不计入游戏进度。
+1. 只接受 `cg2d-client-only` 或 `cg2d-offline-replay`。从工具描述或 `run_id` 的枚举取本轮编号。默认只用六项基础工具。仅在长期授权含 `navigate` 且工具表确实提供导航时，才可使用另七项 `playtest_map_*` 工具。不要访问文件、终端、桌面或原始管道。离线回放仅练习接口，不计入游戏进度。
 2. 调用 `playtest_observe`，先看 `source`、`phase`、`pending`、`allow`、`actions_left`、`can_act`。确认目标、地图、资源和当前行动者。只读时允许查看、候选预览和短等，不提交动作。切勿因看见选项就认为有权限。
 3. 如果有待核动作，按原编号查 `playtest_receipt`。会话压缩后先核对 `playtest_summary` 和最新观察，再与记录的未决动作、位置、目标对照。长期模式换进程后先重新发现工具，再观察并核对 task_id、控制权、上次回执和当前位置。身份连续且无未决才可接续。单次模式换进程须交操作员。
 
@@ -18,6 +18,10 @@ description: 使用受限 playtest MCP 操作或观察战棋制魔力宝贝客�
 仅在明确返回 mode=long 时按长期任务处理。actions_left=null 表示不限次。首个业务调用必须是 playtest_observe。每次出城、回城、补给后记录资源变化并继续原目标，单次战斗或补给完成不自动结束。看到 task_state 不为 running、控制状态变化或未决结果不明时停止发令。模型不得运行操作员脚本。
 
 在批准的护士窗口只用本页的 field_actions。先预览 hospital_quote 取得报价，再单独预览 hospital_accept。核对 price、affordable、人物预期 HP 与 MP、预算和余额。仅在授权且可负担时按新动作号提交一次，原号查回执，核对实际金币及人物变化。医院回复不代表伤势消除。hospital_close 只用于本页显示的返回、取消或关闭。未出现选项时不猜页码。
+
+## 大地图导航
+
+目标在视野外或需要跨图时，先读[按名称找人、分段导航与战后续走](references/navigation.md)。导航中用 `playtest_map_progress` 检查进度，不再提交普通走路指令。遇敌照常决策战斗，结算后先查原导航。到达只表示位置符合预期，交谈、剧情与付费必须另行核对权限。没有导航授权时沿用基础探索。
 
 ## 野外及星盘
 
@@ -33,7 +37,7 @@ description: 使用受限 playtest MCP 操作或观察战棋制魔力宝贝客�
 
 ## 按场景查阅
 
-- [六项工具与参数示例](references/mcp.md)用于首次连接、参数校验、查回执与识别错误。
+- [基础工具与参数示例](references/mcp.md)用于首次连接、参数校验、查回执与识别错误。
 - [游戏状态、等待与记忆](references/state.md)用于选择下一步、断点恢复和结果交接。
 - [地图与任务](references/world-quests.md)用于探索、识别 NPC 和记录任务分支。自由探索不预读已知路线或任务案例。
 - [有提示的路线和任务样例](references/guided.md)只用于操作员明确要求的定向测试，做新手体验时不加载。

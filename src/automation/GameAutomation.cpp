@@ -1723,11 +1723,23 @@ Node WalkRoute(session::ClientSession& session, const Node& args)
         script::ShortRouteStatus(session,true);
         return Success("applied");
     }
-    Keys(args,{"x","y","expected_floor","expected_x","expected_y","path","approach"});
+    Keys(args,{"x","y","expected_floor","expected_x","expected_y","path","approach","segment"});
     if (!MatchesFieldOrigin(session,args) || !ActionFieldReady(session)) return Failure("STALE_POSITION","出发位置已变化");
     const int x=Int(args["x"],0,INT16_MAX),y=Int(args["y"],0,INT16_MAX);
     const auto& map=session.WorldScene().map;
     const int radius=OptionalBool(args["approach"]) ? 1 : 0;
+    if (OptionalBool(args["segment"])) {
+        if (args["path"]) return Failure("INVALID_ARGUMENT","远程规划仅供预览");
+        const auto segment=script::NavigationSegment(session,x,y,radius!=0);
+        if (segment.empty()) return Failure("BLOCKED_CELL","没有可核验的导航路段");
+        auto cells=Array();
+        for (const auto& [cx,cy]:segment) {
+            auto cell=Array();cell.push_back(Integer(cx));cell.push_back(Integer(cy));cells.push_back(cell);
+        }
+        auto result=Success("observed");
+        result["path"]=cells;
+        return result;
+    }
     if (std::abs(x-map.crypt->playerX.Peek())>32+radius || std::abs(y-map.crypt->playerY.Peek())>32+radius)
         return Failure("BLOCKED_CELL","超出本段移动距离");
     std::vector<std::pair<int,int>> path;
@@ -1825,6 +1837,7 @@ Node PlaytestSnapshot(session::ClientSession& session, const Node& arguments)
     if(OptionalBool(arguments["arcane"]) && WorldReady(session) && !tacticalActive && scene.sceneType==9)
         result["arcane"]=ArcaneStatus(session);
     result["checked_route"] = Boolean(true);
+    result["checked_navigation"] = Boolean(true);
     result["checked_private_frame"] = Boolean(true);
     result["window_kind"] = String(!focused ? "none" : focus==ui::WindowId_TimerNotice ? "timed_notice" : dialog ? "dialogue" : "other");
     result["can_act"] = Boolean(canAct);

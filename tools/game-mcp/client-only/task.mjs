@@ -18,7 +18,7 @@ export function config(path) {
   check(Object.keys(x).every(k => keys.includes(k)) && typeof x.pipe === 'string' && pipeNamePattern.test(x.pipe) &&
     typeof x.character === 'string' && x.character.trim() && x.character.length <= 64 && !/[\x00-\x1f]/u.test(x.character));
   const cfg = { allow: [], npcs: [], ...x };
-  const allowed = ['step','talk','battle', ...(long ? ['hospital_quote','hospital_accept','hospital_close','battle_pet','battle_trait','story_reply','equip','unequip','replace','walk','frame',...permissions] : [])];
+  const allowed = ['step','talk','battle', ...(long ? ['hospital_quote','hospital_accept','hospital_close','battle_pet','battle_trait','story_reply','equip','unequip','replace','walk','navigate','cross_map','frame',...permissions] : [])];
   check(Array.isArray(cfg.allow) && cfg.allow.every(k => allowed.includes(k)) &&
     Array.isArray(cfg.npcs) && cfg.npcs.length <= 32 && cfg.allow.includes('talk') === (cfg.npcs.length > 0) &&
     cfg.npcs.every(n => typeof n?.name === 'string' && n.name.trim() && [n.floor,n.x,n.y].every(uint)));
@@ -40,6 +40,8 @@ export function config(path) {
     check(!cfg.allow.some(k => k.startsWith('battle_')) || cfg.allow.includes('battle'));
     check(!cfg.allow.some(k => k.startsWith('hospital_')) || cfg.allow.includes('talk'));
     check(!cfg.allow.includes('story_reply') || (cfg.allow.includes('talk') && cfg.npcs.some(n=>n.story_safe===true)));
+    check(!cfg.allow.includes('cross_map') || cfg.allow.includes('navigate'));
+    check(!cfg.allow.includes('navigate') || cfg.allow.includes('walk'));
     check(!cfg.allow.includes('walk') || cfg.allow.includes('step'));
     check(!cfg.allow.some(k=>k.startsWith('arcane_'))||cfg.allow.includes('arcane_view'));
     if(cfg.fragments!==undefined||cfg.allow.some(k=>paid.includes(k))){

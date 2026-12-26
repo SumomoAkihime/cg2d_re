@@ -63,7 +63,7 @@ function lazy(raw,signal,cfg) {
         'RUN_LOCK_OR_USED_PERMIT' : err.message==='STOPPED' ? 'STOPPED' : 'CONFIG_OR_IO')) };
     }
   }
-  return { name:'cg2d-client-only', registry:toolRegistry(run), async call(method,args) {
+  return { name:'cg2d-client-only', registry:toolRegistry(run,cfg), async call(method,args) {
     if (!activating && method !== 'observe') return reject('OBSERVE_FIRST');
     activating ??= activate();
     return (await activating).call(method,args);
