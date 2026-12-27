@@ -28,6 +28,41 @@ struct ProfessionGuide {
     std::vector<ProfessionGuideEntry> rows;
 };
 
+struct PetReserveOption {
+    std::uint64_t key = 0; // 非零时是服务端确认的本次随身宠物租约。
+    bool selected = false;
+};
+
+struct RosterPet {
+    int slot = -1;
+    std::wstring name;
+    bool ready = false;
+    bool reserve = false;
+    int rank = 0;
+    int linkLearned = -1, linkRank = 0;
+};
+
+struct RosterMember {
+    int id = -1;
+    std::wstring name;
+    bool mine = false;
+    bool mercenary = false;
+    bool active = false;
+    int capacity = 0;
+    int quota = 0;
+    int training = -1, next = 0, missing = 0;
+    std::vector<RosterPet> pets;
+    int linkLearned = -1, linkRank = 0;
+};
+
+struct Roster {
+    std::uint64_t token = 0;
+    bool leader = false;
+    std::vector<RosterMember> members;
+    int selected = 0;
+    bool trainingView = false, dirty = false;
+};
+
 // Cap 和结算回执随连接及角色绑定维护。
 struct ProtocolState {
     enum class Recovery { Hp, Mp };
@@ -48,6 +83,12 @@ struct ProtocolState {
 
     struct StatusResistanceState {
         std::array<std::optional<AilmentResistances>,6> subjects;
+        std::array<int,5> petTraits{}; // 随身宠物原始槽位，不含人物。
+        std::array<std::wstring_view,5> petRelations{}; // 只引用本地六档静态名称，空表示未确认。
+        std::array<PetReserveOption,5> petReserve{};
+        std::array<bool,5> petNameConfirmed{}; // 原槽完整主属性包已确认两个名字字段。
+        bool petBondRefreshPending = false; // 变档通知后的重查也应在战中按原节流补发。
+        int pendingReserveSlot = -1;
         std::array<bool,6> instantDeathKnown{};
         std::array<bool,6> attributeDownKnown{};
         std::array<std::optional<CombatAttributes>,6> attributes;
@@ -65,6 +106,12 @@ struct ProtocolState {
     int capability = 0;
     bool npcDialogueProbeSent = false;
     bool npcDialogueAvailable = false;
+    bool rosterAvailable = false;
+    bool rosterLoading = false;
+    bool rosterSaving = false;
+    int trainingMember = -1; // 学习后回读仍停在本人或当前佣兵。
+    std::uint64_t rosterRequestedAt = 0;
+    std::optional<Roster> roster; // 仅当前窗口的草稿。提交后必须再读服务端确认表。
     bool acknowledgeExit = false;
     SnapshotParts parts;
     SnapshotParts arcaneParts;
@@ -85,6 +132,10 @@ void UpdateProtocol(session::ClientSession& session);
 
 // 只在初次进入及属性窗口可见时请求，窗口内请求间隔至少两秒。
 bool RequestStatusResistances(session::ClientSession& session);
+bool RequestRoster(session::ClientSession& session);
+bool SaveRoster(session::ClientSession& session);
+bool LearnLink(session::ClientSession& session, int member, int slot);
+bool SetPetReserve(session::ClientSession& session, int slot, std::uint64_t key, bool selected);
 bool UnifiedAilmentsActive(session::ClientSession& session);
 void InvalidateStatusResistances(session::ClientSession& session);
 

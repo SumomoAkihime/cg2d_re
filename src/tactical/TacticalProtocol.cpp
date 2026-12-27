@@ -1,4 +1,5 @@
 #include "cg/tactical/TacticalProtocol.hpp"
+#include "cg/tactical/TacticalLink.hpp"
 #include "TacticalLatency.hpp"
 #include "cg/tactical/PetTraits.hpp"
 #include "cg/audio/LegacyAudio.hpp"
@@ -437,6 +438,60 @@ constexpr std::array<CraftTargeting, kRadiantVerdictTech - kGaleSlashTech + 1> k
     {Aim::Enemy, 0, true},        // 辉光裁决
 }};
 
+Aim NewCraftAim(int tech)
+{
+    const auto aim = NewCraft(tech).aim;
+    return aim == CraftAim::Ground ? Aim::Ground : aim == CraftAim::Enemy ? Aim::Enemy : Aim::Ally;
+}
+
+std::wstring_view PetRelationName(std::string_view key)
+{
+    if (key == "stranger") return L"陌生";
+    if (key == "familiar") return L"熟悉";
+    if (key == "trust") return L"信赖";
+    if (key == "close") return L"亲密";
+    if (key == "friend") return L"挚友";
+    if (key == "bond") return L"羁绊";
+    return {};
+}
+
+// 本人携宠的私有扩展。缺字段、格式不符或槽位不匹配时整组隐藏，不沿用上个响应。
+std::array<std::wstring_view, 5> ReadPetRelations(const YAML::Node& node,
+    const std::array<std::optional<AilmentResistances>, 6>& subjects)
+{
+    std::array<std::wstring_view, 5> names{};
+    if (!node || !node.IsSequence() || node.size() != names.size()) return {};
+    for (std::size_t slot = 0; slot < names.size(); ++slot) {
+        const auto entry = node[slot];
+        if (entry.IsNull()) continue;
+        if (!subjects[slot + 1] || !entry.IsScalar() || entry.Tag() != "!") return {};
+        names[slot] = PetRelationName(entry.Scalar());
+        if (names[slot].empty()) return {};
+    }
+    return names;
+}
+
+// 战棋候补与世界待命分离。旧服没有该字段，格式有误也只隐藏候补入口。
+std::array<PetReserveOption, 5> ReadPetReserve(const YAML::Node& node,
+    const std::array<std::optional<AilmentResistances>, 6>& subjects)
+{
+    std::array<PetReserveOption, 5> choices{};
+    if (!node || !node.IsSequence() || node.size() != choices.size()) return {};
+    for (std::size_t slot = 0; slot < choices.size(); ++slot) {
+        const auto entry = node[slot];
+        if (entry.IsNull()) continue;
+        if (!subjects[slot + 1] || !entry.IsMap() || entry.size() != 2) return {};
+        const auto key = entry["key"], selected = entry["selected"];
+        std::uint64_t lease = 0;
+        if (!key || !selected || !key.IsScalar() || key.Tag() != "!" || !ParseDecimal(key.Scalar(), lease) || !lease ||
+            !selected.IsScalar() || selected.Tag() != "?" ||
+            (selected.Scalar() != "true" && selected.Scalar() != "false")) return {};
+        if (std::ranges::any_of(choices, [lease](const PetReserveOption& value) { return value.key == lease; })) return {};
+        choices[slot] = {lease, selected.Scalar() == "true"};
+    }
+    return choices;
+}
+
 std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
 {
     if (!node) return std::nullopt;
@@ -446,7 +501,7 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
         ProfessionGuide guide;
         guide.rank = InRange(Integer(node, "rank"), 0, 7);
         const auto rows = node["rows"];
-        Require(rows.IsSequence() && rows.size() <= 2 && (guide.rank > 0 || rows.size() == 0));
+        Require(rows.IsSequence() && rows.size() <= 3 && (guide.rank > 0 || rows.size() == 0));
         for (const auto& row : rows) {
             Require(row.IsSequence() && row.size() == 8);
             ProfessionGuideEntry entry{
@@ -457,6 +512,14 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
             if (entry.tech == 0) {
                 Require(entry.weapon == -1 && !entry.cp && !entry.cast && !entry.recovery &&
                     entry.range > 0 && entry.span >= 0);
+            } else if (IsNewCraft(entry.tech)) {
+                const auto& profile = NewCraft(entry.tech);
+                const bool line = profile.pattern == CraftPattern::Charge || profile.pattern == CraftPattern::Pierce;
+                Require(entry.minimumRank == 1 && entry.weapon != 3 && entry.cp > 0 && entry.recovery > 0
+                    && (entry.cast > 0) == NewCraftCharged(entry.tech)
+                    && (entry.range == 0) == IsSelfCenteredCraft(entry.tech)
+                    && entry.span == (line ? -profile.span : profile.span));
+                entry.aim = NewCraftAim(entry.tech);
             } else {
                 Require(IsJobCraftTech(entry.tech) && entry.weapon != 3 && entry.cp > 0);
                 Require((entry.tech == kRadiantVerdictTech) == (entry.weapon == -3));
@@ -466,13 +529,16 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
                 entry.aim = profile.aim;
                 entry.move = profile.move;
             }
-            if (!guide.rows.empty()) {
-                const auto& first = guide.rows.front();
-                Require(entry.tech ? first.tech && entry.tech != first.tech : !first.tech && (entry.span > 0) != (first.span > 0));
+            // 药剂师的两项被动可与新主动技共存。新技每个祖系仍只有一项。
+            for (const auto& previous : guide.rows) {
+                if (IsNewCraft(entry.tech) || IsNewCraft(previous.tech))
+                    Require(IsNewCraft(entry.tech) != IsNewCraft(previous.tech));
+                else Require(entry.tech ? previous.tech && previous.tech != entry.tech
+                    : !previous.tech && (entry.span > 0) != (previous.span > 0));
             }
             guide.rows.push_back(entry);
         }
-        std::sort(guide.rows.begin(), guide.rows.end(), [](const auto& left, const auto& right) {
+        std::stable_sort(guide.rows.begin(), guide.rows.end(), [](const auto& left, const auto& right) {
             return left.minimumRank < right.minimumRank;
         });
         if (const auto extra = node["interrupt"]) {
@@ -491,7 +557,24 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
 template<class Entry>
 void ValidateJobCraft(const Entry& value)
 {
+    if (IsNewCraft(value.tech)) {
+        const auto& profile = NewCraft(value.tech);
+        Require(value.command == JobCraftCommand(value.tech) && value.effectCommand == value.tech
+            && (value.level == 1 || value.level == 3) && value.aim == NewCraftAim(value.tech)
+            && value.recipients == Recipients::Enemy && !value.area.offsetsByDirection
+            && value.prepare == (value.tech == 97106 ? Preparation::Magic
+                : value.tech == 97117 ? Preparation::Physical : Preparation::None));
+        if (profile.pattern == CraftPattern::Circle)
+            Require(value.area.fromTemplate && value.area.shape == Shape::Circle && value.area.diameter == profile.span);
+        else if (profile.pattern == CraftPattern::Charge || profile.pattern == CraftPattern::Pierce)
+            Require(value.area.fromTemplate && value.area.shape == Shape::Line && value.area.gridLength
+                && value.area.unitTarget && value.area.width == 1 && value.area.length == profile.span
+                && !value.area.centeredRow);
+        else Require(!value.area.fromTemplate && value.area.shape == Shape::Single);
+        return;
+    }
     if (!IsJobCraftTech(value.tech)) {
+        Require(value.command < 9800 || value.command > 9842);
         Require(value.command < JobCraftCommand(kGaleSlashTech) || value.command > JobCraftCommand(kRadiantVerdictTech));
         return;
     }
@@ -549,15 +632,24 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& uni
     ReadCost(node, skill);
     ReadTargeting(node, areas, skill);
     skill.prepare = ReadPreparation(node);
+    if (node["shotsMin"] || node["shotsMax"]) {
+        Require(IsBattleCharacter(unit) && skill.tech >= 400 && skill.tech <= 414
+            && skill.command == 18 && skill.aim == Aim::Enemy && skill.recipients == Recipients::Enemy
+            && skill.move && skill.area.shape == Shape::Circle && !skill.unlimitedRange
+            && (skill.area.diameter == 5 || skill.area.diameter == 7));
+        skill.shotsEstimated = Boolean(node, "shotsEstimated");
+        skill.shotsMin = InRange(Integer(node, "shotsMin"), 1, 40);
+        skill.shotsMax = InRange(Integer(node, "shotsMax"), skill.shotsMin, 40);
+    }
     ValidateJobCraft(skill);
     if (IsJobCraftTech(skill.tech)) {
         Require(CopyCharacter(unit) && skill.skillSlot == -1 && skill.subSlot == -1
             && skill.menuMetadata && !skill.magic && skill.usesCp && skill.cpKnown && !skill.free
             && skill.cpOwner == unit.id && skill.cp > 0 && skill.cp <= kCpResourceLimit
             && !skill.unlimitedRange && skill.push == (skill.tech == kMountainPalmTech ? 1 : 0) && skill.moveBonus == 0
-            && skill.move == kCraftTargeting[skill.tech - kGaleSlashTech].move
+            && (IsNewCraft(skill.tech) ? !skill.move : skill.move == kCraftTargeting[skill.tech - kGaleSlashTech].move)
             && (!IsSelfCenteredCraft(skill.tech) || skill.range == 0)
-            && (skill.cast > 0) == (skill.prepare == Preparation::Physical)
+            && (skill.cast > 0) == (skill.prepare != Preparation::None)
             && std::ranges::find(unit.skills, skill.tech, &Skill::tech) == unit.skills.end());
     }
     if (skill.command == 4090) Require(skill.menuMetadata && skill.magic);
@@ -582,10 +674,16 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& uni
     return skill;
 }
 
-Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, bool unifiedAilments)
+Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, bool unifiedAilments, bool sixSeatRules)
 {
     Require(node.IsMap());
     Unit unit;
+    if (node["petSlot"]) unit.petSlot = InRange(Integer(node, "petSlot"), 0, 4);
+    if (node["petTag"]) {
+        unit.petTag = String(node["petTag"]);
+        Require(unit.petSlot >= 0 && ValidPetTag(unit.petTag));
+    }
+    if (node["petCapacity"]) unit.petCapacity = InRange(Integer(node, "petCapacity"), 1, 5);
     unit.petTrait = Integer(node, "petTrait", 0);
     unit.petShield = InRange(Integer(node, "petShield", 0), 0, (std::numeric_limits<int>::max)());
     unit.id = InRange(Integer(node, "id"), 0, kBattleSlots - 1);
@@ -612,6 +710,19 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.maxCp = Integer(node, "maxCp");
     unit.hasInterrupt = Boolean(node, "hasInterrupt");
     unit.melee = Boolean(node, "melee");
+    unit.boomerang = Boolean(node, "boomerang");
+    if (node["linkLearned"]) {
+        unit.linkLearned = InRange(Integer(node, "linkLearned"), 0, 4);
+        Require(unit.linkLearned != 1);
+        unit.linkRank = InRange(Integer(node, "linkRank"), 0, 7);
+        unit.linkState = InRange(Integer(node, "linkState", 1), 0, 3);
+        unit.linkConsent = InRange(Integer(node, "linkConsent", 0), 0, 3);
+        if (node["linkAt"]) {
+            const auto values = Sequence(node, "linkAt", 4);
+            Require(values.size() == 4);
+            for (std::size_t i = 0; i < values.size(); ++i) unit.linkAt[i] = Decimal<std::uint64_t>(values[i]);
+        }
+    }
     unit.range = InRange(Integer(node, "range"), 0, kBoardCells);
     const int attributeRules=InRange(Integer(node,"attributeRules",0),0,1);
     if(attributeRules==1 && Boolean(node,"attributesReady")) {
@@ -625,7 +736,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     if (node["master"]) {
         Require(capability >= kMercenaryCapability && !unit.enemy && !IsBattleCharacter(unit));
         unit.master = InRange(Integer(node, "master"), 0, kBattleSlots - 1);
-        Require(unit.master != unit.id && unit.master != unit.owner);
+        Require(unit.master != unit.id);
     }
     unit.darkness = InRange(Integer(node, "darkness", 0), 0, 10000);
     unit.pushImmune = Boolean(node, "pushImmune");
@@ -675,27 +786,31 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
         auto& resistances=unit.statusResistances.emplace();
         for (std::size_t index=0;index<values.size();++index)
             resistances[index]=InRange(Decimal<int>(values[index]),0,100);
-        Require((unit.ailments&0x28U)==0);
+        Require((unit.ailments & (sixSeatRules ? 0x08U : 0x28U)) == 0);
     }
     if (const auto effects = node["effects"]) {
         Require(capability >= kMultiStatusCapability && effects.IsSequence()
-            && effects.size() <= kMaxUnitStatuses * 5 && effects.size() % 5 == 0
+            && effects.size() <= (sixSeatRules ? kMaxUnitStatuses : 30) * 5 && effects.size() % 5 == 0
             && !node["arcaneEffects"] && !node["attributeDance"]);
-        std::bitset<kMaxUnitStatuses> identities;
+        // 状态条数上限为 32；旧减益占用 24～29，命中正负和抗睡另用 30～32。
+        std::bitset<33> identities;
         for (std::size_t index = 0; index < effects.size(); index += 5) {
             StatusEffect effect;
-            effect.kind = InRange(Decimal<int>(effects[index]), 0, 23);
-            if(unifiedAilments)Require(effect.kind!=15 && effect.kind!=17);
+            effect.kind = InRange(Decimal<int>(effects[index]), 0, sixSeatRules ? 25 : 23);
+            if (unifiedAilments) Require(effect.kind != 15 && (sixSeatRules || effect.kind != 17));
             effect.value = Decimal<int>(effects[index + 1]);
             effect.turns = Decimal<int>(effects[index + 2]);
             effect.sourceTech = InRange(Decimal<int>(effects[index + 3]), 0, (std::numeric_limits<int>::max)());
             effect.sourceUnit = InRange(Decimal<int>(effects[index + 4]), -1, kBattleSlots - 1);
             const bool modifier = effect.kind >= 3 && effect.kind <= 8;
             Require(effect.value != 0 && (effect.turns > 0 ||
-                ((effect.kind == 9 || effect.kind >= 18) && effect.turns == -1)));
+                ((effect.kind == 9 || (effect.kind >= 18 && effect.kind <= 23)) && effect.turns == -1)));
             if (!modifier && effect.kind < 18) Require(effect.value == 1);
-            if (effect.kind >= 18) Require((effect.kind % 2 == 0) == (effect.value > 0));
-            const auto identity = static_cast<std::size_t>(modifier && effect.value < 0 ? 24 + effect.kind - 3 : effect.kind);
+            if (effect.kind >= 18 && effect.kind <= 23) Require((effect.kind % 2 == 0) == (effect.value > 0));
+            if (effect.kind == 25) Require(effect.value > 0);
+            const auto identity = static_cast<std::size_t>(effect.kind == 25 ? 32
+                : effect.kind == 24 ? (effect.value > 0 ? 30 : 31)
+                : modifier && effect.value < 0 ? 24 + effect.kind - 3 : effect.kind);
             Require(!identities.test(identity));
             identities.set(identity);
             unit.effects.push_back(effect);
@@ -854,8 +969,9 @@ Cast ReadCast(const YAML::Node& node, const YAML::Node& areas, int capability)
         || cast.tech == kHomeHymnTech || cast.tech == kResonanceTech)
         && cast.target == -1 && cast.cell == -1;
     if (IsJobCraftTech(cast.tech)) {
-        Require(capability >= kProfessionCraftCapability && cast.prepare == Preparation::Physical);
-        if (cast.tech == kArrowRainTech) Require(cast.target == -1 && CellValid(cast.cell));
+        Require(capability >= kProfessionCraftCapability
+            && cast.prepare == (cast.tech == 97106 ? Preparation::Magic : Preparation::Physical));
+        if (cast.tech == kArrowRainTech || NewCraftCharged(cast.tech)) Require(cast.target == -1 && CellValid(cast.cell));
         else Require(lostCraftTarget || (SlotValid(cast.target) && CellValid(cast.cell)));
     }
     if (IsAttributeDance(cast.command)) Require(lostAttributeDanceTarget || SlotValid(cast.target));
@@ -917,7 +1033,28 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
 {
     Action action;
     ReadEffect(node, areas, action);
-    action.kind = static_cast<Kind>(InRange(Integer(node, "kind"), 0, static_cast<int>(Kind::Interrupt)));
+    if (node["overkill"]) {
+        for (const auto& entry : Sequence(node, "overkill", kBattleSlots)) {
+            const int unit = InRange(Integer(entry, "unit"), 0, kBattleSlots - 1);
+            Require(action.overkill[unit] == 0);
+            action.overkill[unit] = InRange(Integer(entry, "extra"), 1, (std::numeric_limits<int>::max)());
+        }
+    }
+    if (Integer(node, "kind") == static_cast<int>(Kind::Link)) {
+        Require(capability >= kSixSeatRulesCapability && SlotValid(action.target) && CellValid(action.cell));
+        action.kind = Kind::Link;
+        std::bitset<kBattleSlots> members;
+        for (const auto& value : Sequence(node, "linkMembers", 4)) {
+            const int id = InRange(Decimal<int>(value), 0, kBattleSlots - 1);
+            Require(!members.test(id) && (id < kBattleSlots / 2) == (action.unit < kBattleSlots / 2));
+            members.set(id);
+            action.linkMembers.push_back(id);
+        }
+        Require(action.linkMembers.size() >= 2 && action.linkMembers.front() == action.unit);
+    } else {
+        Require(!node["linkMembers"]);
+        action.kind = static_cast<Kind>(InRange(Integer(node, "kind"), 0, static_cast<int>(Kind::Interrupt)));
+    }
     if (Boolean(node, "defend")) {
         Require(action.kind == Kind::Wait && action.target == -1 && action.tech == 0);
         action.kind = Kind::Defend;
@@ -930,6 +1067,18 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
     }
     action.phase = Choice(node, "phase", Phase::Instant, {
         {"instant", Phase::Instant}, {"cast", Phase::Cast}, {"release", Phase::Release}, {"fizzle", Phase::Fizzle}});
+    if (action.kind == Kind::Link) Require(action.phase == Phase::Instant && action.tech == 0);
+    if (node["rollPct"]) {
+        action.rollPct = InRange(Integer(node, "rollPct"), 10, 60);
+        Require(capability >= kSixSeatRulesCapability && action.rollPct % 10 == 0
+            && action.kind == Kind::Attack && action.phase == Phase::Instant && action.tech == 0);
+    }
+    if (node["retargetFrom"]) {
+        action.retargetFrom = InRange(Integer(node, "retargetFrom"), 0, kBattleSlots - 1);
+        Require(capability >= kSixSeatRulesCapability && action.kind == Kind::Skill
+            && (action.phase == Phase::Fizzle || (action.phase == Phase::Release
+                && (SlotValid(action.target) || action.target == -1))));
+    }
     const bool jobCraft = IsJobCraftTech(action.tech);
     const bool resolvedCraft = jobCraft && (action.phase == Phase::Instant || action.phase == Phase::Release);
     if (jobCraft) {
@@ -955,15 +1104,15 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
     if (node["craftAllies"]) {
         Require(resolvedCraft && (action.recipients == Recipients::Ally || action.tech == kGaleSlashTech
             || action.tech == kBladeStormTech || action.tech == kSoulReturnTech || action.tech == kEarlyWarningTech
-            || action.tech == kRadiantVerdictTech));
-        const bool allowSelf = action.tech == kRallyOrderTech || action.tech == kSmokeVeilTech
+            || action.tech == kRadiantVerdictTech || IsNewCraft(action.tech)));
+        const bool allowSelf = IsNewCraft(action.tech) || action.tech == kRallyOrderTech || action.tech == kSmokeVeilTech
             || action.tech == kQuickPrayerTech || action.tech == kSoulReturnTech || action.tech == kLeafWardTech
             || action.tech == kDualFormTech || action.tech == kEarlyWarningTech;
         std::bitset<kBattleSlots> seen;
         for (const auto& entry : Sequence(node, "craftAllies", kBattleSlots / 2)) {
             const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
             Require(!seen.test(unit) && (allowSelf || unit != action.unit));
-            if (action.aim == Aim::Ally && action.area.shape == Shape::Single) Require(unit == action.target);
+            if (!IsNewCraft(action.tech) && action.aim == Aim::Ally && action.area.shape == Shape::Single) Require(unit == action.target);
             if (action.tech == kSoulReturnTech) Require(unit == action.unit);
             seen.set(unit);
             action.craftAllies.push_back(unit);
@@ -972,7 +1121,7 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
     }
     if (node["craftTriggers"]) {
         Require(resolvedCraft && (IsSecondJobCraftTech(action.tech) || IsThirdJobCraftTech(action.tech)
-            || action.tech == kInsightTech));
+            || action.tech == kInsightTech || IsNewCraft(action.tech)));
         std::bitset<kBattleSlots> seen;
         for (const auto& entry : Sequence(node, "craftTriggers", kBattleSlots)) {
             const int unit = InRange(Decimal<int>(entry), 0, kBattleSlots - 1);
@@ -987,7 +1136,7 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
         action.craftHpCost = InRange(Integer(node, "craftHpCost"), 1, (std::numeric_limits<int>::max)());
     }
     if (node["craftDrain"]) {
-        Require(resolvedCraft && action.tech == kSoulReturnTech);
+        Require(resolvedCraft && (action.tech == kSoulReturnTech || action.tech == 97113));
         action.craftDrain = InRange(Integer(node, "craftDrain"), 1, (std::numeric_limits<int>::max)());
     }
     if (node["leafBreaks"]) {
@@ -1035,7 +1184,9 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
             Require(entry.IsMap());
             const int unit = InRange(Integer(entry, "unit"), 0, kBattleSlots - 1);
             const int before = InRange(Integer(entry, "before"), 0, kCpResourceLimit - 1);
-            const int after = InRange(Integer(entry, "after"), before + 1, kCpResourceLimit);
+            const int after = InRange(Integer(entry, "after"), 0, kCpResourceLimit);
+            // 仅未授权成员会发送两项 0，在完整快照中按战位和授权再验。
+            Require(after > before || (capability >= kSixSeatRulesCapability && before == 0 && after == 0));
             Require(!units.test(unit));
             units.set(unit);
             action.cpRecoveries.push_back({unit, before, after});
@@ -1138,7 +1289,18 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
                     Require(contact.barrierBlocked && entry["hit"].IsDefined() && !contact.hit);
                 }
             } else {
-                Require(!entry["craftStep"] && !entry["hpAfter"] && !entry["barrierBlocked"]);
+                Require(!entry["craftStep"]);
+                if (entry["barrierBlocked"]) {
+                    contact.barrierBlocked = Boolean(entry, "barrierBlocked");
+                    Require(action.kind == Kind::Link && contact.barrierBlocked && entry["hit"].IsDefined() && !contact.hit);
+                }
+                if (entry["hpAfter"]) {
+                    Require(action.kind == Kind::Link);
+                    contact.hpAfter = InRange(Integer(entry, "hpAfter"), 0, (std::numeric_limits<int>::max)());
+                }
+                if (action.kind == Kind::Link && !contact.counter) {
+                    Require(std::ranges::find(action.linkMembers, contact.source) != action.linkMembers.end());
+                }
             }
             if (entry["linked"]) {
                 contact.linked = Boolean(entry, "linked");
@@ -1262,14 +1424,18 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
         // 风之枪击退、暗物质·改牵引同样走 World 的逐目标位移表。
         const int arcaneLimit = capability >= kFullArcaneCapability && action.command == 46
             ? (action.tech == 96030 ? 3 : action.tech == 96041 ? 2 : 0) : 0;
-        Require((action.command == kMagicMissileCommand || arcaneLimit > 0) && action.kind == Kind::Skill && !action.push
+        const bool careerPush = resolvedCraft && (action.tech == 97101 || action.tech == 97102
+            || action.tech == 97104 || action.tech == 97112 || action.tech == 97117 || action.tech == 97127
+            || action.tech == 97132 || action.tech == 97141);
+        Require((action.command == kMagicMissileCommand || arcaneLimit > 0 || careerPush)
+            && action.kind == Kind::Skill && !action.push
             && (action.phase == Phase::Instant || action.phase == Phase::Release));
         std::bitset<kBattleSlots> seen;
         for (const auto& entry : Sequence(node, "pushes", kBattleSlots)) {
             Require(entry.IsMap());
             const Push push{InRange(Integer(entry, "unit"), 0, kBattleSlots - 1),
                 InRange(Integer(entry, "from"), 0, kBoardCells - 1), InRange(Integer(entry, "to"), 0, kBoardCells - 1)};
-            if (arcaneLimit) Require(FootprintDistance(push.from, 1, push.to, 1) <= arcaneLimit);
+            if (arcaneLimit || careerPush) Require(FootprintDistance(push.from, 1, push.to, 1) <= (careerPush ? 1 : arcaneLimit));
             Require(push.from != push.to && !seen.test(push.unit)
                 && std::ranges::any_of(action.contacts, [&](const Contact& contact) {
                     return contact.unit == push.unit && contact.hit && contact.reaction == Reaction::None && !contact.counter
@@ -1500,20 +1666,63 @@ void ReadCommandOptions(const YAML::Node& root, Snapshot& snapshot)
             item.count = InRange(Integer(entry, "count", 0), 0, (std::numeric_limits<int>::max)());
         }
     }
+    if (root["petSlots"]) {
+        Require(snapshot.multiPet && ownsOptions);
+        snapshot.petTraining = InRange(Integer(root, "petTraining", -1), -1, 255);
+        snapshot.petNext = InRange(Integer(root, "petNext", 0), 0, 255);
+        auto& slots = snapshot.petSlots.emplace();
+        for (const auto& entry : Sequence(root, "petSlots", slots.size())) {
+            Require(entry.IsMap());
+            const int slot = InRange(Integer(entry, "slot"), 0, 4);
+            Require(!slots[slot]);
+            auto& info = slots[slot].emplace();
+            info.name = text::FromUtf8Wide(String(entry["name"]));
+            info.graphic = InRange(Integer(entry, "graphic", 0), 0, (std::numeric_limits<int>::max)());
+            if (entry["relation"]) info.relation = PetRelationName(String(entry["relation"]));
+            info.loyalty = InRange(Integer(entry, "loyalty", -1), -1, 100);
+            const auto reason = String(entry["reason"]);
+            if (reason == "far") info.reason = L"距离超过5格";
+            else if (reason == "down") info.reason = L"已倒地";
+            else if (reason == "reserve") info.reason = L"未入候补";
+            else if (reason == "full") info.reason = L"无可用席位";
+            else if (reason == "unready") info.reason = L"状态不符";
+            else if (reason == "noCell") info.reason = L"无可用落点";
+            else if (reason == "blocked") info.reason = L"调度受限";
+            else if (reason != "ready" && reason != "active") info.reason = L"暂不可选";
+        }
+    }
     if (root["pets"]) {
         Require(ownsOptions);
         auto& pets = snapshot.pets.emplace();
-        std::bitset<6> seen;
-        for (const auto& entry : Sequence(root, "pets", seen.size())) {
+        std::bitset<6 * (kBattleSlots + 1)> seen;
+        for (const auto& entry : Sequence(root, "pets", snapshot.multiPet ? seen.size() : 6)) {
             Require(entry.IsMap());
             const int slot = Integer(entry, "slot");
             const bool recall = slot == 255;
-            const int index = recall ? 5 : InRange(slot, 0, 4);
+            const int out = snapshot.multiPet ? InRange(Integer(entry, "out"), -1, kBattleSlots - 1) : -1;
+            if (out >= 0) {
+                const auto* leaving = FindUnit(snapshot, out);
+                Require(leaving && !leaving->enemy && !IsBattleCharacter(*leaving) && !leaving->escaped
+                    && leaving->owner == snapshot.owner && PetMaster(*leaving) == actor->id);
+            } else Require(!snapshot.multiPet || !recall);
+            const int index = (out + 1) * 6 + (recall ? 5 : InRange(slot, 0, 4));
             const auto key = Decimal<std::uint64_t>(entry["key"], true);
             const int cell = Integer(entry, "cell");
             Require(key != 0 && !seen.test(index) && (recall ? cell == -1 : CellValid(cell)));
             seen.set(index);
             auto& pet = pets.emplace_back(PetOption{slot, key, cell, ReadTiming(entry)});
+            pet.out = out;
+            if (snapshot.multiPet && recall && entry["giveTo"]) {
+                std::bitset<kBattleSlots> receivers;
+                for (const auto& value : Sequence(entry, "giveTo", 4)) {
+                    const int id = InRange(Decimal<int>(value), 0, kBattleSlots - 1);
+                    const auto* receiver = FindUnit(snapshot, id);
+                    Require(receiver && IsBattleCharacter(*receiver) && !receiver->escaped
+                        && receiver->hp > 0 && id != actor->id && !receivers.test(id));
+                    receivers.set(id);
+                    pet.giveTo.push_back(id);
+                }
+            }
             if (const auto name = entry["name"]) pet.name = text::FromUtf8Wide(String(name));
             pet.graphic = InRange(Integer(entry, "graphic", 0), 0, (std::numeric_limits<int>::max)());
         }
@@ -1546,11 +1755,14 @@ void ValidateCpRecoveries(const Snapshot& snapshot, const Snapshot* prior, const
         Require(recovery.unit == action.unit || itemTarget);
         const auto* member = FindUnit(snapshot, recovery.unit);
         Require(member && member->enemy == actor->enemy && EligibleRecipient(*member, false) && member->cp == recovery.after);
+        const bool hidden = snapshot.linkEnabled && member->linkState == 3;
+        Require(hidden ? recovery.before == 0 && recovery.after == 0 : recovery.after > recovery.before);
         if (prior) {
             const auto* previous = FindUnit(*prior, recovery.unit);
             Require(previous && SameSacrificeUnit(*previous, *member) && EligibleRecipient(*previous, false));
             // 行动者可能已支付 CP 或取得攻击收益，before 对应其道具或装备回复开始时的值。
-            if (recovery.unit != action.unit) Require(previous->cp == recovery.before);
+            if (recovery.unit != action.unit && !hidden && previous->linkState != 3)
+                Require(previous->cp == recovery.before);
         }
     }
 }
@@ -1596,8 +1808,10 @@ AtBonusTrack ReadAtBonus(const YAML::Node& node, const Snapshot& snapshot)
     return track;
 }
 
-void ValidateAtBonusSequence(const AtBonusTrack& before, const AtBonusTrack& after)
+void ValidateAtBonusSequence(const Snapshot& prior, const Snapshot& current)
 {
+    const auto& before = *prior.atBonus;
+    const auto& after = *current.atBonus;
     Require(after.cursor >= before.cursor && after.boss == before.boss);
     const auto advanced = after.cursor - before.cursor;
     if (advanced < before.slots.size()) {
@@ -1613,7 +1827,16 @@ void ValidateAtBonusSequence(const AtBonusTrack& before, const AtBonusTrack& aft
         }
     }
     if (before.award && after.award && after.award->serial == before.award->serial) {
-        Require(*before.award == *after.award);
+        if (*before.award == *after.award) return;
+        // 同一笔 CP 奖励随授权切换而显隐，序号、成员和种类仍必须完全一致。
+        const auto* oldUnit = FindUnit(prior, before.award->unit);
+        const auto* newUnit = FindUnit(current, after.award->unit);
+        Require(prior.linkEnabled && current.linkEnabled && oldUnit && newUnit
+            && before.award->kind == AtBonusKind::Cp && after.award->kind == AtBonusKind::Cp
+            && before.award->unit == after.award->unit && SameSacrificeUnit(*oldUnit, *newUnit)
+            && (oldUnit->linkState == 3) != (newUnit->linkState == 3));
+        const auto& masked = oldUnit->linkState == 3 ? *before.award : *after.award;
+        Require(masked.before == 0 && masked.after == 0);
     }
 }
 
@@ -1693,8 +1916,18 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     Require(!snapshot.professionCrafts3 || (snapshot.professionCrafts2 && capability >= kProfessionCraftCapability3));
     snapshot.professionCrafts4 = Boolean(root, "professionCrafts4");
     Require(!snapshot.professionCrafts4 || (snapshot.professionCrafts3 && capability >= kProfessionCraftCapability4));
+    snapshot.petRoster = Boolean(root, "petRoster");
+    snapshot.multiPet = Boolean(root, "multiPet");
+    Require(!snapshot.multiPet || snapshot.petRoster);
+    if (snapshot.multiPet) snapshot.rosterPeople = InRange(Integer(root, "rosterPeople", 0), 0, 5);
     snapshot.mercenaryActors = Boolean(root, "mercenaryActors");
     Require(!snapshot.mercenaryActors || capability >= kMercenaryCapability);
+    snapshot.sixSeatRules = Boolean(root, "sixSeatRules");
+    snapshot.newCrafts = Boolean(root, "newCrafts");
+    Require(!snapshot.newCrafts || snapshot.sixSeatRules);
+    snapshot.linkEnabled = Boolean(root, "linkEnabled");
+    Require(!snapshot.linkEnabled || snapshot.sixSeatRules);
+    Require(!snapshot.sixSeatRules || capability >= kSixSeatRulesCapability);
     snapshot.knightCrafts = Boolean(root, "knightCrafts");
     Require(!snapshot.knightCrafts || (snapshot.professionCrafts4 && capability >= kKnightCapability));
     snapshot.leftBattle = Boolean(root, "leftBattle");
@@ -1716,14 +1949,24 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     std::bitset<kBattleSlots> identifiers;
     auto occupied = snapshot.blocked;
     for (const auto& entry : Sequence(root, "units", kBattleSlots)) {
-        auto unit = ReadUnit(entry, areas, capability, snapshot.unifiedAilments);
+        auto unit = ReadUnit(entry, areas, capability, snapshot.unifiedAilments, snapshot.sixSeatRules);
+        // 模型沿用 -1 表示主人就是操作者，避免本人宠物走佣兵宠物的显示与技能分支。
+        if (unit.master >= 0 && unit.master == unit.owner) {
+            Require(snapshot.multiPet);
+            unit.master = -1;
+        }
         if (unit.enemy || unit.mercenary || unit.master >= 0 || unit.id == unit.owner
             || PetTrait(unit.petTrait).name.empty()) unit.petTrait = 0;
         if (unit.marchReady) Require(snapshot.professionCrafts2 && snapshot.active >= 0 && unit.id != snapshot.active);
         if (unit.lanceCharges > 0) Require(snapshot.professionCrafts3);
         if (unit.dualForm || unit.insightTurns) Require(snapshot.professionCrafts4);
-        for (const auto& skill : unit.skills)
+        Require(!unit.boomerang || snapshot.sixSeatRules);
+        Require(unit.linkLearned < 0 || (snapshot.linkEnabled && !unit.enemy));
+        if (unit.linkState == 3) Require(unit.cp == 0);
+        for (const auto& skill : unit.skills) {
+            Require(!skill.shotsMin || snapshot.sixSeatRules);
             if (IsJobCraftTech(skill.tech)) Require(JobCraftEnabled(snapshot, skill.tech));
+        }
         for (const auto& effect : unit.effects)
             if (IsJobCraftTech(effect.sourceTech)) Require(JobCraftEnabled(snapshot, effect.sourceTech));
         const auto id = static_cast<std::size_t>(unit.id);
@@ -1750,6 +1993,13 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
         const auto player = FindUnit(snapshot, unit.owner);
         Require(unit.enemy ? unit.owner == -1 : player && !player->enemy && player->owner == player->id);
         if (unit.mercenary && !snapshot.mercenaryActors) Require(unit.skills.empty());
+        if (unit.petCapacity) Require(IsBattleCharacter(unit) && unit.owner == snapshot.owner);
+        if (unit.petSlot >= 0) {
+            Require(!unit.enemy && !IsBattleCharacter(unit) && unit.owner == snapshot.owner);
+            Require(unit.petTag.empty() || snapshot.multiPet);
+            if (!unit.escaped)
+                Require(FindOwnedBattlePet(snapshot, PetMaster(unit), unit.petSlot, false) == &unit);
+        }
         if (unit.master >= 0) {
             const auto* master = FindUnit(snapshot, unit.master);
             Require(snapshot.mercenaryActors && master && master->mercenary && master->owner == unit.owner);
@@ -1787,6 +2037,17 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             const auto* opponent=FindUnit(snapshot,slot);
             Require(opponent && opponent->enemy && EligibleRecipient(*opponent,false));
             snapshot.traitAttacks.push_back(slot);
+        }
+        if (root["traitMoveSteps"] || root["traitAttackSteps"] || root["traitAttackOrigins"]) {
+            const auto readCosts=[&](const char* key,std::size_t count,int minimum,std::vector<int>& values) {
+                const auto list=Sequence(root,key,count);
+                Require(list.size()==count);
+                for (const auto& value:list)
+                    values.push_back(InRange(Decimal<int>(value),minimum,kBoardCells-1));
+            };
+            readCosts("traitMoveSteps",snapshot.traitMoves.size(),1,snapshot.traitMoveSteps);
+            readCosts("traitAttackSteps",snapshot.traitAttacks.size(),0,snapshot.traitAttackSteps);
+            readCosts("traitAttackOrigins",snapshot.traitAttacks.size(),0,snapshot.traitAttackOrigins);
         }
     }
     if (root["traitChoices"]) {
@@ -1833,17 +2094,19 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     if (const auto preview = root["preview"]) {
         snapshot.preview = ReadPreview(preview, areas);
         const auto* active = FindUnit(snapshot, snapshot.active);
-        std::bitset<kCraftTargeting.size()> seen;
+        std::bitset<kCraftTargeting.size() + kNewCrafts.size()> seen;
         for (const auto& prediction : snapshot.preview->skills) {
             if (!IsJobCraftTech(prediction.tech)) continue;
-            const auto index = static_cast<std::size_t>(prediction.tech - kGaleSlashTech);
+            const auto index = IsNewCraft(prediction.tech)
+                ? kCraftTargeting.size() + static_cast<std::size_t>(prediction.tech - kFirstNewCraft)
+                : static_cast<std::size_t>(prediction.tech - kGaleSlashTech);
             Require(JobCraftEnabled(snapshot, prediction.tech) && active && CopyCharacter(*active) && !seen.test(index));
             seen.set(index);
             const auto skill = std::ranges::find(active->skills, prediction.tech, &Skill::tech);
             Require(skill != active->skills.end() && prediction.range == skill->range && !prediction.unlimitedRange
                 && prediction.aim == skill->aim && prediction.recipients == skill->recipients
                 && prediction.area.shape == skill->area.shape && prediction.area.diameter == skill->area.diameter
-                && prediction.area.fromTemplate && !prediction.area.offsetsByDirection
+                && prediction.area.fromTemplate == skill->area.fromTemplate && !prediction.area.offsetsByDirection
                 && prediction.area.width == skill->area.width && prediction.area.length == skill->area.length
                 && prediction.area.gridLength == skill->area.gridLength && prediction.area.unitTarget == skill->area.unitTarget
                 && prediction.area.centeredRow == skill->area.centeredRow
@@ -1865,10 +2128,19 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             snapshot.resonancePreview[id] = InRange(Decimal<int>(pair[1]), 1, 4);
         }
     }
+    if (snapshot.multiPet && root["seatHolds"]) {
+        for (const auto& entry : Sequence(root, "seatHolds", 5)) {
+            const auto* receiver = FindUnit(snapshot, Decimal<int>(entry));
+            Require(receiver && IsBattleCharacter(*receiver) && !receiver->escaped);
+            snapshot.seatHolds.push_back(receiver->id);
+        }
+    }
     ReadCommandOptions(root, snapshot);
     if (const auto action = root["action"]) {
         snapshot.action = ReadAction(action, areas, capability);
         const auto& effect = *snapshot.action;
+        Require(snapshot.sixSeatRules || (!effect.rollPct && effect.retargetFrom < 0));
+        Require(effect.kind != Kind::Link || snapshot.linkEnabled);
         const auto* actor = FindUnit(snapshot, effect.unit);
         const bool wind = IsMonWindRelease(effect);
         const bool ultimate = IsUltimateAttackRelease(effect);
@@ -1921,7 +2193,8 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             for (const int id : effect.craftAllies) {
                 const auto* member = FindUnit(snapshot, id);
                 // 归魂刃先吸血，随后可能被同次反击打飞；仅沿已核实的离场记录回看本人。
-                if (!member && effect.tech == kSoulReturnTech && id == effect.unit && removedByHit(id))
+                if (!member && (effect.tech == kSoulReturnTech || IsNewCraft(effect.tech))
+                    && id == effect.unit && removedByHit(id))
                     member = previousActor;
                 Require(member && !member->enemy);
             }
@@ -2272,7 +2545,7 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
         if (!snapshot.ground) snapshot.ground = prior->ground;
         if (!newWave && prior->atBonus) {
             Require(snapshot.atBonus.has_value());
-            ValidateAtBonusSequence(*prior->atBonus, *snapshot.atBonus);
+            ValidateAtBonusSequence(*prior, snapshot);
         }
     }
     if (!snapshot.ground) return;
@@ -2281,6 +2554,7 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
         if (prior || snapshot.leftBattle) return;
         FinishPresentation(session);
     }
+    if (!prior) session.TacticalProtocol().roster.reset(); // 进战作废未提交草稿，不能在战后沿用旧队伍令牌。
     if (!prior || newWave) battle.traitHistory.clear();
     if (!snapshot.traitEvents.empty() &&
         (battle.traitHistory.empty() || battle.traitHistory.back().revision != snapshot.revision)) {
@@ -2397,6 +2671,11 @@ void EndLease(session::ClientSession& session, bool acknowledge) noexcept
     auto& state = session.TacticalProtocol();
     state.parts = {};
     state.acknowledgeExit = acknowledge;
+    // 结算可能改变关系。作废战中的在途响应，回图后复用原属性请求重新确认。
+    state.statusResistances.petRelations = {};
+    state.statusResistances.petReserve = {};
+    state.statusResistances.pendingReserveSlot = -1;
+    InvalidateStatusResistances(session);
 }
 
 void AcceptStateText(session::ClientSession& session, const std::string& text, std::uint64_t partLease = 0)
@@ -2560,11 +2839,102 @@ bool ValidToken(std::string_view token, bool ascii)
     return true;
 }
 
+void ReceivePetBond(session::ClientSession& session, int slot, std::wstring_view relation)
+{
+    auto& stats = session.TacticalProtocol().statusResistances;
+    std::wstring_view name;
+    // 私有战斗槽按实际主人匹配，不能拿佣兵的同号宠物或世界默认出战宠替代。
+    if (const auto& snapshot = session.Tactical().latest; snapshot && !snapshot->leftBattle) {
+        if (const auto* pet = FindOwnedBattlePet(*snapshot, snapshot->owner, slot, false)) name = pet->name;
+    }
+    // 结算会先发原槽完整主属性，关系快照此时可能已清。不能依据经过排序的界面行号猜名字。
+    const auto& pets = session.WorldScene().petRecords;
+    if (name.empty() && pets && stats.petNameConfirmed[slot]) {
+        const auto& pet = (*pets)[slot];
+        if (pet.used == 1) name = pet.name6BD.empty() ? pet.name6AC : pet.name6BD;
+    }
+    const auto message = name.empty() || name.find_first_of(L"\r\n") != name.npos
+        ? std::format(L"第 {} 栏宠物与你的关系变为{}。", slot + 1, relation)
+        : std::format(L"「{}」与你的关系变为{}。", name, relation);
+    // 通知仅用于提示。作废旧查询，槽位状态以新的本人 TcRes 为准。
+    stats.petRelations[slot] = {};
+    stats.petBondRefreshPending = true;
+    InvalidateStatusResistances(session);
+    world::AppendChatMessage_44B050(session, message, 4, 3);
+    (void)RequestStatusResistances(session);
+}
+
+Roster ReadRoster(const std::string& payload)
+{
+    Require(JsonSyntax(payload).CompleteObject());
+    const auto root = YAML::Load(payload);
+    Require(root.IsMap());
+    Roster roster;
+    roster.token = Decimal<std::uint64_t>(root["token"], true);
+    Require(roster.token != 0);
+    roster.leader = Boolean(root, "leader");
+    std::bitset<5> members;
+    bool local = false;
+    for (const auto& row : Sequence(root, "members", 5)) {
+        Require(row.IsMap());
+        auto& member = roster.members.emplace_back();
+        member.id = InRange(Integer(row, "id"), 0, 4);
+        Require(!members.test(member.id));
+        members.set(member.id);
+        member.name = text::FromUtf8Wide(String(row["name"]));
+        member.mine = Boolean(row, "mine");
+        if (row["linkLearned"]) {
+            member.linkLearned = InRange(Integer(row, "linkLearned"), 0, 4);
+            member.linkRank = InRange(Integer(row, "linkRank"), 0, 7);
+            Require(member.mine && member.linkLearned != 1);
+        }
+        member.mercenary = Boolean(row, "merc");
+        member.active = Boolean(row, "active");
+        member.capacity = InRange(Integer(row, "capacity"), 0, 5);
+        member.quota = InRange(Integer(row, "quota"), 0, member.capacity);
+        member.training = InRange(Integer(row, "petTraining", -1), -1, 255);
+        member.next = InRange(Integer(row, "petNext", 0), 0, 255);
+        member.missing = InRange(Integer(row, "missing", 0), 0, 5);
+        Require(member.active || (member.mercenary && member.quota == 0));
+        if (member.mine && !member.mercenary) {
+            Require(!local);
+            local = true;
+            roster.selected = static_cast<int>(roster.members.size()) - 1;
+        }
+        std::bitset<5> slots, ranks;
+        for (const auto& entry : Sequence(row, "pets", member.mine ? 5 : 0)) {
+            Require(entry.IsMap());
+            auto& pet = member.pets.emplace_back();
+            pet.slot = InRange(Integer(entry, "slot"), 0, 4);
+            Require(!slots.test(pet.slot));
+            slots.set(pet.slot);
+            pet.name = text::FromUtf8Wide(String(entry["name"]));
+            pet.ready = Boolean(entry, "ready");
+            pet.reserve = Boolean(entry, "reserve");
+            pet.rank = InRange(Integer(entry, "rank"), 0, 5);
+            if (entry["linkLearned"]) {
+                pet.linkLearned = InRange(Integer(entry, "linkLearned"), 0, 4);
+                pet.linkRank = InRange(Integer(entry, "linkRank"), 0, 7);
+                Require(pet.linkLearned != 1 && member.mine);
+            }
+            if (pet.rank > 0) {
+                Require(!ranks.test(pet.rank - 1));
+                ranks.set(pet.rank - 1);
+            }
+        }
+        Require(ranks.to_ulong() == (1ul << ranks.count()) - 1);
+    }
+    Require(local);
+    return roster;
+}
+
 std::string_view ProtocolHeader(std::string_view line) noexcept
 {
     const auto header = line.substr(0, line.find_first_of(std::string_view(" \r\n\0", 4)));
     if (header == "TcState" || header == "TcStatePart" || header == "TcReject" || header == "TcEnd"
-        || header == "TcPassive" || header == "TcRes" || header == "TcNpcV" || header == "TcNpcL" || header == "TcMercV"
+        || header == "TcPassive" || header == "TcRes" || header == "TcReserve" || header == "TcBond"
+        || header == "TcRosterV" || header == "TcRoster" || header == "TcRosterSet" || header == "TcRosterCompat" || header == "TcRosterShort"
+        || header == "TcNpcV" || header == "TcNpcL" || header == "TcMercV"
         || header == "ArWear" || header == "ArState" || header == "ArStatePart") return header;
     return {};
 }
@@ -2611,6 +2981,90 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
         if ((line == "TcPassive mp\n" || line == "TcPassive both\n") && visual.playing != Recovery::Mp) {
             visual.mpUntil = until;
         }
+        return true;
+    }
+    if (header == "TcRosterShort") {
+        if (WorldSession(session) && state.rosterAvailable && line == "TcRosterShort 1 \n") {
+            state.roster.reset();
+            world::AppendChatMessage_44B050(session, L"部分首发宠物已不在身边或无法出战，本场已留空。战后可在「战棋编队」调整。", 4, 3);
+        }
+        return true;
+    }
+    if (header == "TcRosterCompat") {
+        if (WorldSession(session) && state.rosterAvailable && line == "TcRosterCompat 1 \n") {
+            state.roster.reset();
+            world::AppendChatMessage_44B050(session, L"队伍中有成员使用旧版客户端，本场每人最多出战一只宠物。", 4, 3);
+        }
+        return true;
+    }
+    if (header == "TcRosterV") {
+        if (ConnectedWorld(session) && state.npcDialogueProbeSent && line == "TcRosterV 1 \n")
+            state.rosterAvailable = true;
+        return true;
+    }
+    if (header == "TcRosterSet") {
+        if (!state.rosterSaving || !ConnectedWorld(session) ||
+            (line != "TcRosterSet OK \n" && line != "TcRosterSet ERR \n")) return true;
+        state.rosterSaving = false;
+        const bool ok = line == "TcRosterSet OK \n";
+        if (state.trainingMember >= 0) {
+            if (!ok) world::AppendChatMessage_44B050(session, L"连携学习未完成，请核对职阶和当前编队。", 4, 3);
+            // 学习由服务器紧随结果主动回传整张编队表，不能再次提交草稿。
+            state.rosterLoading = true;
+            state.roster.reset();
+        } else {
+            world::AppendChatMessage_44B050(session, ok ? L"战棋编队已保存。" : L"编队有变化或名额不符，正在刷新。", 4, 3);
+            (void)RequestRoster(session);
+        }
+        return true;
+    }
+    if (header == "TcRoster") {
+        if ((!state.rosterLoading && !(state.rosterSaving && state.trainingMember >= 0)) || !ConnectedWorld(session)) return true;
+        const int trained = state.trainingMember;
+        state.trainingMember = -1;
+        state.rosterLoading = state.rosterSaving = false;
+        state.roster.reset();
+        if (battle.Active()) return true;
+        try {
+            Require(line.size() > separator + 3 && line.size() <= 16384 && line[separator] == ' ' && line.ends_with(" \n"));
+            const auto token = line.substr(separator + 1, line.size() - separator - 3);
+            Require(token != "ERR" && ValidToken(token, true));
+            state.roster = ReadRoster(connection.UnescapeText(std::string(token).c_str()));
+            if (trained >= 0) {
+                auto& roster = *state.roster;
+                const auto it = std::ranges::find(roster.members, trained, &RosterMember::id);
+                if (it != roster.members.end() && it->mine && (it->linkLearned >= 0
+                    || std::ranges::any_of(it->pets, [](const auto& pet) { return pet.linkLearned >= 0; }))) {
+                    roster.selected = static_cast<int>(it - roster.members.begin());
+                    roster.trainingView = true;
+                }
+            }
+            return true;
+        } catch (const InvalidSnapshot&) {
+        } catch (const YAML::Exception&) {
+        } catch (const std::system_error&) {
+        }
+        world::AppendChatMessage_44B050(session, L"当前暂不可编队或队伍已变化，请刷新。", 4, 3);
+        return true;
+    }
+    if (header == "TcBond") {
+        // TcCap 59 与其余独立能力同批发送。合法单串只含一位槽号、竖线和 ASCII 档名，NR 转义后不变。
+        if (!ConnectedWorld(session) || !state.npcDialogueProbeSent || line.size() < separator + 6 ||
+            line[separator] != ' ' || !line.ends_with(" \n")) return true;
+        const auto token = line.substr(separator + 1, line.size() - separator - 3);
+        if (token[0] < '0' || token[0] > '4' || token[1] != '|') return true;
+        const auto relation = PetRelationName(token.substr(2));
+        if (!relation.empty()) ReceivePetBond(session, token[0] - '0', relation);
+        return true;
+    }
+    if (header == "TcReserve") {
+        if (!ConnectedWorld(session) || state.statusResistances.pendingReserveSlot < 0 ||
+            (line != "TcReserve OK \n" && line != "TcReserve ERR \n")) return true;
+        // 回执不含宠物身份，不能据此改变任何勾选。只采纳新一轮私有状态。
+        InvalidateStatusResistances(session);
+        if (line == "TcReserve ERR \n")
+            world::AppendChatMessage_44B050(session, L"战棋候补未能更新，正在重新读取宠物状态。", 4, 3);
+        (void)RequestStatusResistances(session);
         return true;
     }
     if(header=="TcRes") {
@@ -2667,7 +3121,22 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
                         InRange(Decimal<int>(row[1]),1,kBoardWidth-1)};
                 }
             }
+            std::array<int,5> petTraits{};
+            if(const auto entries=root["petTraits"]) {
+                Require(entries.IsSequence() && entries.size()==petTraits.size());
+                for(std::size_t slot=0;slot<petTraits.size();++slot) {
+                    petTraits[slot]=InRange(Decimal<int>(entries[slot]),0,(std::numeric_limits<int>::max)());
+                    Require(subjects[slot+1] || petTraits[slot]==0);
+                }
+            }
+            const auto petRelations=ReadPetRelations(root["petRelations"],subjects);
+            const auto petReserve=ReadPetReserve(root["petReserve"],subjects);
             resistances.profession=ReadProfessionGuide(root["profession"]);
+            resistances.petTraits=petTraits;
+            resistances.petRelations=petRelations;
+            resistances.petBondRefreshPending=false;
+            resistances.petReserve=petReserve;
+            resistances.pendingReserveSlot=-1;
             resistances.subjects=std::move(subjects);
             resistances.instantDeathKnown=instantDeathKnown;
             resistances.attributeDownKnown=attributeDownKnown;
@@ -2800,7 +3269,8 @@ bool AcknowledgeInputReady(session::ClientSession& presentation)
     return true;
 }
 
-bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, int tech, std::uint64_t key)
+bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, int tech, std::uint64_t key,
+    const std::vector<int>& linkMembers)
 {
     const auto control = ResolveControl(presentation);
     if (!control.commandSession || !control.synchronized
@@ -2814,12 +3284,27 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
 
     const bool dualForm = kind == Kind::Skill && tech == kDualFormTech;
     const bool option=key==86 && snapshot->traitChoices.empty() && PetTraitOption(active->petTrait,kind,tech);
-    const bool usesKey = kind == Kind::Item || kind == Kind::Pet || dualForm || option;
+    const bool firingCell = kind == Kind::Skill && snapshot->sixSeatRules && tech >= 400 && tech <= 414
+        && key > 0 && key <= kBoardCells && std::ranges::any_of(active->skills, [tech](const Skill& skill) {
+            return skill.tech == tech && skill.shotsMin > 0;
+        });
+    const bool craftStep = kind == Kind::Skill && snapshot->newCrafts && HasCraftStep(tech) && key && key <= kBoardCells;
+    const bool usesKey = kind == Kind::Item || kind == Kind::Pet || dualForm || option || firingCell || craftStep;
     if (!snapshot->traitChoices.empty() && (tech != 0 || key != 0
         || !ValidPetTraitChoice(*snapshot, *active, kind, target))) return false;
-    if (usesKey != (key != 0)) return false;
+    if ((kind != Kind::Link && !linkMembers.empty()) || usesKey != (key != 0)) return false;
     if (dualForm && (key > 2 || static_cast<int>(key) == active->dualForm)) return false;
     switch (kind) {
+    case Kind::Link: {
+        if (linkMembers.size() < 2 || linkMembers.size() > 4 || !SlotValid(target)
+            || tech < 0 || tech > kBoardCells || session.TacticalProtocol().capability < kSixSeatRulesCapability)
+            return false;
+        const auto evaluation = link::Check(*snapshot, linkMembers);
+        const auto* recipient = FindUnit(*snapshot, target);
+        if (!evaluation.Valid() || !evaluation.targets.test(target) || !recipient
+            || (tech && (!evaluation.common.test(tech - 1) || !Footprint(*recipient).test(tech - 1)))) return false;
+        break;
+    }
     case Kind::Defend:
         if (!snapshot->traitChoices.empty()) break;
         if (target != -1 || tech != 0 || !snapshot->preview ||
@@ -2853,12 +3338,13 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
             || (session.TacticalProtocol().capability < 30 && RequiresTacticalCapability30(tech))
             || (skill->command == kCopyCommand && (!CopyCharacter(*active) || active->copied))) return false;
         if (IsJobCraftTech(tech)) {
-            const int required = tech >= kSacredSwapTech ? kKnightCapability
+            const int required = IsNewCraft(tech) ? kSixSeatRulesCapability : tech >= kSacredSwapTech ? kKnightCapability
                 : IsFourthJobCraftTech(tech) ? kProfessionCraftCapability4
                 : IsThirdJobCraftTech(tech) ? kProfessionCraftCapability3
                 : IsSecondJobCraftTech(tech) ? kProfessionCraftCapability2 : kProfessionCraftCapability;
             if (session.TacticalProtocol().capability < required || !JobCraftEnabled(*snapshot, tech)
                 || !CopyCharacter(*active) || !skill->eligible || !snapshot->preview || active->cp < skill->cp) return false;
+            if (IsNewCraft(tech) && !ValidNewCraftChoice(*snapshot, *active, *skill, target, key)) return false;
             if (tech == kBloodOathTech && active->hp <= BloodOathCost(*active)) return false;
             const auto& predictions = snapshot->preview->skills;
             const auto prediction = std::ranges::find(predictions, tech, &Prediction::tech);
@@ -2911,9 +3397,9 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
     }
     case Kind::Pet: {
         if (!IsBattleCharacter(*active) || (active->mercenary && !snapshot->mercenaryActors) ||
-            !snapshot->pets || target != -1) return false;
-        const auto entry = std::ranges::find(*snapshot->pets, tech, &PetOption::slot);
-        if (entry == snapshot->pets->end() || entry->key != key) return false;
+            !snapshot->pets || (!snapshot->multiPet && target != -1)) return false;
+        const auto* entry = FindPetAction(*snapshot, target, tech);
+        if (!entry || entry->key != key) return false;
         break;
     }
     default: return false;
@@ -2927,6 +3413,12 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
     const auto binding = session.TacticalProtocol().bindingEpoch;
     auto packet = std::format("TcAct {}|{}|{}|{}|{}|{}", lease, sequence, actor, static_cast<int>(kind), target, tech);
     if (usesKey) packet += std::format("|{}", key);
+    if (kind == Kind::Link) {
+        for (std::size_t i = 1; i < linkMembers.size(); ++i) {
+            packet += (i == 1 ? "|" : ",");
+            packet += std::to_string(linkMembers[i]);
+        }
+    }
     packet += " \n";
     auto& connection = session.Connection();
     const auto id = connection.Id();
@@ -2950,6 +3442,17 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
         else battle.pendingSubmission.reset();
     }
     return queued;
+}
+
+void ToggleLinkConsent(session::ClientSession& session, int bit)
+{
+    const auto& battle = session.Tactical();
+    if ((bit != 1 && bit != 2) || !battle.latest || !battle.latest->linkEnabled || battle.ending
+        || !ConnectedWorld(session)) return;
+    const auto* owner = FindUnit(*battle.latest, battle.latest->owner);
+    if (!owner || owner->escaped || owner->mercenary || owner->linkLearned < 0) return;
+    static_cast<void>(SendCommand(session.Connection(),
+        std::format("TcSync {},L,{} \n", battle.latest->lease, owner->linkConsent ^ bit)));
 }
 
 void ToggleSwapConsent(session::ClientSession& session)
@@ -3017,6 +3520,102 @@ void InvalidateStatusResistances(session::ClientSession& session)
     resistances.dirty=true;
 }
 
+bool RequestRoster(session::ClientSession& session)
+{
+    auto& state = session.TacticalProtocol();
+    if (!state.rosterAvailable || !TacticalRoleReady(session) || session.Tactical().Active() ||
+        state.rosterLoading || state.rosterSaving) return false;
+    state.roster.reset();
+    state.rosterLoading = true;
+    state.rosterRequestedAt = platform::ReadTickCount64();
+    const auto binding = state.bindingEpoch;
+    if (SendCommand(session.Connection(), "TcRoster Q \n") == network::SendResult::Queued)
+        return binding == state.bindingEpoch;
+    if (binding == state.bindingEpoch) state.rosterLoading = false;
+    return false;
+}
+
+bool LearnLink(session::ClientSession& session, int memberId, int slot)
+{
+    auto& state = session.TacticalProtocol();
+    if (!state.rosterAvailable || !state.roster || !TacticalRoleReady(session) || session.Tactical().Active()
+        || state.rosterLoading || state.rosterSaving || state.roster->dirty || !state.roster->trainingView
+        || state.capability < kSixSeatRulesCapability || slot < -1 || slot > 4) return false;
+    const auto& members = state.roster->members;
+    const auto member = std::ranges::find(members, memberId, &RosterMember::id);
+    if (member == members.end() || !member->mine) return false;
+    int learned = member->linkLearned, rank = member->linkRank;
+    if (slot >= 0) {
+        const auto pet = std::ranges::find(member->pets, slot, &RosterPet::slot);
+        if (pet == member->pets.end()) return false;
+        learned = pet->linkLearned;
+        rank = pet->linkRank;
+    }
+    const int next = learned == 0 ? 2 : learned + 1;
+    if (learned < 0 || next > LinkRankLimit(rank)) return false;
+    const auto packet = std::format("TcRosterSet {}|L|{}|{}|{} \n", state.roster->token, memberId, slot, next);
+    state.trainingMember = memberId;
+    state.rosterSaving = true;
+    state.rosterRequestedAt = platform::ReadTickCount64();
+    const auto binding = state.bindingEpoch;
+    if (SendCommand(session.Connection(), packet) == network::SendResult::Queued)
+        return binding == state.bindingEpoch;
+    if (binding == state.bindingEpoch) {
+        state.rosterSaving = false;
+        state.trainingMember = -1;
+    }
+    return false;
+}
+
+bool SaveRoster(session::ClientSession& session)
+{
+    auto& state = session.TacticalProtocol();
+    if (!state.rosterAvailable || !state.roster || !TacticalRoleReady(session) || session.Tactical().Active() ||
+        state.rosterLoading || state.rosterSaving) return false;
+    std::string packet = std::format("TcRosterSet {}", state.roster->token);
+    int seats = 0;
+    for (const auto& member : state.roster->members) {
+        if (member.quota < 0 || member.quota > member.capacity || (!member.active && member.quota)) return false;
+        seats += member.active ? 1 + member.quota : 0;
+        std::string order;
+        if (member.mine) for (int rank = 1; rank <= 5; ++rank) {
+            const auto pet = std::ranges::find(member.pets, rank, &RosterPet::rank);
+            if (pet == member.pets.end()) break;
+            order.push_back(static_cast<char>('0' + pet->slot));
+        }
+        packet += std::format("|{},{},{},{}", member.id, member.active ? 1 : 0, member.quota, order.empty() ? "-" : order);
+    }
+    if (seats < 1 || seats > 6) return false;
+    packet += " \n";
+    state.rosterSaving = true;
+    state.rosterRequestedAt = platform::ReadTickCount64();
+    const auto binding = state.bindingEpoch;
+    if (SendCommand(session.Connection(), packet) == network::SendResult::Queued)
+        return binding == state.bindingEpoch;
+    if (binding == state.bindingEpoch) state.rosterSaving = false;
+    return false;
+}
+
+bool SetPetReserve(session::ClientSession& session, int slot, std::uint64_t key, bool selected)
+{
+    if (!TacticalRoleReady(session) || session.Tactical().Active() || slot < 0 || slot >= 5 || !key) return false;
+    auto& state = session.TacticalProtocol();
+    auto& stats = state.statusResistances;
+    const auto& option = stats.petReserve[static_cast<std::size_t>(slot)];
+    if (stats.pendingReserveSlot >= 0 || option.key != key || option.selected == selected) return false;
+    // 先作废旧查询再发出变更。只重查状态，不补发可能已经成功的指令。
+    const auto packet = std::format("TcReserve {} {} {} \n", slot, key, selected ? 1 : 0);
+    auto& connection = session.Connection();
+    const auto id = connection.Id();
+    const auto binding = state.bindingEpoch;
+    stats.pendingReserveSlot = slot;
+    InvalidateStatusResistances(session);
+    const bool queued = SendCommand(connection, packet) == network::SendResult::Queued;
+    if (connection.Id() != id || state.bindingEpoch != binding) return false;
+    if (!queued) stats.pendingReserveSlot = -1;
+    return queued;
+}
+
 bool RequestStatusResistances(session::ClientSession& session)
 {
     auto& state=session.TacticalProtocol();
@@ -3064,7 +3663,7 @@ void UpdateProtocol(session::ClientSession& session)
     const auto id = connection.Id();
     const auto binding = state.bindingEpoch;
     // 本项目服务端只要求先绑定版本 1，随后取已支持版本的最大值。保持 FIFO，
-    // 保留 51 的声明，旧服会忽略新增的 52。
+    // 先保留旧端全部声明和独立探测的顺序，再通告六席规则版本。
     for (const int version : {1, kProfessionCraftCapability4, kMercenaryCapability, kKnightCapability}) {
         if (state.capability >= version) continue;
         if (!ReadyWorld(session) ||
@@ -3079,12 +3678,25 @@ void UpdateProtocol(session::ClientSession& session)
             || SendCommand(connection, "TcCap 56 \n") != network::SendResult::Queued
             || SendCommand(connection, "TcCap 57 \n") != network::SendResult::Queued
             || SendCommand(connection, "TcCap 58 \n") != network::SendResult::Queued
+            || SendCommand(connection, "TcCap 59 \n") != network::SendResult::Queued
+            || SendCommand(connection, "TcCap 60 \n") != network::SendResult::Queued
             || SendCommand(connection, "TcCap 54 \n") != network::SendResult::Queued
             || connection.Id() != id || state.bindingEpoch != binding) return;
         state.npcDialogueProbeSent = true;
     }
+    if (state.capability < kSixSeatRulesCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSixSeatRulesCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSixSeatRulesCapability;
+    }
+    if ((state.rosterLoading || state.rosterSaving) && platform::ReadTickCount64() - state.rosterRequestedAt > 8000) {
+        state.rosterLoading = state.rosterSaving = false;
+        state.trainingMember = -1;
+        state.roster.reset(); // 结果未知时只允许重新读取，绝不自动重发变更。
+        world::AppendChatMessage_44B050(session, L"编队请求超时，请刷新后核对。", 4, 3);
+    }
     const auto& stats = state.statusResistances;
-    if (!session.Tactical().Active() && (!stats.request || stats.dirty || stats.pending))
+    if ((!session.Tactical().Active() || stats.petBondRefreshPending) && (!stats.request || stats.dirty || stats.pending))
         (void)RequestStatusResistances(session);
     if (connection.Id() != id || state.bindingEpoch != binding) return;
     if (ReadyWorld(session) && !state.arcane.initialSyncSent && arcane::Request(session, false))
@@ -3100,8 +3712,12 @@ void ResetProtocol(session::ClientSession& session) noexcept
     if (state.capability != 0 || battle.latest || battle.ending) {
         binding = binding == std::numeric_limits<std::uint64_t>::max() ? 1 : binding + 1;
     }
+    // 同连接换角也不重用上一角色的请求号，迟到的私有属性不能配上新角色的首个请求。
+    const auto lastRequest = state.statusResistances.request;
     state = {};
     state.bindingEpoch = binding;
+    state.statusResistances.request = lastRequest;
+    state.statusResistances.dirty = lastRequest != 0;
     battle.latest.reset();
     battle.inputReady.reset();
     battle.pendingBagPage.reset();

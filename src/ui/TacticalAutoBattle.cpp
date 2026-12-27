@@ -1,4 +1,5 @@
 #include "cg/tactical/TacticalAutoBattle.hpp"
+#include "cg/tactical/PetTraits.hpp"
 
 #include "cg/platform/KeyState.hpp"
 #include "cg/platform/LegacyMouse.hpp"
@@ -26,6 +27,7 @@ namespace {
 using Client = session::ClientSession;
 using Path = std::filesystem::path;
 constexpr int kDelay = 600;
+constexpr int kAutoChase = 9; // 0～8 是玩家指定的格数，自动只受合法路径限制。
 constexpr int kWidth = 366, kHeight = 372;
 constexpr ControlBounds kTab{92, 52, 172, 72};
 constexpr ControlBounds kStop{173, 52, 268, 72};
@@ -33,7 +35,7 @@ constexpr const wchar_t* kStyles[]{L"节约练级",L"近战接敌",L"远程压�
 constexpr const wchar_t* kTargets[]{L"最近",L"集火",L"残血"};
 struct Rule {
     bool enabled = true, defend = false;
-    int style = 0, target = 1, mp = 20, chase = 3, hits = 3, heal = 45;
+    int style = 0, target = 1, mp = 20, chase = kAutoChase, hits = 3, heal = 45;
     int tech = -1, slot = -1, sub = -1;
 };
 struct Protection {
@@ -85,7 +87,7 @@ Profile Load(const Path& path)
         if (!(in >> key >> r.enabled >> r.defend >> r.style >> r.target >> r.mp >> r.chase
             >> r.hits >> r.heal >> r.tech >> r.slot >> r.sub) || key.size()>1024
             || r.style<0 || r.style>4 || r.target<0 || r.target>2 || r.mp<0 || r.mp>80
-            || r.chase<0 || r.chase>8 || r.hits<1 || r.hits>10 || r.heal<10 || r.heal>95
+            || r.chase<0 || r.chase>kAutoChase || r.hits<1 || r.hits>10 || r.heal<10 || r.heal>95
             || !p.rules.emplace(key,r).second) return {.valid=false};
     }
     if (in >> tag) return {.valid=false};
@@ -133,7 +135,7 @@ struct Entry {
     Rule* rule;
     const Unit* unit;
 };
-std::string UnitKey(const Snapshot& state,const Unit& actor)
+std::string LegacyUnitKey(const Snapshot& state,const Unit& actor)
 {
     if (actor.id==actor.owner) return "hero";
     std::string key = actor.mercenary ? "hire" : actor.master>=0 ? "companion" : "pet";
@@ -148,6 +150,15 @@ std::string UnitKey(const Snapshot& state,const Unit& actor)
     }
     append(actor);
     return key;
+}
+
+std::string UnitKey(const Snapshot& state,const Unit& actor)
+{
+    if (state.multiPet && !actor.enemy && !IsBattleCharacter(actor)) {
+        // 缺少可靠标识时仅手动操作，避免按名字或临时战位命中另一只宠物。
+        return actor.petTag.empty() ? std::string{} : "pet_id_" + actor.petTag;
+    }
+    return LegacyUnitKey(state, actor);
 }
 std::vector<Member> Members(Client& display, const ControlContext& context)
 {
@@ -168,7 +179,7 @@ std::vector<Member> Members(Client& display, const ControlContext& context)
     std::ranges::sort(list,{},[](const Member& m){return m.id.sessionId;});
     return list;
 }
-std::vector<Entry> Roster(const std::vector<Member>& members)
+std::vector<Entry> BuildAutoBattleRoster(const std::vector<Member>& members)
 {
     std::vector<Entry> rows;
     for (const auto& m:members) {
@@ -181,9 +192,22 @@ std::vector<Entry> Roster(const std::vector<Member>& members)
             const auto key=UnitKey(s,unit);
             if (key.empty()) continue;
             auto [it,fresh]=config.rules.try_emplace(key);
-            if (fresh) it->second.enabled=!unit.mercenary && unit.master<0;
+            if (fresh) {
+                it->second.enabled=!unit.mercenary && unit.master<0;
+                if (s.multiPet && unit.petSlot >= 0) {
+                    // 旧配置首次按原宠名与图号迁入。后续只按私有身份读取，改名、换槽不会换策略。
+                    const auto legacy = config.rules.find(LegacyUnitKey(s, unit));
+                    if (legacy != config.rules.end() && legacy != it) it->second = legacy->second;
+                }
+            }
             const auto label=unit.id==s.owner ? L"人物" : unit.mercenary ? L"佣兵" : unit.master>=0 ? L"佣宠" : L"宠物";
-            rows.push_back({s.owner,unit.id,key,std::wstring(label)+L"·"+unit.name,&it->second,&unit});
+            auto title = std::wstring(label);
+            if (s.multiPet && unit.petSlot >= 0) {
+                if (const auto* master = FindUnit(s, PetMaster(unit)); master && master->mercenary)
+                    title = master->name + L"·" + title;
+                title += std::to_wstring(unit.petSlot + 1);
+            }
+            rows.push_back({s.owner,unit.id,key,title+L"·"+unit.name,&it->second,&unit});
         }
     }
     return rows;
@@ -327,12 +351,55 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
     };
     std::optional<Plan> best;
     std::array<int,7> score{};
+    const auto nearest=[&](int cell) {
+        int d=kBoardCells;
+        for (const auto& u:state.units) if (u.enemy && EligibleRecipient(u,false))
+            d=std::min(d,FootprintDistance(cell,actor.size,u.cell,u.size));
+        return d;
+    };
+    if (!state.traitChoices.empty()) {
+        if (rescue) return std::nullopt;
+        const auto kind=PetTraitCommand(actor.petTrait);
+        const auto* owner=FindUnit(state,actor.owner);
+        VisitActionTargets(display,{kind},[&](int target,const Highlight& h) {
+            if (!ValidPetTraitChoice(state,actor,kind,target)) return;
+            std::array<int,7> rank{};
+            std::wstring reason;
+            if (kind==Kind::Attack) {
+                const auto* enemy=FindUnit(state,target);
+                if (!enemy || !enemy->enemy || !EligibleRecipient(*enemy,false)) return;
+                rank={rule.target==1 && target==run.focus,rule.target==2 ? -Percent(*enemy) : 0,
+                    -FootprintDistance(actor.cell,actor.size,enemy->cell,enemy->size),-target};
+                reason=actor.name+L"·追加攻击 → "+enemy->name;
+            } else {
+                if (!safe(target)) return;
+                const bool shield=actor.petTrait==241 && owner &&
+                    FootprintDistance(target,actor.size,owner->cell,owner->size)==1;
+                rank={shield,-Congestion(state,actor,target),actor.melee ? -nearest(target) : nearest(target),-target};
+                reason=std::format(L"{}·追加移动 → 格({},{})",actor.name,target%kBoardWidth,target/kBoardWidth);
+            }
+            if (best && rank<=score) return;
+            score=rank;
+            best=Plan{{kind},target,std::move(reason),h.path,h.affected};
+        });
+        if (!best && ActionAvailable(display,{Kind::Defend}))
+            best=Plan{{Kind::Defend},-1,actor.name+L"·放弃本次追加行动"};
+        return best;
+    }
+    const int limit=rule.chase==kAutoChase ? kBoardCells-1 : rule.chase;
     const auto tryAction=[&](const Skill* skill) {
         const bool heal=skill && rule.style==4, area=skill && rule.style==3;
         const ActionChoice choice=skill ? ActionChoice{Kind::Skill,skill->tech} : ActionChoice{Kind::Attack};
         VisitActionTargets(display,choice,[&](int target,const Highlight& h) {
-            const int steps=Steps(h,actor,h.originCell);
-            if (steps>rule.chase || !safe(h.originCell)) return;
+            int origin=h.originCell,steps=Steps(h,actor,origin);
+            if (!skill && state.traitPaths && !state.traitAttackSteps.empty()) {
+                const auto it=std::ranges::find(state.traitAttacks,target);
+                if (it==state.traitAttacks.end()) return;
+                const auto i=static_cast<std::size_t>(it-state.traitAttacks.begin());
+                steps=state.traitAttackSteps[i];
+                origin=state.traitAttackOrigins[i];
+            }
+            if (steps>limit || !safe(origin)) return;
             int count=0, hp=101, focus=0, distance=kBoardCells;
             bool self=false;
             for (const auto& u:state.units) {
@@ -351,7 +418,7 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
                 heal ? -hp : area ? count : rule.style==2 ? -steps : 0,
                 heal ? count : rule.target==1 ? focus : 0,
                 !heal && rule.target==2 ? -hp : 0,
-                -steps, -Congestion(state,actor,h.originCell), -distance, -target};
+                -steps, -Congestion(state,actor,origin), -distance, -target};
             if (best && rank<=score) return;
             score=rank;
             const auto* unit=h.ground ? nullptr : FindUnit(state,target);
@@ -371,21 +438,26 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
     if (best) return best;
     // 节约练级的近战也要能接近原地不动的敌人。仍以能直接出手的动作优先。
     const bool approach=rule.style==1 || (rule.style==0 && actor.melee);
-    if (!rule.defend && approach && rule.chase && !state.traitPaths) {
-        const auto nearest=[&](int cell) {
-            int d=kBoardCells;
-            for (const auto& u:state.units) if (u.enemy && EligibleRecipient(u,false))
-                d=std::min(d,FootprintDistance(cell,actor.size,u.cell,u.size));
-            return d;
-        };
+    if (!rule.defend && approach && rule.chase) {
         const int before=nearest(actor.cell);
         VisitActionTargets(display,{Kind::Move},[&](int cell,const Highlight& h) {
-            const int steps=Steps(h,actor,cell),distance=nearest(cell);
-            if (steps>rule.chase || !safe(cell) || distance>=before) return;
+            int steps=Steps(h,actor,cell);
+            if (state.traitPaths) {
+                const auto it=std::ranges::find(state.traitMoves,cell);
+                if (it==state.traitMoves.end()) return;
+                // 旧服只有可选落点，无法核对手动步数上限。
+                if (state.traitMoveSteps.empty()) {
+                    if (rule.chase!=kAutoChase) return;
+                    steps=-1;
+                } else steps=state.traitMoveSteps[static_cast<std::size_t>(it-state.traitMoves.begin())];
+            }
+            const int distance=nearest(cell);
+            if (steps>limit || !safe(cell) || distance>=before) return;
             const std::array<int,7> rank{-distance,-Congestion(state,actor,cell),-steps,-cell};
             if (best && rank<=score) return;
             score=rank;
-            best=Plan{{Kind::Move},cell,std::format(L"{}·接敌 {} 步，本次只移动",actor.name,steps),h.path,h.affected};
+            best=Plan{{Kind::Move},cell,steps<0 ? actor.name+L"·接敌，本次只移动" :
+                std::format(L"{}·接敌 {} 步，本次只移动",actor.name,steps),h.path,h.affected};
         });
     }
     if (!best && ActionAvailable(display,{Kind::Defend}))
@@ -420,7 +492,7 @@ bool MatchNext(const std::vector<Member>& members)
             || old.bindingEpoch!=now.bindingEpoch || old.serverInstance!=now.serverInstance
             || members[i].path!=run.members[i].path || old.lease==now.lease) return false;
     }
-    return FormationOf(Roster(members))==run.formation;
+    return FormationOf(BuildAutoBattleRoster(members))==run.formation;
 }
 void Bind(Client& page,const ControlIdentity& id,const ControlContext& control)
 {
@@ -576,9 +648,12 @@ void UpdateAutoBattle(Client& page,bool typing)
     if (std::ranges::count_if(state.units,[&](const Unit& u){
             return !u.enemy && !u.escaped && u.owner==identity->owner && UnitKey(state,u)==key;
         })!=1) {Pause(L"行动单位无法唯一识别");return;}
-    if (controls.skills || controls.optionMenu || controls.selection || !state.traitChoices.empty()
+    // 天性触发时控件会主动进入选格/选敌，这不是手动接管。
+    const bool extraSelection=!state.traitChoices.empty() && controls.selection
+        && controls.selection->kind==PetTraitCommand(unit->petTrait);
+    if (controls.skills || controls.optionMenu || (controls.selection && !extraSelection)
         || controls.menuKeyboardFocus || controls.gamepadQuickAim) {
-        Pause(L"手动选招或特殊追加行动");return;
+        Pause(L"手动选招");return;
     }
     if ((page.UiFrame().mouse.state && (platform::ReadSessionMouseEdgeButtons(page)&(platform::LegacyMouseEdge_LDown|platform::LegacyMouseEdge_RDown)))
         || (platform::ReadSessionKeyState(page,VK_RETURN)&4u)
@@ -746,7 +821,8 @@ Hit Panel(Client& page,Profile& p,const std::vector<Member>& members,const std::
     const auto number=[&](int l,int t,const wchar_t* title,int value,Button b,const wchar_t* suffix) {
         if (draw) {
             Text(x+l,y+t+3,56,title,4);
-            Text(x+l+78,y+t+3,43,std::format(L"{}{}",value,suffix));
+            Text(x+l+78,y+t+3,43,b==Button::Chase && value==kAutoChase ?
+                std::wstring(L"自动") : std::format(L"{}{}",value,suffix));
         }
         button(l+51,t,22,L"−",b,-1);
         button(l+119,t,22,L"+",b,1);
@@ -950,7 +1026,7 @@ void Click(Client& page,Profile& profile,const std::vector<Member>& members,cons
     case Button::Focus:r.target=Cycle(r.target,1,0,2);break;
     case Button::Fallback:r.defend=!r.defend;break;
     case Button::MP:r.mp=Cycle(r.mp,hit.value,0,80,5);break;
-    case Button::Chase:r.chase=Cycle(r.chase,hit.value,0,8);break;
+    case Button::Chase:r.chase=Cycle(r.chase,hit.value,0,kAutoChase);break;
     case Button::Limit:
         if (r.style==3) r.hits=Cycle(r.hits,hit.value,1,10);
         if (r.style==4) r.heal=Cycle(r.heal,hit.value,10,95,5);
@@ -1005,7 +1081,7 @@ bool AutoBattlePointer(Client& page,bool blocked)
     auto& p=Config(Settings(page));
     if (!PanelRect(p).Contains(x,y)) return false;
     const auto members=Members(page,context);
-    const auto rows=Roster(members);
+    const auto rows=BuildAutoBattleRoster(members);
     const Hit hit=Panel(page,p,members,rows,x,y,false,true);
     if (hit.button==Button::Drag) {
         run.dx=x-p.x;run.dy=y-p.y;run.dragging=true;
@@ -1032,7 +1108,7 @@ void DrawAutoBattle(Client& page)
     }
     const auto* mouse=page.UiFrame().mouse.state.get();
     const auto members=Members(page,context);
-    const auto rows=Roster(members);
+    const auto rows=BuildAutoBattleRoster(members);
     const bool held=mouse && (platform::ReadSessionMouseHeldButtons(page)&platform::LegacyMouseButton_Left)!=0;
     Panel(page,Config(Settings(page)),members,rows,mouse?mouse->mouseX.Peek():-1,mouse?mouse->mouseY.Peek():-1,true,held);
 }

@@ -9625,6 +9625,11 @@ static void InvalidateCarriedPetStats(cg::network::CgConnection& connection, int
         stats.subjects[slot].reset();
         stats.attributes[slot].reset();
         stats.distances[slot].reset();
+        stats.petTraits[static_cast<std::size_t>(index)] = 0;
+        stats.petNameConfirmed[static_cast<std::size_t>(index)] = false;
+        stats.petRelations[static_cast<std::size_t>(index)] = {};
+        stats.petReserve[static_cast<std::size_t>(index)] = {};
+        if (stats.pendingReserveSlot == index) stats.pendingReserveSlot = -1;
         stats.instantDeathKnown[slot] = false;
         stats.attributeDownKnown[slot] = false;
     }
@@ -9641,6 +9646,17 @@ void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, co
         network::ParseDelimitedBase62_52D0D0(payload, '|', 1));
     PetRuntimeRecord& record = (*connection.Owner().WorldScene().petRecords)[index];
     if (flags == 0 || (flags & 1u) || !record.used) InvalidateCarriedPetStats(connection, index, true);
+    else if (flags & (2u | 0x8000u | 0x400000u | 0x800000u | 0x1000000u)) {
+        // 图号、忠诚、名字与收纳状态的变化可能先于私有状态刷新到达。
+        auto& session = connection.Owner();
+        auto& stats = session.TacticalProtocol().statusResistances;
+        if (flags & (2u | 0x400000u | 0x800000u))
+            stats.petNameConfirmed[static_cast<std::size_t>(index)] = false;
+        if (flags & (2u | 0x8000u | 0x400000u | 0x800000u))
+            stats.petRelations[static_cast<std::size_t>(index)] = {};
+        stats.petReserve[static_cast<std::size_t>(index)] = {};
+        tactical::InvalidateStatusResistances(session);
+    }
     std::int32_t field = 2;
     if (flags == 0) {
         record.ClearRaw();
@@ -9689,12 +9705,14 @@ void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, co
                 network::ParseDelimitedInteger_52CFA0(payload, '|', field));
             ++field;
         }
+        bool primaryNameRead = false;
         if ((flags & 0x400001u) != 0) {
             char name[256];
             network::ExtractDelimitedField_52CED0(payload, '|', field, 255, name);
             input::UnescapeLegacyTextAndNotify_52D2F0(name);
             if (std::strlen(name) <= 16) {
                 record.name6AC = cg::text::FromGbkWide(name);
+                primaryNameRead = true;
             }
             ++field;
         }
@@ -9704,6 +9722,9 @@ void HandlePetPrimaryStatsReply_50A6B0(cg::network::CgConnection& connection, co
             input::UnescapeLegacyTextAndNotify_52D2F0(name);
             if (std::strlen(name) <= 16) {
                 record.name6BD = cg::text::FromGbkWide(name);
+                // 结算先同步原槽主属性，再私发关系变档。只认本次完整包实际读到的名字。
+                if (connection.TacticalEndpoint() && (flags & 1u) && primaryNameRead)
+                    connection.Owner().TacticalProtocol().statusResistances.petNameConfirmed[index] = true;
             }
             ++field;
         }
@@ -10195,16 +10216,24 @@ void HandleBattleResultsReply_50D500(cg::network::CgConnection& connection, cons
     if (connection.Owner().WorldScene().gameplayRepliesSuppressed != 0) {
         return;
     }
-    session.WorldScene().battleResult.pendingMode = 1;
+    if (!payload) return;
+    auto& result = session.WorldScene().battleResult;
+    result.pendingMode = 1;
+    result.multiPet = std::string_view(payload).starts_with("M6,");
+    result.records.fill(BattleResultRecord{0xFFFFu, 0, 0});
     char row[2048];
     char entry[2048];
     char name[2048];
-    std::int32_t field = 1;
-    for (BattleResultRecord& record : session.WorldScene().battleResult.records) {
+    std::int32_t field = result.multiPet ? 2 : 1;
+    const int count = result.multiPet ? 6 : 4;
+    for (int index = 0; index < count; ++index) {
+        auto& record = result.records[index];
         network::ExtractDelimitedField_52CED0(payload, ',', field, 2047, row);
         ++field;
-        record.value00 = static_cast<std::uint16_t>(
-            network::ParseDelimitedInteger_52CFA0(row, '|', 1));
+        if (!row[0]) continue;
+        const int subject = network::ParseDelimitedInteger_52CFA0(row, '|', 1);
+        if (subject != -2 && (subject < 0 || subject >= 5)) continue;
+        record.value00 = static_cast<std::uint16_t>(subject);
         record.value02 = static_cast<std::uint16_t>(
             network::ParseDelimitedInteger_52CFA0(row, '|', 2));
         record.value04 = network::ParseDelimitedBase62_52D0D0(row, '|', 3);

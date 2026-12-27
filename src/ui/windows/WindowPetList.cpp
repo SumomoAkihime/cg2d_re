@@ -1,6 +1,16 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../NativeMenuSkin.hpp"
+#include "../ArcaneButtonSkin.hpp"
+#include "../TacticalPetVisual.hpp"
+#include "../../world/WorldMapState.hpp"
+#include "../WindowComponentHost.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
+#include "cg/render/GraphicPendingQueue.hpp"
+
+#include <algorithm>
+#include <format>
 #include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/NameColors.hpp"
@@ -272,6 +282,8 @@ enum class WindowPetListElementId : ElementId {
 };
 
 namespace detail {
+
+#include "WindowTacticalRoster.inc"
 
 // 回调与内部函数前置声明。
 
@@ -590,7 +602,7 @@ static WindowElementPrototype gWindowElements563500[259] { // 原全局：0x0056
 };
 
 // 原型：窗口15；原全局：0x0054E540。
-WindowPrototype gWindowPrototypePetList {0, 4, 3, 85, 323, 281, 0x80010101u, 259, gWindowElements563500, &WindowPetList_Update, &WindowRuntime_DrawDefault, &WindowRuntime_ReleaseDefault}; // 15: 54E540
+WindowPrototype gWindowPrototypePetList {0, 4, 3, 85, 323, 281, 0x80010101u, 259, gWindowElements563500, &WindowPetList_Update, &rosterWindow::DrawPetList, &WindowRuntime_ReleaseDefault}; // 15: 54E540
 
 // 窗口函数实现。
 
@@ -798,6 +810,7 @@ static std::int32_t WindowPetList_HandleButtons(WindowInstance& callbackWindow, 
         const std::int16_t target = petIndex(row);
         if (count >= 3 && states[target] != 2) {
             const std::int32_t firstReady = business.valuesCC4CE8[2];
+            if (firstReady < 0 || firstReady >= 5) return consumed;
             states[firstReady] &= ~1;
         }
         states[target] = 1;
@@ -882,8 +895,10 @@ static void WindowPetList_RefreshStates(session::ClientSession& session)
             business.valuesCC4CE8[0] = slot;
         } else if (state == 1) {
             const std::int32_t count = business.countCC4CFC;
-            business.valuesCC4CE8[count + 2] = slot;
-            business.countCC4CFC = business.countCC4CFC + 1;
+            // 前两格为出战与跟随。异常状态也不得写出原生的三个待命索引。
+            if (count + 2 < static_cast<int>(business.valuesCC4CE8.size()))
+                business.valuesCC4CE8[count + 2] = slot;
+            business.countCC4CFC = count + 1;
         }
         if (pet.follow6D4 != 0) {
             business.valuesCC4CE8[1] = slot;
@@ -1071,6 +1086,7 @@ static std::int32_t WindowPetList_Update(WindowInstance& callbackWindow, const s
         business.valuesD2EAA0[2] = -1;
     }
     WindowPetList_Refresh(&callbackWindow);
+    rosterWindow::UpdateEntry(callbackWindow);
     return 1;
 }
 

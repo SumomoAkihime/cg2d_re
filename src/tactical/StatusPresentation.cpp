@@ -24,6 +24,8 @@ struct StatusCatalog {
 
 int IconIdentity(int kind, int value)
 {
+    // 图集 24～29 已是旧属性减益；新状态沿用文字回退，不借用错误图标。
+    if (kind >= 24) return -1;
     return kind >= 3 && kind <= 8 && value < 0 ? 24 + kind - 3 : kind;
 }
 
@@ -97,10 +99,11 @@ int Priority(const StatusEffect& effect)
 
 std::wstring_view StatusName(const StatusEffect& effect)
 {
-    constexpr std::array<std::wstring_view, 24> names{
+    constexpr std::array<std::wstring_view, 26> names{
         L"冻结", L"封技", L"气绝", L"攻击", L"防御", L"魔防", L"回避", L"速度", L"移动",
         L"全伤护盾", L"魔法屏障", L"封魔", L"中毒", L"昏睡", L"石化", L"酒醉", L"混乱", L"遗忘",
-        L"防御提高", L"防御降低", L"攻击提高", L"攻击降低", L"敏捷提高", L"敏捷降低"};
+        L"防御提高", L"防御降低", L"攻击提高", L"攻击降低", L"敏捷提高", L"敏捷降低",
+        L"命中", L"抗睡"};
     if (effect.kind < 0 || effect.kind >= static_cast<int>(names.size())) return L"未知状态";
     return names[static_cast<std::size_t>(effect.kind)];
 }
@@ -112,7 +115,7 @@ std::wstring StatusDescription(const StatusEffect& effect)
         result += L" ";
         if (effect.value > 0) result += L"+";
         result += std::to_wstring(effect.value);
-        if (effect.kind == 6) result += L" 点";
+        if (effect.kind == 6 || effect.kind == 24 || effect.kind == 25) result += L" 点";
         else if (effect.kind == 8) result += L" 格";
         else result += L"%";
     }

@@ -1585,6 +1585,46 @@ void PrepareConcentration(ViewPlayback& play, const Unit* actor, const Action& a
     play.duration = std::max({play.duration, play.travel + Duration(cast), play.impact + kMagicHitHold});
 }
 
+void PrepareLinkAttack(ViewPlayback& play, const Snapshot& before, const Action& action)
+{
+    // 每人只起手一次。副目标共享本段到达帧，受击数字由已有 ResultTime 汇总。
+    play.pose = CharacterAnimation_Stand;
+    play.focusContacts = true;
+    play.targetCell = action.cell;
+    int cursor = play.travel;
+    std::array<int, kBattleSlots> strikes;
+    strikes.fill(-1);
+    for (const auto& contact : action.contacts) {
+        const auto* source = FindUnit(before, contact.source);
+        const int cell = UnitCell(before, ContactTarget(contact));
+        if (!source || !BoardCell(source->cell) || !BoardCell(cell)) continue;
+        const bool first = contact.counter || strikes[source->id] < 0;
+        const int aim = contact.counter ? cell : action.cell;
+        const int dir = Direction(source->cell, aim, play.direction);
+        const auto* anime = Animation(source->graphic, dir, CharacterAnimation_Attack, false);
+        const int length = std::max(250, Duration(anime));
+        const int mark = AnimationMark(anime);
+        const int windup = mark < 0 ? length / 2 : mark;
+        const int start = first ? cursor : strikes[source->id];
+        const int impact = std::max(first ? start + windup : start, GuardReady(contact, start));
+        if (first && !contact.counter) strikes[source->id] = impact;
+        ViewContact visual{contact.unit, cell, dir, CharacterAnimation_Attack, start, impact, impact,
+            first ? start + length : impact, first ? MarkSound(anime, mark) : 0, contact.hit};
+        visual.attackPose = first;
+        visual.barrierBlocked = contact.barrierBlocked;
+        const int finish = AddContact(play, before, contact, visual, false);
+        if (first) {
+            AddEffect(play, 110153, source->id, source->cell, start, true);
+            if (contact.source == action.unit && !contact.counter) play.direction = dir;
+        }
+        if (contact.hit && contact.reaction == Reaction::None)
+            AddEffect(play, HitGraphic(-1, 1), contact.unit, cell, impact, true);
+        play.impact = std::max(play.impact, finish);
+        cursor = std::max({cursor, visual.end, finish + 70, ContactSettled(play, finish)});
+    }
+    play.duration = std::max({play.duration, cursor, play.impact + kHitHold});
+}
+
 void PreparePhysicalProjectiles(ViewPlayback& play, const Snapshot& before, const Unit* actor, const Action& action)
 {
     play.pose = CharacterAnimation_Attack;
@@ -2125,6 +2165,16 @@ int ResultTime(const ViewPlayback& play, int unitId)
     return result >= 0 ? result : play.impact;
 }
 
+// 普通连击按行动合计，职业战技按段显示。都只在正生命降到零时补一次溢出伤害。
+int DisplayHpChange(const Action& action, int unit, int before, int after)
+{
+    if (before > 0 && after == 0 && unit >= 0 && unit < kBattleSlots) {
+        const int extra = std::min(action.overkill[unit], (std::numeric_limits<int>::max)() - before);
+        return -before - extra;
+    }
+    return after - before;
+}
+
 int ActionHp(const ViewPlayback& play, const Unit& result)
 {
     const auto& action = *play.after.action;
@@ -2134,7 +2184,7 @@ int ActionHp(const ViewPlayback& play, const Unit& result)
 const CpRecovery* CpRecoveryFor(const Action& action, int unit)
 {
     const auto recovery = std::ranges::find(action.cpRecoveries, unit, &CpRecovery::unit);
-    return recovery == action.cpRecoveries.end() ? nullptr : &*recovery;
+    return recovery == action.cpRecoveries.end() || recovery->after <= recovery->before ? nullptr : &*recovery;
 }
 
 int FirstHitTime(const ViewPlayback& play, int unitId)
@@ -2638,7 +2688,8 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
     if (!BoardCell(play.endCell)) return;
     const bool volley = action.tech == kArrowRainTech;
     const bool piercing = action.tech == kPiercingFistTech;
-    const bool ground = volley || action.tech == kShadowBindTech || piercing;
+    const bool ground = volley || action.tech == kShadowBindTech || piercing
+        || (IsNewCraft(action.tech) && BoardCell(action.cell));
     if (ground && BoardCell(action.cell)) play.targetCell = action.cell;
     if (IsSelfCenteredCraft(action.tech)) play.targetCell = play.endCell;
     if (action.tech == kSacredSwapTech) play.targetCell = UnitCell(before,action.target);
@@ -2725,6 +2776,16 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
             end = std::max(at, start + length);
             sound = MarkSound(anime, mark);
             if (unit) AddEffect(play, 110153, c.source, source, at, true);
+        } else if (action.tech == 97102) {
+            // 破阵冲锋沿实际走过的路线逐格命中。侧推失败时，末次接触位于停止格前方。
+            const auto cross = std::ranges::find(play.path, BoardCell(intended) ? intended : cell);
+            const int step = static_cast<int>(cross - play.path.begin());
+            start = std::max(0, (step - 1) * kWalkStepTime);
+            at = end = std::max(start + kWalkStepTime / 2, GuardReady(c, start));
+            if (c.hit && !c.barrierBlocked && c.reaction == Reaction::None) {
+                AddEffect(play, 110153, c.unit, cell, at, true);
+                play.sounds.push_back({133, cell, at});
+            }
         } else if (second) {
             // 隔山劲两名敌人的 craftStep 都为 1；按服务端直接接触顺序落点，反击不占序号。
             at = track.secondContact = std::max(track.start + recipe.secondImpact, GuardReady(c, settled));
@@ -2737,7 +2798,8 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
         if (!c.counter) visual.hitSound = 0;
         const auto first = play.contacts.size();
         // 多个反射体相距不等，返伤仍须按同一受体的服务端生命顺序显示。
-        const bool magic = !c.counter && (action.tech == kNeutralOrbTech || action.tech == kResonanceTech);
+        const bool magic = !c.counter && (action.tech == kNeutralOrbTech || action.tech == kResonanceTech
+            || NewCraftMagic(action.tech));
         const int impact = AddContact(play, before, c, visual, magic,
             intended, lastAt[c.unit] - 160);
         lastAt[c.unit] = impact;
@@ -2748,7 +2810,7 @@ void PrepareJobCraft(ViewPlayback& play, const Snapshot& before, const Action& a
         if (const auto* prior = FindUnit(before, c.unit); prior && c.hpAfter >= 0) {
             const int hp = previousHp[c.unit] < 0 ? prior->hp : previousHp[c.unit];
             // 反射去程只有保护动画，末个接触才是实际的生命变化。
-            track.impacts.push_back({play.contacts.size() - 1, c.hpAfter, c.hpAfter - hp});
+            track.impacts.push_back({play.contacts.size() - 1, c.hpAfter, DisplayHpChange(action, c.unit, hp, c.hpAfter)});
             previousHp[c.unit] = c.hpAfter;
         }
         if (c.counter) continue;
@@ -2862,9 +2924,16 @@ ViewPlayback StartPlayback(const Snapshot& before, Snapshot next)
         play.endCell = play.path.back();
         play.travel = (static_cast<int>(play.path.size()) - 1) * kWalkStepTime;
     }
+    const bool afterStrike = HasCraftStep(action.tech) && play.path.size() > 1;
+    if (afterStrike) {
+        play.endCell = play.startCell;
+        play.travel = 0;
+    }
     play.targetCell = TargetCell(before, action);
     const int natural = actor ? StandingDirection(before, *actor) : YobiDirection_Down;
     play.direction = Direction(play.endCell, play.targetCell, natural);
+    if (IsNewCraft(action.tech) && NewCraft(action.tech).landing)
+        play.direction = Direction(play.startCell, play.endCell, natural);
     if (action.direction >= 0 && action.direction <= 8 && action.direction != 4
         && (action.area.shape == Shape::Line || action.area.shape == Shape::Fan || action.command == kKarmaCycleCommand)) {
         play.direction = DirectionFromGrid(action.direction % 3 - 1, action.direction / 3 - 1);
@@ -2884,6 +2953,8 @@ ViewPlayback StartPlayback(const Snapshot& before, Snapshot next)
         PrepareSummon(play, actor ? actor : FindUnit(play.after, action.unit), action);
     } else if (action.escape && actor != nullptr) {
         PrepareEscape(play, *actor, *action.escape);
+    } else if (action.kind == Kind::Link) {
+        PrepareLinkAttack(play, before, action);
     } else if (action.kind == Kind::Defend) {
         play.pose = CharacterAnimation_Guard;
         play.duration = kActionTime;
@@ -2935,7 +3006,7 @@ ViewPlayback StartPlayback(const Snapshot& before, Snapshot next)
         } else if (action.command == 18 || action.command == 4000
             || (action.kind == Kind::Skill && action.command < 0 && AnimationGroup(action) == BattleSkill_SpiracleShot)) {
             PreparePhysicalProjectiles(play, before, actor, action);
-        } else if (action.command == kMadmaxCommand || action.command == kKarmaCycleCommand) {
+        } else if (action.rollPct || action.command == kMadmaxCommand || action.command == kKarmaCycleCommand) {
             PrepareBoomerang(play, before, actor, action);
         } else if (action.command == 60 && (command == BattleSkill_Consentration
             || action.effectCommand == BattleSkill_Consentration)) {
@@ -3027,6 +3098,10 @@ ViewPlayback StartPlayback(const Snapshot& before, Snapshot next)
     }
     if (play.cameraLead < 0 && !play.hitCells.empty()) {
         play.cameraLead = std::max(0, play.impact - kCameraLeadTime);
+    }
+    if (afterStrike) {
+        play.exitStart = play.duration;
+        play.duration += (static_cast<int>(play.path.size()) - 1) * kWalkStepTime;
     }
     return play;
 }
@@ -3282,12 +3357,14 @@ void AdvancePlayback(session::ClientSession& session, ViewState& view, const Vie
         delta = 0.0f; // 聚焦时钟与动作时钟不重复累加延时。
     }
     play.accelerated = play.accelerated || options.speed * pressure > 1.01f;
-    const bool walking = play.elapsed < play.travel;
+    const bool exiting = play.exitStart >= 0 && play.elapsed >= play.exitStart;
+    const bool walking = play.elapsed < play.travel || exiting;
     // 敌我共用行走速度。积压追赶只加速出手与余效，保持路径和跟随镜头可见。
     const float movementRate = 0.80f;
     const float clockRate = walking ? movementRate : play.rate * pressure;
     float nextClock = play.clock + delta * clockRate * options.speed;
-    if (walking) nextClock = std::min(nextClock, static_cast<float>(play.travel));
+    if (walking) nextClock = std::min(nextClock, static_cast<float>(exiting ? play.duration : play.travel));
+    else if (play.exitStart >= 0) nextClock = std::min(nextClock, static_cast<float>(play.exitStart));
     // 即使有积压，也逐个落在真实命中边界，不能一次跨掉全部受击反馈。
     for (const auto& contact : play.contacts) {
         if (contact.impact > play.elapsed && static_cast<float>(contact.impact) < nextClock)
@@ -3332,7 +3409,8 @@ void AdvancePlayback(session::ClientSession& session, ViewState& view, const Vie
 
     if (actor != nullptr && !play.assassin) {
         for (std::size_t step = 1; step < play.path.size(); ++step) {
-            const int start = static_cast<int>(step - 1) * kWalkStepTime;
+            if (action.tech == 97101 || action.tech == 97104) break;
+            const int start = std::max(0, play.exitStart) + static_cast<int>(step - 1) * kWalkStepTime;
             const int end = start + kWalkStepTime;
             if (play.elapsed < start || play.previous >= end) continue;
             const int from = play.path[step - 1];
@@ -3360,14 +3438,15 @@ void AdvancePlayback(session::ClientSession& session, ViewState& view, const Vie
             }
             for (const auto& contact : play.contacts) {
                 if (!contact.attackPose) continue;
-                const auto* attacker = contact.counter ? FindUnit(view.visual, contact.source) : actor;
+                const auto* attacker = contact.counter || play.after.action->kind == Kind::Link
+                    ? FindUnit(view.visual, contact.source) : actor;
                 if (!attacker) continue;
                 const int previous = play.previous - contact.start;
                 const int elapsed = std::min(play.elapsed, contact.end) - contact.start;
                 AnimationSounds(session, view, board, Animation(attacker->graphic, contact.direction, contact.pose, false),
                     previous < 0 ? -1 : static_cast<int>(previous * contact.speed),
                     elapsed < 0 ? -1 : static_cast<int>(elapsed * contact.speed),
-                    contact.counter ? attacker->cell : play.endCell);
+                    contact.counter || play.after.action->kind == Kind::Link ? attacker->cell : play.endCell);
             }
         }
     }
@@ -3478,11 +3557,14 @@ void ConsumeFrames(session::ClientSession& session, ViewState& view, const Viewp
         // 最终反馈按现实时间保底，不能被速度/积压乘数压成一帧。
         const std::uint64_t hold = play.accelerated ? 350u : 500u;
         if (play.finalResultBoundary >= 0 && now - play.finalResultSeenAt < hold) return;
-        if (play.accelerated) RecordPlaybackSummary(session, view);
         const auto& action = *play.after.action;
+        if (play.accelerated || action.rollPct || action.retargetFrom >= 0 ||
+            (play.after.sixSeatRules && action.command == 18 && action.tech >= 400 && action.tech <= 414
+                && action.phase == Phase::Instant && action.unit < kBattleSlots / 2))
+            RecordPlaybackSummary(session, view);
         if (action.kind != Kind::Wait && action.kind != Kind::Escape && action.phase != Phase::Fizzle) {
             int facing = play.assassin ? play.assassin->direction : play.direction;
-            if (!play.contacts.empty() && action.command != kMadmaxCommand && action.command != kKarmaCycleCommand
+            if (!play.contacts.empty() && action.kind != Kind::Link && action.command != kMadmaxCommand && action.command != kKarmaCycleCommand
                 && action.command != kEquipBreakCommand) {
                 facing = play.contacts.back().direction;
             } else if (action.kind == Kind::Move && play.path.size() > 1) {
@@ -4271,7 +4353,7 @@ void FramePlayback(session::ClientSession& session, ViewState& view, const Viewp
         FrameLegacyPlayback(session, view, board, normalZoom, resized);
         return;
     }
-    if (play.elapsed < play.travel) {
+    if (play.elapsed < play.travel || (play.exitStart >= 0 && play.elapsed >= play.exitStart)) {
         FramePoint(view, board, PlaybackActorPoint(view, action.unit), normalZoom);
         return;
     }
@@ -5192,6 +5274,11 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         ShapeStyle(CanvasShapeType::Path, 0x86cf302fu),
         ShapeStyle(CanvasShapeType::Path, 0xbaffdb79u),
         ShapeStyle(CanvasShapeType::Path, 0x8a29242au)};
+    const bool linkAim = interactive && !highlight.linkMembers.empty();
+    if (linkAim) {
+        fills[3].color = 0x9bdf4a3fu;
+        fills[7].color = 0x78efbd46u;
+    }
     const bool resonance = interactive && highlight.resonanceElement >= 1 && highlight.resonanceElement <= 4;
     const auto aimHue = resonance ? craft::kElementHue[highlight.resonanceElement]
         : highlight.friendly ? 0xffb5e5ffu : 0xffffdf71u;
@@ -5295,6 +5382,14 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
             if (footprintOwners[cell] >= 0 && (adjacent < 0 || footprintOwners[adjacent] != footprintOwners[cell])) {
                 AddLine(lines, d[edge], d[(edge + 1) % d.size()], 0xb8cebb9eu, 2);
             }
+            if (linkAim) {
+                for (const auto& cells : highlight.linkRanges) {
+                    if (cells.test(cell) && (adjacent < 0 || !cells.test(adjacent)))
+                        AddLine(lines, d[edge], d[(edge + 1) % d.size()], 0xffffdb5au, 2);
+                }
+                if (highlight.linkHover.test(cell) && (adjacent < 0 || !highlight.linkHover.test(adjacent)))
+                    AddLine(lines, d[edge], d[(edge + 1) % d.size()], 0xffaceaffu, 2);
+            }
             const bool range = interactive && highlight.range.test(cell)
                 && (neighbors[edge] < 0 || !highlight.range.test(neighbors[edge]));
             if (range) {
@@ -5343,6 +5438,8 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         if (blocked && (!covered.test(cell) || (view.ground && view.ground->arena)))
             AddDiamond(fills[8], p, halfW, halfH);
         if (footprintOwners[cell] >= 0) AddDiamond(fills[0], p, halfW - 1.0f, halfH - 1.0f);
+        if (linkAim && highlight.linkCommon.test(cell) && !highlight.area.test(cell))
+            AddDiamond(fills[7], p, halfW - 1.0f, halfH - 1.0f);
         if (interactive && highlight.movement.test(cell)) {
             AddDiamond(fills[1], p, halfW - 1.0f, halfH - 1.0f);
         }
@@ -5361,6 +5458,10 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
             for (std::size_t edge = 0; edge < d.size(); ++edge) {
                 AddLine(lines, d[edge], d[(edge + 1) % d.size()], 0xc0ffaa68u);
             }
+        }
+        if (interactive && (highlight.guaranteed.test(cell) || highlight.possible.test(cell))) {
+            AddRing(lines, p, halfW * 0.73f, halfH * 0.64f,
+                highlight.guaranteed.test(cell) ? 0xffffdb59u : 0xff61eaddu);
         }
         if (interactive && highlight.returnRisk.test(cell)) {
             AddRing(lines, p, halfW * 0.58f, halfH * 0.58f, 0xffff7ea8u);
@@ -5392,11 +5493,36 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
                 AddLine(lines, {tail.x - dx, tail.y - dy}, tip, 0xffffdf71u, 2);
             }
         }
+        if (BoardCell(highlight.originCell) && controls && controls->selection
+            && controls->selection->kind == Kind::Skill && controls->selection->tech >= 400
+            && controls->selection->tech <= 414 && shown.sixSeatRules) {
+            const auto origin = ScreenCell(view, board, highlight.originCell);
+            AddRing(lines, origin, halfW * 0.92f, halfH * 0.92f, 0xffa5e3ffu);
+        }
         if (!highlight.earlyWarning && BoardCell(highlight.areaCenter) && highlight.circleRadius >= 0.0f) {
             const auto p = ScreenCell(view, board, highlight.areaCenter);
             const float radius = std::max(0.4f, highlight.circleRadius) * std::numbers::sqrt2_v<float>;
-            AddRing(lines, p, radius * halfW, radius * halfH, aimHue,
+            AddRing(lines, p, radius * halfW, radius * halfH, linkAim ? 0xffff6152u : aimHue,
                 highlight.ground);
+        }
+        if (linkAim) {
+            for (const auto& unit : shown.units) {
+                if (!EligibleRecipient(unit, false)) continue;
+                const auto point = ScreenPoint(view, board, UnitPoint(unit.cell, unit.size));
+                const auto label = point + ViewPoint{-10.0f, -52.0f * view.zoom};
+                const auto member = std::ranges::find(highlight.linkMembers, unit.id);
+                if (member != highlight.linkMembers.end()) {
+                    BoardText(board, label, std::format(L"第{}位", member - highlight.linkMembers.begin() + 1), 4);
+                } else if (unit.id == highlight.targetUnit) {
+                    BoardText(board, label, L"● 主目标", 1);
+                } else if ((highlight.guaranteed & Footprint(unit)).any()) {
+                    BoardText(board, label, L"● 波及", 1);
+                } else if ((highlight.possible & Footprint(unit)).any()) {
+                    BoardText(board, label, L"○ 超限", 4);
+                } else if (highlight.linkTargets.test(unit.id)) {
+                    BoardText(board, label, L"可锁定", 4);
+                }
+            }
         }
         if (highlight.craftSupport.any()) {
             for (const auto& unit : shown.units) {
@@ -5633,7 +5759,8 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
             if (contact.unit != unit.id || elapsed < contact.impact) continue;
             if (!contact.equipBreakPrimary) {
                 pose.contactSeen = true;
-                pose.damageFeedback = action.kind == Kind::Attack || action.kind == Kind::Interrupt || PhysicalVisual(action) >= 0;
+                pose.damageFeedback = action.kind == Kind::Attack || action.kind == Kind::Link
+                    || action.kind == Kind::Interrupt || PhysicalVisual(action) >= 0;
                 pose.contactHit = contact.hit;
                 pose.contactBlocked = contact.barrierBlocked;
                 if (contact.hit) ++pose.hitCount;
@@ -5680,7 +5807,8 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
             pose.mp = result && (itemMp || forcecut)
                 && std::ranges::find(action.contacts, unit.id, &Contact::unit) != action.contacts.end();
             pose.impact = elapsed - resultAt;
-            pose.amount = pose.mp ? result->mp - unit.mp : (result ? ActionHp(play, *result) : 0) - unit.hp;
+            pose.amount = pose.mp ? result->mp - unit.mp :
+                DisplayHpChange(action, unit.id, unit.hp, result ? ActionHp(play, *result) : 0);
             if (!pose.mp && pose.amount < 0) {
                 if (action.command != kMonWindCommand && !(play.craftTrack && play.craftTrack->tech))
                     hit = std::max(hit, resultAt);
@@ -5699,15 +5827,27 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
             cast = nullptr;
         }
         if (action.unit == unit.id) {
-            if (elapsed < play.travel && play.path.size() > 1) {
-                const auto index = static_cast<std::size_t>(elapsed / kWalkStepTime);
-                const int from = play.path[index];
-                const int to = play.path[index + 1];
-                pose.point = Between(CellPoint(from), CellPoint(to), static_cast<float>(elapsed % kWalkStepTime) / kWalkStepTime);
+            const bool exiting = play.exitStart >= 0 && elapsed >= play.exitStart;
+            if ((elapsed < play.travel || exiting) && play.path.size() > 1) {
+                const int walking = exiting ? elapsed - play.exitStart : elapsed;
+                const auto index = std::min(play.path.size() - 2, static_cast<std::size_t>(walking / kWalkStepTime));
+                const int from = play.path[index], to = play.path[index + 1];
+                const float progress = std::min(1.0f,
+                    static_cast<float>(walking - static_cast<int>(index) * kWalkStepTime) / kWalkStepTime);
+                pose.point = Between(CellPoint(from), CellPoint(to), progress);
                 pose.direction = Direction(from, to, pose.direction);
                 pose.pose = CharacterAnimation_Walk;
-                pose.elapsed = elapsed;
+                pose.elapsed = walking;
                 pose.loop = true;
+                if ((action.tech == 97101 || action.tech == 97104) && play.travel > 0) {
+                    const float t = static_cast<float>(elapsed) / play.travel;
+                    pose.point = Between(CellPoint(play.startCell), CellPoint(play.endCell), t);
+                    const float height = PresentationOptions().reducedMotion ? 10.0f : action.tech == 97101 ? 54.0f : 34.0f;
+                    pose.point.y -= height * 4.0f * t * (1.0f - t);
+                    pose.direction = play.direction;
+                    pose.pose = CharacterAnimation_BeginRun;
+                    pose.loop = false;
+                }
             } else if (play.assassin) {
                 ApplyAssassinPose(pose, play);
                 cast = nullptr;
@@ -5752,7 +5892,8 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
                     && elapsed >= play.contacts.front().start) {
                     const ViewContact* active = nullptr;
                     for (const auto& contact : play.contacts) {
-                        if (elapsed >= contact.start && contact.attackPose && !contact.counter) {
+                        if (elapsed >= contact.start && contact.attackPose && !contact.counter
+                            && (action.kind != Kind::Link || contact.source == unit.id)) {
                             active = &contact;
                         }
                     }
@@ -5898,6 +6039,13 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
                     pose.point = pose.point + cover->aside * (aside * stay);
                 }
             }
+            if (action.kind == Kind::Link && !contact.counter && contact.attackPose
+                && contact.source == unit.id && elapsed >= contact.start && elapsed < contact.end) {
+                pose.pose = contact.pose;
+                pose.direction = contact.direction;
+                pose.elapsed = elapsed - contact.start;
+                pose.loop = false;
+            }
             if (contact.counter && contact.source == unit.id && elapsed >= contact.start && elapsed < contact.end) {
                 if (BoardCell(contact.cell)) {
                     const int duration = std::max(1, contact.end - contact.start);
@@ -6039,9 +6187,43 @@ ViewPoint PlaybackActorPoint(const ViewState& view, int id)
     return unit ? PoseActor(view, *unit, view.tick).point : CellPoint(kBattleCenterCell);
 }
 
+std::wstring ActionUnitName(const Snapshot& before, int id)
+{
+    const auto* unit = FindUnit(before, id);
+    if (id < 0) return L"替代目标";
+    if (!unit || unit->name.empty()) return std::format(L"战位 {}", id + 1);
+    auto name = unit->name.substr(0, 20);
+    if (!name.empty() && name.back() >= 0xD800 && name.back() <= 0xDBFF) name.pop_back();
+    return name;
+}
+
 void RecordPlaybackSummary(session::ClientSession& session, const ViewState& view)
 {
     if (!view.playback) return;
+    const auto& action = *view.playback->after.action;
+    if (action.retargetFrom >= 0) {
+        const auto* original = FindUnit(view.visual, action.retargetFrom);
+        // 槽位可能已被复用，不能把换入的存活单位写成倒地者。
+        const auto from = original && original->hp == 0 ? ActionUnitName(view.visual, action.retargetFrom)
+            : std::format(L"原目标（战位 {}）", action.retargetFrom + 1);
+        const auto result = action.phase == Phase::Fizzle ? L"范围内无合适对象"
+            : L"转向 " + ActionUnitName(view.visual, action.target);
+        world::AppendChatMessage_44B050(session, from + L"倒地，" + result, 4, 3);
+    }
+    if (action.rollPct) {
+        world::AppendChatMessage_44B050(session, std::format(L"回力标 · 整次投掷倍率 {}%", action.rollPct), 4, 3);
+    }
+    if (action.rollPct || (view.playback->after.sixSeatRules && action.command == 18
+        && action.tech >= 400 && action.tech <= 414 && action.phase == Phase::Instant
+        && action.unit < kBattleSlots / 2)) {
+        for (const auto& contact : action.contacts) {
+            if (contact.counter) continue;
+            const int chosen = contact.intended >= 0 ? contact.intended : contact.unit;
+            const auto target = ActionUnitName(view.visual, chosen);
+            const auto result = contact.hit ? L"命中" : L"未命中";
+            world::AppendChatMessage_44B050(session, target + L" · " + result, 4, 3);
+        }
+    }
     for (const auto& unit : view.visual.units) {
         const auto pose = PoseActor(view, unit, view.tick);
         if (pose.impact < 0 || pose.amount == 0) continue;
@@ -7079,7 +7261,8 @@ Snapshot RenderSnapshot(const ViewState& view)
         if (pushed && play.elapsed >= PushTime(play, marked->id) + kPushTime / 2) {
             marked->cell = pushed->to;
         } else if (cast.target == snapshot.action->unit && play.path.size() >= 2 && !play.assassin) {
-            const auto step = static_cast<std::size_t>((play.elapsed + kWalkStepTime / 2) / kWalkStepTime);
+            const int walked = std::max(0, play.elapsed - std::max(0, play.exitStart));
+            const auto step = static_cast<std::size_t>((walked + kWalkStepTime / 2) / kWalkStepTime);
             marked->cell = play.path[std::min(step, play.path.size() - 1)];
         }
     }
@@ -7118,6 +7301,24 @@ void DrawElementField(ViewState& view, const Viewport& board, const Snapshot& sh
         }
         label += L"　剩余 " + std::to_wstring(field->until - at) + L" AT";
         BoardText(board, {182.0f, 27.0f}, label, 4);
+    }
+    if (view.playback && shown.action && shown.action->kind == Kind::Link) {
+        const auto& play = *view.playback;
+        for (const auto& contact : play.contacts) {
+            if (!contact.attackPose || contact.counter || play.elapsed < contact.start || play.elapsed >= contact.end) continue;
+            const auto& members = shown.action->linkMembers;
+            const auto member = std::ranges::find(members, contact.source);
+            if (member != members.end()) BoardText(board, {182.0f, 47.0f},
+                std::format(L"连携  {} / {}   {}", member - members.begin() + 1, members.size(),
+                    ActionUnitName(view.visual, contact.source)), 4);
+            break;
+        }
+    }
+    if (view.playback && shown.action && shown.action->retargetFrom >= 0
+        && view.playback->elapsed >= view.playback->travel) {
+        const auto notice = shown.action->phase == Phase::Fizzle ? L"目标倒地，范围内无合适对象"
+            : L"原目标倒地，转向 " + ActionUnitName(view.visual, shown.action->target);
+        BoardText(board, {182.0f, 47.0f}, notice, 4);
     }
     if (view.playback && view.playback->elapsed >= view.playback->impact
         && shown.action && shown.action->sealedMagic) {
@@ -7345,9 +7546,14 @@ CommandMenuLayout CurrentCommandMenuLayout(session::ClientSession& session) noex
     // 使用平滑过渡中的实际倍率，避免滚轮刚转动时按钮先于画面跳到目标尺寸。
     const bool extendedMercenary = actor && actor->mercenary && session.Tactical().latest
         && session.Tactical().latest->mercenaryActors;
-    return ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight,
+    auto layout = ReadCommandMenuLayout(platform::gWindowWidth, platform::gWindowHeight,
         view && view->zoom > 0.0f ? view->zoom / view->commandReferenceZoom : 1.0f,
         actor && actor->mercenary, extendedMercenary);
+    if (actor && session.Tactical().latest && session.Tactical().latest->linkEnabled) {
+        ++layout.rowCount;
+        layout.height += layout.rowHeight;
+    }
+    return layout;
 }
 
 bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y)

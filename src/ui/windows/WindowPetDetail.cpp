@@ -1,5 +1,10 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
+#include "cg/render/Font.hpp"
+#include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/TextPendingQueue.hpp"
+#include "cg/tactical/PetTraits.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/NameColors.hpp"
@@ -76,6 +81,8 @@ enum class WindowPetDetailElementId : ElementId {
     Element64 = 64,
     HandleButtons_65 = 65,
     HandleSideArea = 66,
+    Trait = 68,
+    TacticalReserve = 69,
     SwitchEquipment = 67, // 四个宠物详情页的装备页签统一ID。
 };
 
@@ -138,7 +145,9 @@ static std::uint32_t gWindowAnimationImage5659B8 = 100000; // 原全局：0x0056
 
 static std::uint32_t gWindowMouseFlagsD677B0 = 0; // 原全局：0x00D677B0。
 
-static WindowElementPrototype gWindowElements5659C0[67] { // 原全局：0x005659C0。
+static std::int32_t TacticalReserveClick(WindowInstance& window, ElementId id, std::int32_t events);
+
+static WindowElementPrototype gWindowElements5659C0[69] { // 原全局：0x005659C0。
     {WindowElementType_Graphic, 186, 275, 35, 25, 1, {.graphic = &gPetEquipmentPageGraphic}, &WindowPetDetail_SwitchPage, -1, static_cast<ElementId>(WindowPetDetailElementId::SwitchEquipment)},
     {WindowElementType_Input, 66, 31, 96, 12, 1, {.unusedValue = 0}, &WindowPetDetail_EditName, -1, static_cast<ElementId>(WindowPetDetailElementId::EditName)},
     {WindowElementType_Graphic, 225, 9, 12, 12, 1, {.graphic = &gWindowGraphic565638}, &WindowRuntime_ButtonClose, -1, static_cast<ElementId>(WindowPetDetailElementId::ButtonClose)},
@@ -206,10 +215,135 @@ static WindowElementPrototype gWindowElements5659C0[67] { // 原全局：0x00565
     {WindowElementType_Graphic, 14, 25, 0, 0, 1, {.graphic = &gWindowGraphic565620}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPetDetailElementId::Element64)},
     {WindowElementType_MouseArea, 19, 132, 114, 110, 1, {.mouseFlags = &gWindowMouseFlagsD677B0}, &WindowPetDetail_HandleButtons, -1, static_cast<ElementId>(WindowPetDetailElementId::HandleButtons_65)},
     {WindowElementType_EventArea, 250, 0, 20, 130, 1, {.unusedValue = 0}, &WindowElement_HandleSideArea, -1, static_cast<ElementId>(WindowPetDetailElementId::HandleSideArea)},
+    {WindowElementType_EventArea, 110, 46, 88, 16, 1, {.unusedValue = 0}, &WindowElement_NoOp, -1, static_cast<ElementId>(WindowPetDetailElementId::Trait)},
+    {WindowElementType_EventArea, 144, 113, 82, 17, 0, {.unusedValue = 0}, &TacticalReserveClick, -1, static_cast<ElementId>(WindowPetDetailElementId::TacticalReserve)},
 };
 
+static int SelectedCarriedPetSlot(session::ClientSession& session)
+{
+    const auto& scene = session.WorldScene();
+    const int displayed = session.UiFrame().native.business.selectedPetCC3E5C;
+    if (!scene.petRecords || displayed < 0 || displayed >= 5) return -1;
+    const int slot = std::bit_cast<std::int16_t>(scene.petPairs[displayed].index);
+    return slot >= 0 && slot < 5 && (*scene.petRecords)[slot].used ? slot : -1;
+}
+
+static const tactical::PetReserveOption* ReserveForPet(session::ClientSession& session, int slot)
+{
+    if (slot < 0 || session.Tactical().Active() || !tactical::TacticalRoleReady(session)) return nullptr;
+    const auto& pet = (*session.WorldScene().petRecords)[slot];
+    if (pet.flags6AA != 0 || pet.follow6D4 != 0) return nullptr;
+    const auto& option = session.TacticalProtocol().statusResistances.petReserve[static_cast<std::size_t>(slot)];
+    return option.key ? &option : nullptr;
+}
+
+static std::int32_t TacticalReserveClick(WindowInstance& window, ElementId, std::int32_t events)
+{
+    auto& session = *window.ownerSession;
+    const int slot = SelectedCarriedPetSlot(session);
+    const auto* option = ReserveForPet(session, slot);
+    if (!option) return 0;
+    const bool pending = session.TacticalProtocol().statusResistances.pendingReserveSlot >= 0;
+    if ((events & MouseFlag_Hover) != 0)
+        session.UiFrame().hoverText = pending ? L"正在同步战棋候补，请稍候。"
+            : option->selected ? L"取消战棋候补，保持原收纳状态。" : L"加入战棋候补，可在战棋中换入，不改变世界待命。";
+    if ((events & MouseFlag_LDownEvent) == 0) return 0;
+    if (!pending) {
+        const bool queued = tactical::SetPetReserve(session, slot, option->key, !option->selected);
+        static_cast<void>(audio::PlaySe_52C450(session, queued ? 51 : 55, 320));
+    }
+    return 1;
+}
+
+static void DrawPetReserve(WindowInstance& window)
+{
+    auto* area = window.FindElementById(WindowPetDetailElementId::TacticalReserve);
+    if (!area) return;
+    auto& session = *window.ownerSession;
+    const int slot = SelectedCarriedPetSlot(session);
+    const auto* option = ReserveForPet(session, slot);
+    area->visible = option ? 1 : 0;
+    if (!option) return;
+    const bool pending = session.TacticalProtocol().statusResistances.pendingReserveSlot == slot;
+    const bool hover = area->mouseState != WindowMouseState_None;
+    const auto x = static_cast<std::int16_t>(window.x + area->x);
+    const auto y = static_cast<std::int16_t>(window.y + area->y + 2);
+    render::DrawRectangle(x, y, 12, 12, 0xE0, hover ? 0xFFFFE6AAu : 0xFFCEAC72u);
+    render::DrawRectangle(static_cast<std::int16_t>(x + 1), static_cast<std::int16_t>(y + 1), 10, 10, 0xE1, 0xFF332819u);
+    if (option->selected)
+        render::DrawRectangle(static_cast<std::int16_t>(x + 3), static_cast<std::int16_t>(y + 3), 6, 6, 0xE2, 0xFFFFD36Du);
+    render::DrawText2_456670(static_cast<std::int16_t>(x + 17), y, 3, 12, hover ? 116 : 100,
+        pending ? L"同步中…" : L"战棋候补", 0);
+}
+
+void WindowPetDetail_DrawRelation(WindowInstance& window)
+{
+    auto& session = *window.ownerSession;
+    const int slot = SelectedCarriedPetSlot(session);
+    if (slot < 0 || !tactical::TacticalRoleReady(session)) return;
+    (void)tactical::RequestStatusResistances(session);
+    const auto name = session.TacticalProtocol().statusResistances.petRelations[static_cast<std::size_t>(slot)];
+    if (name.empty()) return;
+    // 两个窗口的翻宠箭头与右侧操作按钮之间共用空白，不占用天性或忠诚栏。
+    const auto y = static_cast<std::int16_t>(window.y + 256);
+    render::DrawText2_456670(static_cast<std::int16_t>(window.x + 95), y, 3, 12, 100, L"关系", 0);
+    render::DrawText2_456670(static_cast<std::int16_t>(window.x + 127), y, 3, 12, 0, name, 0);
+}
+
+static void DrawPetTrait(WindowInstance& window)
+{
+    auto& session = *window.ownerSession;
+    const int slot = SelectedCarriedPetSlot(session);
+    if (slot < 0) return;
+    const auto& traits = session.TacticalProtocol().statusResistances.petTraits;
+    const auto trait = tactical::PetTrait(traits[static_cast<std::size_t>(slot)]);
+    const auto* area = window.FindElementById(WindowPetDetailElementId::Trait);
+    if (!area || !area->visible || trait.name.empty()) return;
+
+    const bool hover = area->mouseState != WindowMouseState_None;
+    const auto draw = [&](int x, int y, int layer, int color, std::wstring_view text) {
+        render::DrawText2_456670(static_cast<std::int16_t>(window.x + x), static_cast<std::int16_t>(window.y + y),
+            static_cast<std::int8_t>(layer), 12, static_cast<std::int8_t>(color), text, 0);
+    };
+    draw(area->x, 48, 3, 100, L"天性");
+    constexpr std::uint8_t highlight = 116; // 原生文字调色板的浅金色。
+    const int nameX = area->x + 33;
+    draw(nameX, 48, 3, hover ? highlight : 0, trait.name);
+    if (!hover) return;
+    render::DrawRectangle(static_cast<std::int16_t>(window.x + nameX), static_cast<std::int16_t>(window.y + 60),
+        static_cast<std::int16_t>(render::TextMeasure(trait.name, 12)), 1, 0xE4, render::GetTextColor(highlight));
+
+    constexpr int left = 32, top = 64, width = 204, padding = 8;
+    const auto lines = render::Font::split(trait.description, 12, width - 2 * padding);
+    const int pitch = std::max(16, render::GetFontMetrics(12).doubleHeight + 2);
+    const int height = (static_cast<int>(lines.size()) + 1) * pitch + 2 * padding;
+    const auto panel = [&](int inset, std::uint8_t layer, std::uint32_t color) {
+        render::DrawRectangle(static_cast<std::int16_t>(window.x + left + inset),
+            static_cast<std::int16_t>(window.y + top + inset), static_cast<std::int16_t>(width - 2 * inset),
+            static_cast<std::int16_t>(height - 2 * inset), layer, color);
+    };
+    panel(0, 0xE4, 0xFFB69B5Cu);
+    panel(1, 0xE5, 0xFF171912u);
+    int y = top + padding;
+    draw(left + padding, y, 5, 100, trait.name);
+    for (const auto& line : lines) {
+        y += pitch;
+        draw(left + padding, y, 5, 0, line);
+    }
+}
+
+static std::int32_t DrawPetDetail(WindowInstance& window, std::int32_t value)
+{
+    if (!(window.state & 0x8000u) && !window.scriptHidden) {
+        WindowPetDetail_DrawRelation(window);
+        DrawPetReserve(window);
+        DrawPetTrait(window);
+    }
+    return WindowRuntime_DrawDefault(window, value);
+}
+
 // 原型：窗口16；原全局：0x0054E570。
-WindowPrototype gWindowPrototypePetDetail {0, 4, 365, 83, 245, 306, 0x80010101u, 67, gWindowElements5659C0, &WindowPetDetail_Update, &WindowRuntime_DrawDefault, &WindowPetDetail_Release}; // 16: 54E570
+WindowPrototype gWindowPrototypePetDetail {0, 4, 365, 83, 245, 306, 0x80010101u, 69, gWindowElements5659C0, &WindowPetDetail_Update, &DrawPetDetail, &WindowPetDetail_Release}; // 16: 54E570
 
 // 窗口函数实现。
 

@@ -56,7 +56,8 @@ constexpr CommandButton kMercenaryCommands[]{
     kCommands[5],
 };
 static_assert(std::size(kMercenaryCommands) == tactical::CommandMenuLayout::fullMercenaryRows);
-constexpr int kCommandElementCount = tactical::CommandMenuLayout::fullMercenaryRows;
+constexpr CommandButton kLinkCommand{L"连携", tactical::MenuAction::Commands, tactical::Kind::Link, 9};
+constexpr int kCommandElementCount = tactical::CommandMenuLayout::fullMercenaryRows + 1;
 
 WindowElement& AddArea(WindowInstance& window, ElementId id, WindowElementCallback callback)
 {
@@ -168,6 +169,8 @@ bool CommandEnabled(session::ClientSession& session, const CommandButton& button
 const CommandButton& CommandFor(session::ClientSession& session, int index)
 {
     const auto* actor = tactical::CommandUnit(session);
+    if (actor && session.Tactical().latest && session.Tactical().latest->linkEnabled
+        && index == tactical::CurrentCommandMenuLayout(session).rowCount - 1) return kLinkCommand;
     if (actor && actor->mercenary) {
         const auto& state = *tactical::CommandSession(session)->Tactical().latest;
         const bool extended = state.mercenaryActors;
@@ -185,7 +188,13 @@ void ActivateCommand(session::ClientSession& session, int index)
     if (!tactical::CommandFrameReady(session) || index < 0 ||
         index >= tactical::CurrentCommandMenuLayout(session).rowCount) return;
     const auto button = CommandFor(session, index);
-    if (!CommandEnabled(session, button)) audio::PlaySe_52C450(session, 55, 320);
+    if (!CommandEnabled(session, button)) {
+        if (button.kind == tactical::Kind::Link) {
+            if (auto* source = tactical::CommandSession(session))
+                source->Tactical().feedback = tactical::ActionUnavailableReason(session, {button.kind});
+        }
+        audio::PlaySe_52C450(session, 55, 320);
+    }
     else if (button.menu == tactical::MenuAction::Crafts || button.menu == tactical::MenuAction::Magic) {
         tactical::ToggleSkills(session, button.menu == tactical::MenuAction::Magic
             ? tactical::SkillMenu::Magic : tactical::SkillMenu::Crafts);
@@ -204,7 +213,8 @@ std::int32_t CommandClick(WindowInstance& window, ElementId id, std::int32_t mou
     const auto button = CommandFor(session, index);
     if ((mouse & MouseFlag_Hover) != 0 && MouseSelects(session)) {
         controls.commandFocus = index;
-        if (CommandEnabled(session, button) && button.kind != tactical::Kind::Skill && button.kind != tactical::Kind::Item)
+        if ((button.kind == tactical::Kind::Link || CommandEnabled(session, button))
+            && button.kind != tactical::Kind::Skill && button.kind != tactical::Kind::Item)
             controls.hoveredAction = tactical::ActionChoice{button.kind};
     }
     if ((mouse & MouseFlag_LDownEvent) == 0) return 0;
@@ -286,7 +296,7 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         // 数字跟随可见行，不与图标号或指令枚举绑定。完整佣兵的第七行保持原操作。
         const bool numbered = i < kCommandCount;
         const int labelX = x + row->width - (numbered ? 80 : 78) + int(pressed);
-        if (render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
+        if (command.kind == tactical::Kind::Link || render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
                 &source, labelX, center - 10, 64, 20,
                 0xFFFFFFFFu, 223) < 0) {
             CenterText(labelX, center - 10, 64, 20, command.label, 12, true, 3, enabled ? kTitleInk : kMutedInk);
@@ -332,7 +342,8 @@ std::wstring RowName(session::ClientSession& source, const tactical::Unit& actor
     if (skill->tech == tactical::kDualFormTech)
         return row.choice.key == 1 ? L"两仪化身 · 攻姿" : L"两仪化身 · 守姿";
     if (tactical::IsJobCraftTech(skill->tech))
-        return L"专属 · " + std::wstring(tactical::JobCraftName(skill->tech));
+        return (tactical::IsNewCraft(skill->tech) && skill->level == 3 ? L"三阶 · " : L"专属 · ")
+            + std::wstring(tactical::JobCraftName(skill->tech));
     if (row.group >= 0 && actor.id == actor.owner) {
         const auto& skills = source.WorldScene().playerSkills.skills;
         const auto it = std::ranges::find(skills, row.group, &world::SkillRuntimeRecord::skillId);
@@ -527,6 +538,15 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
 {
     if (row.group >= 0) return L"选择已学技能的实际等级。各等级费用与可用条件分别核对。";
     if (const auto* skill = FindSkill(actor, row)) {
+        if (tactical::IsNewCraft(skill->tech)) {
+            tactical::ProfessionGuideEntry entry{};
+            entry.tech = skill->tech;
+            const auto& description = professionGuide::Describe(entry);
+            std::wstring result;
+            for (const auto& line : description.effects) result += line;
+            if (skill->level >= 3) for (const auto& line : description.notes) result += line;
+            return result;
+        }
         switch (skill->tech) {
         case tactical::kGaleSlashTech:
             return L"持剑。可先接近，连续两击，各造成 55% 物理伤害。首击击倒则结束。造成伤害后，出手位置相邻的其他友军中，生命比例最低者移动 +1 格，持续 1 次行动。";
@@ -646,7 +666,8 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
     if (skill && row.group < 0) {
         append(tactical::ActionScopeText(session, row.choice));
         if (tactical::IsJobCraftTech(skill->tech)) {
-            const auto prepare = skill->cast > 0 ? L"基础蓄力 " + std::to_wstring(skill->cast) + L" AT" : std::wstring(L"瞬发");
+            const auto prepare = skill->cast > 0 ? (skill->prepare == tactical::Preparation::Magic ? L"基础咏唱 " : L"基础蓄力 ")
+                + std::to_wstring(skill->cast) + L" AT" : std::wstring(L"瞬发");
             append(prepare + L" / 基础再动 " + std::to_wstring(skill->recovery) + L" AT");
         } else {
             const auto timing = skill->cast == 0 ? std::wstring(L"瞬发") :

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "cg/tactical/TacticalNewCrafts.hpp"
+
 #include <array>
 #include <bitset>
 #include <cstddef>
@@ -92,18 +94,20 @@ inline constexpr int kInsightTech = 97027;
 inline constexpr int kEarlyWarningTech = 97028;
 inline constexpr int kSacredSwapTech = 97029;
 inline constexpr int kRadiantVerdictTech = 97030;
-inline constexpr bool IsJobCraftTech(int tech) { return tech >= kGaleSlashTech && tech <= kRadiantVerdictTech; }
+inline constexpr bool IsJobCraftTech(int tech) { return (tech >= kGaleSlashTech && tech <= kRadiantVerdictTech) || IsNewCraft(tech); }
 inline constexpr bool IsSecondJobCraftTech(int tech) { return tech >= kPinArrowTech && tech <= kShadowBindTech; }
 inline constexpr bool IsThirdJobCraftTech(int tech) { return tech >= kLanceWallTech && tech <= kNeutralOrbTech; }
 inline constexpr bool IsFourthJobCraftTech(int tech) { return tech >= kResonanceTech && tech <= kEarlyWarningTech; }
-inline constexpr int JobCraftCommand(int tech) { return 9701 + (tech - kGaleSlashTech); }
+inline constexpr int JobCraftCommand(int tech) { return IsNewCraft(tech) ? 9800 + (tech - kFirstNewCraft) : 9701 + (tech - kGaleSlashTech); }
 inline constexpr bool IsSelfCenteredCraft(int tech)
 {
+    if (IsNewCraft(tech)) return NewCraft(tech).aim == CraftAim::Self;
     return tech == kMarchOrderTech || tech == kSmokeVeilTech || tech == kLanceWallTech
         || tech == kDualFormTech || tech == kReturnOriginTech;
 }
 inline constexpr std::wstring_view JobCraftName(int tech)
 {
+    if (IsNewCraft(tech)) return NewCraft(tech).name;
     switch (tech) {
     case kGaleSlashTech: return L"疾风斩";
     case kBladeStormTech: return L"剑刃风暴";
@@ -163,6 +167,8 @@ inline constexpr int kProfessionCraftCapability3 = 50;
 inline constexpr int kProfessionCraftCapability4 = 51;
 inline constexpr int kMercenaryCapability = 52;
 inline constexpr int kKnightCapability = 53;
+// 54～60 是独立功能探测，不表示已支持新战斗协议。
+inline constexpr int kSixSeatRulesCapability = 61;
 inline constexpr std::size_t kAilmentResistanceCount = 8;
 inline constexpr std::size_t kInstantDeathResistance = kAilmentResistanceCount;
 inline constexpr std::size_t kAttributeDownResistance = kAilmentResistanceCount + 1;
@@ -173,10 +179,10 @@ inline constexpr std::array<std::wstring_view,kStatusResistanceCount> kAilmentNa
 };
 struct CombatAttributes { int magicAttack=0, magicDefense=0; };
 struct CombatDistances { int movement=0, range=1; };
-inline constexpr std::size_t kMaxUnitStatuses = 30;
+inline constexpr std::size_t kMaxUnitStatuses = 32;
 inline constexpr int kCpResourceLimit = 200;
 inline constexpr int kCpItemMode = 2;
-enum class Kind { Wait, Move, Attack, Skill, Interrupt, Defend, Escape, Item = 7, Pet = 8, Transform = 9 };
+enum class Kind { Wait, Move, Attack, Skill, Interrupt, Defend, Escape, Item = 7, Pet = 8, Transform = 9, Link = 10 };
 enum class Phase { Instant, Cast, Release, Fizzle };
 enum class EscapeResult { Failed, Escaped, Feigned };
 enum class ItemKind { Recovery, Bomb, Seal };
@@ -247,6 +253,8 @@ struct Skill {
     bool eligible = true;
     MagicSchool school = MagicSchool::Unknown;
     bool melee = false;
+    bool shotsEstimated = false;
+    int shotsMin = 0, shotsMax = 0; // 仅服务端确认的常规气功弹，含主目标。
 };
 
 struct Stance {
@@ -317,6 +325,12 @@ struct Unit {
     bool melee = false;
     int petTrait = 0; // 仅服务端确认的出战宠原型，缺省无天性。
     int petShield = 0; // 服务端确认的天性护盾，主人及队友也可能获得。
+    int petSlot = -1; // 仅操作者可见，按实际主人区分的随身原槽。
+    std::string petTag; // 仅用于本角色的私有按键与策略，不展示、不导出。
+    int linkLearned = -1, linkRank = 0, linkState = 1, linkConsent = 0;
+    std::array<std::uint64_t, 4> linkAt{};
+    bool boomerang = false; // 普攻按整条横线选敌。
+    int petCapacity = 0; // 本人或佣兵的调教上限，不能据此推断本轮的增派权限。
 };
 
 std::bitset<kBoardCells> Footprint(int cell, int size);
@@ -332,6 +346,14 @@ inline bool EligibleRecipient(const Unit& unit, bool revive)
 
 inline bool IsBattleCharacter(const Unit& unit) { return !unit.enemy && (unit.owner == unit.id || unit.mercenary); }
 inline int PetMaster(const Unit& pet) { return pet.master >= 0 ? pet.master : pet.owner; }
+
+inline bool ValidPetTag(std::string_view tag) noexcept
+{
+    // 第一位是实际主人档案，余下为 UUID 原始字节的十六进制编码。
+    return tag.size() >= 3 && tag.size() <= 127 && tag.size() % 2 == 1 &&
+        tag.front() >= '0' && tag.front() <= '4' &&
+        tag.find_first_not_of("0123456789abcdef", 1) == std::string_view::npos;
+}
 inline bool CopyCharacter(const Unit& unit) { return IsBattleCharacter(unit); }
 
 inline bool TargetsFallenAlly(const Skill& skill) { return skill.command == 50 || skill.tech == kHomeHymnTech; }
@@ -346,6 +368,11 @@ inline constexpr int kGuardCommand = 40;
 
 inline bool SelectableSkillRecipient(int command, const Unit& actor, const Unit& recipient)
 {
+    if (command >= 9800 && command < 9800 + static_cast<int>(kNewCrafts.size())) {
+        const auto aim = NewCraft(kFirstNewCraft + command - 9800).aim;
+        if (aim == CraftAim::Self) return actor.id == recipient.id;
+        if (aim == CraftAim::Pet) return !recipient.enemy && !IsBattleCharacter(recipient) && PetMaster(recipient) == actor.id;
+    }
     if (command == JobCraftCommand(kMarchOrderTech) || command == JobCraftCommand(kSmokeVeilTech)
         || command == JobCraftCommand(kLanceWallTech) || command == JobCraftCommand(kDualFormTech)
         || command == JobCraftCommand(kReturnOriginTech))
@@ -498,6 +525,10 @@ struct Action : Effect {
     int craftDrain = 0;
     std::vector<int> leafBreaks; // 本次行动真正消耗一叶结界的单位，包括普通攻击等非战技行动。
     int craftForm = 0, craftElement = 0;
+    std::vector<int> linkMembers;
+    int rollPct = 0;       // 回力标整次出手共用的倍率。
+    int retargetFrom = -1; // 释放前死亡的原目标，失效时无新目标。
+    std::array<int, kBattleSlots> overkill{}; // 只供致死飘字与回顾使用，不参与生命同步。
 };
 
 inline bool IsEnemyEscape(const Action& action)
@@ -562,6 +593,14 @@ struct ItemOption {
     int count = 0;
 };
 
+struct PetSlotInfo {
+    std::wstring name;
+    std::wstring_view relation; // 只引用六档本地文字。
+    int loyalty = -1;
+    int graphic = 0;
+    std::wstring reason;
+};
+
 struct PetOption {
     int slot = -1;
     std::uint64_t key = 0;
@@ -569,6 +608,8 @@ struct PetOption {
     Timing timing;
     std::wstring name;
     int graphic = 0;
+    int out = -1; // -1 为增派，非负值为选中的离场宠物显示位。
+    std::vector<int> giveTo;
 };
 
 struct ElementField {
@@ -636,6 +677,8 @@ struct Snapshot {
     std::optional<int> bagPages;
     std::optional<std::vector<ItemOption>> items;
     std::optional<std::vector<PetOption>> pets;
+    std::optional<std::array<std::optional<PetSlotInfo>, 5>> petSlots;
+    int petTraining = -1, petNext = 0; // 私有行动菜单。-1 表示服务器未提供调教信息。
     std::optional<Action> action;
     std::optional<AtBonusTrack> atBonus;
     bool playAtAward = false; // 只在连续收到的新领奖演出帧标记。
@@ -647,18 +690,27 @@ struct Snapshot {
     bool professionCrafts3 = false;
     bool professionCrafts4 = false;
     bool mercenaryActors = false;
+    bool petRoster = false; // 服务器按本场全队能力确认六席规则。
+    bool multiPet = false;
+    int rosterPeople = 0; // 开场锁定的人物席，退出后不可改成宠物席。
+    std::vector<int> seatHolds; // 每个预约独占一席，同一人物可重复。
     bool knightCrafts = false;
+    bool sixSeatRules = false;
+    bool newCrafts = false;
+    bool linkEnabled = false;
     std::array<int, kBattleSlots> resonancePreview{}; // 本轮可选主目标的预测系别，0 表示不可选。
     int openingSteps = 0;
     bool strikePass = false;
     std::vector<int> traitChoices;
     bool traitPaths=false;
     std::vector<int> traitMoves,traitAttacks;
+    std::vector<int> traitMoveSteps,traitAttackSteps,traitAttackOrigins;
     std::vector<int> traitEvents;  // 此次修订实际触发的天性原型。
 };
 
 inline bool JobCraftEnabled(const Snapshot& state, int tech)
 {
+    if (IsNewCraft(tech)) return state.sixSeatRules && state.newCrafts;
     return IsJobCraftTech(tech) && state.professionCrafts
         && (tech < kPinArrowTech || state.professionCrafts2)
         && (tech < kLanceWallTech || state.professionCrafts3)
@@ -676,6 +728,36 @@ inline const AtBonusAward* LatestAtBonusAward(const Snapshot& snapshot)
     if (!snapshot.atBonus || !snapshot.atBonus->award || snapshot.atBonus->cursor == 0) return nullptr;
     const auto& award = *snapshot.atBonus->award;
     return award.serial == snapshot.atBonus->cursor - 1 ? &award : nullptr;
+}
+
+inline const PetOption* FindPetAction(const Snapshot& snapshot, int out, int tech)
+{
+    if (!snapshot.pets) return nullptr;
+    for (const auto& pet : *snapshot.pets) {
+        if (pet.out != out || pet.slot != (tech >= 256 ? 255 : tech)) continue;
+        if (tech < 256) return &pet;
+        for (const auto id : pet.giveTo) if (tech == 256 + id) return &pet;
+    }
+    return nullptr;
+}
+
+// 战中换宠不改地图的默认出战槽。仅旧协议且单宠可收回时，才可借原出战标记关联。
+inline const Unit* FindOwnedBattlePet(const Snapshot& snapshot, int master, int slot, bool legacyActive)
+{
+    if (slot < 0 || slot >= 5) return nullptr;
+    const Unit* legacy = nullptr;
+    for (const auto& unit : snapshot.units) {
+        if (unit.enemy || unit.escaped || IsBattleCharacter(unit) || unit.owner != snapshot.owner ||
+            PetMaster(unit) != master) continue;
+        if (unit.petSlot == slot) return &unit;
+        if (!snapshot.petRoster && unit.petSlot < 0 && legacyActive) {
+            if (legacy) return nullptr;
+            legacy = &unit;
+        }
+    }
+    if (legacy && master == snapshot.active && snapshot.pets)
+        for (const auto& option : *snapshot.pets) if (option.slot == 255) return legacy;
+    return nullptr;
 }
 
 inline const Unit* FindUnit(const Snapshot& snapshot, int id)
@@ -753,9 +835,11 @@ void ResetBattlePresentation(BattleSession& battle) noexcept;
 // 前序演出和真实操作界面就绪后，由行动者连接启动服务端输入时钟。
 bool AcknowledgeInputReady(session::ClientSession& presentation);
 bool SubmitAction(session::ClientSession& presentation, Kind kind, int target = -1, int tech = 0,
-    std::uint64_t key = 0);
+    std::uint64_t key = 0, const std::vector<int>& linkMembers = {});
 bool SelectTacticalBagPage(session::ClientSession& presentation, int page);
 void RequestSync(session::ClientSession& session);
 void ToggleSwapConsent(session::ClientSession& session);
+void ToggleLinkConsent(session::ClientSession& session, int bit);
+inline int LinkRankLimit(int rank) { return rank >= 5 ? 4 : rank >= 3 ? 3 : rank >= 1 ? 2 : 0; }
 
 } // namespace cg::tactical

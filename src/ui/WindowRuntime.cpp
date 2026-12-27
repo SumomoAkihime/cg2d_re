@@ -541,6 +541,7 @@ static constexpr auto kWindowCategories = std::to_array<std::int8_t>({
     1, // 72：宠物装备与其它宠物详情页同类。
     4, // 73：个人星盘与普通背包共存；工房模式在开窗时设置类别。
     1, // 74：钓鱼选饵。
+    1, // 75：战棋编队。
 });
 static_assert(kWindowCategories.size() == kWindowCount);
 
@@ -653,6 +654,7 @@ static auto gWindowDragPrototypes57C24C = std::to_array<WindowDragPrototype*>({ 
     &gDragPrototypes[8], // 72：沿用宠物详情页的标题拖动区域。
     &gDragPrototypes[41], // 73：奥术星盘使用现有零矩形原型。
     &gDragPrototypes[3], // 74：沿用采集窗标题拖动区域。
+    &gDragPrototypes[41], // 75：战棋编队按实例设置标题拖动范围。
 });
 static_assert(gWindowDragPrototypes57C24C.size() == kWindowCount);
 
@@ -4591,6 +4593,7 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_PetDetail:
     case WindowId_PetSkills:
     case WindowId_Arcane:
+    case WindowId_TacticalRoster:
     case WindowId_PetEquipment:
     case WindowId_MiniMap:
     case WindowId_BigMap:
@@ -4847,6 +4850,7 @@ static bool NeedsCustomWindowStack(const WindowInstance& window, bool extended)
     if (extended) return window.id != 80001 && window.width > 0 && window.height > 0;
     switch (window.id) {
     case WindowId_Arcane:
+    case WindowId_TacticalRoster:
         return true;
     case WindowId_Skill:
         return IsTacticalSkillWindow(window) || IsExpandedFieldSkillWindow(window);
@@ -5363,6 +5367,11 @@ WindowInstance* WindowRuntime_Open(session::ClientSession& session, const std::i
     states[id].window = window;
     window->elementCount = count + pageCount;
     switch (id) {
+    case WindowId_PetList:
+    case WindowId_TacticalRoster:
+        // 这两个窗口在首次 update 时按服务器能力追加事件区域。
+        window->elementCount = static_cast<int>(window->sortedMap.size());
+        break;
     case WindowId_Inventory:
     case WindowId_BattleItems:
     case WindowId_Craft:

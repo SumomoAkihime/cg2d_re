@@ -222,6 +222,7 @@ static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value
         if (auto* element = window.FindElementById(NativeElementKey(index)))
             element->visible = labels || (noLegacyResistance && index >= 31 && index <= 36) ? 0 : 1;
     }
+    WindowPetDetail_DrawRelation(window);
     if (!labels) return WindowRuntime_DrawDefault(window, value);
     auto& session = *window.ownerSession;
     render::ClearTextQueueTail_456D50(3);
@@ -363,13 +364,9 @@ static void WindowPetAttributes_Refresh(WindowInstance* callbackWindow)
         writeNumber(15, selectedPet().value08);
         const tactical::Unit* active = nullptr;
         const auto& snapshot = currentWindow->ownerSession->Tactical().latest;
-        if (battle && snapshot && selectedPet().flags6AA == 2) {
-            for (const auto& unit : snapshot->units) {
-                if (unit.owner == snapshot->owner && unit.id != unit.owner && !unit.escaped) {
-                    active = &unit;
-                    break;
-                }
-            }
+        if (battle && snapshot) {
+            const int slot = currentWindow->ownerSession->WorldScene().petPairs[business.selectedPetCC3E5C].index;
+            active = tactical::FindOwnedBattlePet(*snapshot, snapshot->owner, slot, selectedPet().flags6AA == 2);
         }
         const std::int32_t maxHp = active ? active->maxHp : static_cast<std::int32_t>(selectedPet().values0C[1]);
         const std::int32_t hp = active ? active->hp : static_cast<std::int32_t>(selectedPet().values0C[0]);
@@ -433,8 +430,9 @@ static std::int32_t WindowPetAttributes_Update(WindowInstance& callbackWindow, c
         const int row = session.UiFrame().tacticalHud.battlePetRow;
         const auto& world = session.WorldScene();
         const int slot = row >= 0 && row < 5 ? world.petPairs[row].index : -1;
-        if (!world.petRecords || slot < 0 || slot >= 5 || !(*world.petRecords)[slot].used
-            || (*world.petRecords)[slot].flags6AA != 2) {
+        const auto& snapshot = session.Tactical().latest;
+        if (!world.petRecords || slot < 0 || slot >= 5 || !(*world.petRecords)[slot].used || !snapshot
+            || !tactical::FindOwnedBattlePet(*snapshot, snapshot->owner, slot, (*world.petRecords)[slot].flags6AA == 2)) {
             callbackWindow.state |= 0x8000u;
             return 1;
         }

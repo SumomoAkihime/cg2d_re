@@ -80,7 +80,8 @@ static_assert(sizeof(BattleSkillResultRecord) == 8);
 // 网络结果、场景待显示模式与窗口30/31共用到期时钟属于同一会话。
 struct BattleResultState {
     std::uint16_t pendingMode = 0; // 原0xFF0C10，分发按S16读取。
-    std::array<BattleResultRecord, 4> records {}; // 原0xFF0C14。
+    std::array<BattleResultRecord, 6> records {}; // 原0xFF0C14四行。M6 战报扩为一人五宠。
+    bool multiPet = false;
     std::array<BattleSkillResultRecord, kSkillSlotCount> skills {}; // 原0xFF0C8C。
     std::array<std::wstring, 3> names {}; // 原0xFF0C34。
     std::array<std::int32_t, 3> graphics {}; // 原0xFF0D0C。
@@ -88,7 +89,7 @@ struct BattleResultState {
     std::int32_t dpTotal = 0; // 原0xFF0D08。
     std::uint64_t closeTick = 0; // 原0xCB0F78，两个结果窗共用，不按窗口复制。
 };
-static_assert(sizeof(BattleResultState::records) == 0x20);
+static_assert(sizeof(BattleResultState::records) == 6 * sizeof(BattleResultRecord));
 static_assert(sizeof(BattleResultState::skills) == sizeof(BattleSkillResultRecord) * kSkillSlotCount);
 static_assert(sizeof(BattleResultState::graphics) == 0x0C);
 

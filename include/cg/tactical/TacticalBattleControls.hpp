@@ -12,9 +12,16 @@ inline constexpr int kPartyColumns = 5;
 
 struct Highlight {
     std::bitset<kBoardCells> movement, range, area, reviveTargets;
+    std::array<std::bitset<kBoardCells>, 4> linkRanges;
+    std::bitset<kBoardCells> linkHover, linkCommon;
+    std::bitset<kBattleSlots> linkTargets;
+    std::vector<int> linkMembers, linkVictims;
+    std::wstring linkHint;
     std::bitset<kBoardCells> centeredRow, returnRisk, targetCells, affected;
     std::bitset<kBoardCells> craftCore; // 箭雨的高威力内圈，不扩大受击范围。
     std::bitset<kBattleSlots> craftSupport; // 选择出手位置时的支援候选，不是结算结果。
+    std::bitset<kBoardCells> guaranteed, possible; // 确定选中与随机候选，均不预判闪避。
+    int shotsMin = 0, shotsMax = 0;
     bool earlyWarning = false;
     int resonanceElement = 0; // 当前操作角色收到的预测系别，1 地、2 水、3 火、4 风。
     std::vector<int> path;
@@ -35,6 +42,8 @@ struct ActionChoice {
     int tech = 0;
     std::uint64_t key = 0;
     int bagPage = -1;
+    int petOut = -1;
+    int stepTarget = -1; // 可选击后移动阶段保留第一步锁定的战斗位。
 };
 
 struct SkillMenuEntry {
@@ -94,10 +103,16 @@ struct ControlsState {
     int skillParentFocus = 0;
     int menuPointerX = -1, menuPointerY = -1;
     bool menuKeyboardFocus = false;
-    int petPage = 0;
+    struct PendingPet {
+        ActionChoice choice;
+        std::uint64_t revision;
+        int cell;
+    };
+    std::optional<PendingPet> petPreview;
     int gamepadAimCell = -1;
     int gamepadAimUnit = -1;
     int gamepadOptionSlot = -1;
+    int gamepadPartyId = -1;
     int gamepadPointerX = -1, gamepadPointerY = -1;
     bool gamepadPointerMode = false;
     bool gamepadAimValid = false;
@@ -115,6 +130,11 @@ struct ControlsState {
     int inspectCell = -1;
     ControlBounds returnToController;
     ControlBounds swapConsent;
+    std::array<ControlBounds, 2> linkConsent;
+    std::vector<int> linkMembers;
+    int linkTarget = -1, linkCell = -1;
+    std::uint64_t linkRevision = 0;
+    ControlBounds linkPanel, linkConfirm, linkBack;
     ControlBounds skipPetTrait;
     bool timelineExpanded = false;
     int gamepadTimelineRow = -1; // 0 是当前行动，后续按 AT 顺序排列。
@@ -164,6 +184,7 @@ float TacticalCircleRadius(const Area& area, int legacyRadius = -1);
 std::array<int, 2> PiercingFistTargets(const Snapshot& state, const Unit& actor, int target, int reach,
     std::bitset<kBoardCells>* path = nullptr);
 bool ReliefBladeHasTarget(const Snapshot& state, const Unit& center);
+bool ValidNewCraftChoice(const Snapshot& state, const Unit& actor, const Skill& skill, int target, std::uint64_t key);
 const Cast* EarlyWarningCast(const Snapshot& state, const Unit& actor, const Unit& enemy);
 bool HasOtherCraftAlly(const Snapshot& state, const Unit& actor, const Skill& skill);
 
@@ -189,11 +210,13 @@ enum class MenuActionResult { Applied, NotReady, Unavailable, AutomaticTarget };
 // 沿当前原窗口状态打开菜单或进入手选目标，不提交行动。
 MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction action, int tech = 0);
 void ChooseAction(session::ClientSession& session, ActionChoice choice);
+void ConfirmPetOption(session::ClientSession& session);
 void ToggleSkills(session::ClientSession& session, SkillMenu menu = SkillMenu::Crafts);
 void BackFromSkills(session::ClientSession& session);
 bool OptionMenuAvailable(session::ClientSession& session, Kind kind);
 void ToggleOptionMenu(session::ClientSession& session, Kind kind);
 const ItemOption* ItemForSlot(session::ClientSession& session, int slot);
+void CyclePetReceiver(session::ClientSession& session, int direction);
 const PetOption* PetForSlot(session::ClientSession& session, int slot);
 void HoverOption(session::ClientSession& session, ActionChoice choice);
 std::wstring SkillCostText(session::ClientSession& session, const Skill& skill, bool showUnknown = false);

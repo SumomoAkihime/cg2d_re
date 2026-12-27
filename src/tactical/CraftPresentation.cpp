@@ -326,6 +326,50 @@ const Recipe* Find(int id)
 
 const Recipe& FindJob(int tech, bool followup)
 {
+    if (IsNewCraft(tech)) {
+        // 复用战技粒子和真实命中轨道。没有接触也保留落点，辅助与异常只画回执中的单位。
+        static const auto careers = [] {
+            std::array<Recipe, kNewCrafts.size()> result{};
+            for (std::size_t i = 0; i < result.size(); ++i) {
+                const int id = kFirstNewCraft + static_cast<int>(i);
+                const auto& profile = kNewCrafts[i];
+                const bool magic = NewCraftMagic(id);
+                const bool cloud = id == 97107 || id == 97116 || id == 97126 || id == 97133 || id == 97134;
+                const bool missile = id == 97103 || id == 97109 || id == 97114 || id == 97117 || id == 97121 ||
+                    id == 97123 || id == 97124 || id == 97128 || id == 97136 || id == 97137 || id == 97140 || id == 97142;
+                const bool quake = profile.landing || id == 97117 || id == 97119 || id == 97130 || id == 97141;
+                const bool row = profile.pattern == CraftPattern::Row;
+                const int impact = profile.landing ? 220 : missile ? 590 : magic ? 560 : 420;
+                const int end = id == 97113 ? 1370 : impact + (quake ? 570 : 480);
+                auto& recipe = result[i];
+                recipe = Fallback(id, end, impact);
+                recipe.motion[1].pose = magic || cloud || id == 97108 ? Pose::Cast : missile ? Pose::Shoot : Pose::Strike;
+                const auto hue = id == 97106 || id == 97117 ? 0xffff8655u : id == 97107 || id == 97138 ? 0xffc69affu
+                    : cloud ? 0xff9ee6b4u : magic ? 0xff83dfffu : quake ? 0xffefb667u : row ? 0xffffe4a1u : 0xff9beee4u;
+                recipe.cues.clear();
+                if (magic || missile) {
+                    recipe.cues.push_back({magic ? Shape::Orb : Shape::Knife,
+                        profile.aim == CraftAim::Ground || profile.aim == CraftAim::Ally ? Anchor::Target : Anchor::Group,
+                        Trigger::Always, 180, impact, 1, magic ? 13.0f : 29.0f, 0, hue});
+                }
+                if (quake || cloud || magic || profile.aim == CraftAim::Self || id == 97108)
+                    recipe.cues.push_back({cloud ? Shape::Smoke : Shape::Ripple, Anchor::Target, Trigger::Always,
+                        impact, end, 6, profile.span == 5 ? 69.0f : 44.0f, 0, hue});
+                if (id != 97102)
+                    recipe.cues.push_back({quake ? Shape::Fissure : row && !missile ? Shape::Slash : Shape::Burst,
+                        Anchor::Group, Trigger::Hit, impact, impact + 310, 5, 27, 0, hue});
+                if (id == 97113)
+                    recipe.cues.push_back({Shape::Siphon, Anchor::Allies, Trigger::Always, impact, kSoulDrainAt, 5, 22, 0, 0xffdc688bu});
+                recipe.cues.push_back({Shape::Crest, Anchor::Allies, Trigger::Always,
+                    id == 97113 ? kSoulDrainAt : impact, end, 1, 17, 0, 0xff9deac4u});
+                recipe.cues.push_back({Shape::Pin, Anchor::Triggers, Trigger::Always, impact, end, 1, 20, 0, 0xffc99aefu});
+                recipe.sounds.push_back({impact / 3, missile ? 254 : 210, Anchor::Origin, Trigger::Always});
+                if (id != 97102) recipe.sounds.push_back({impact, magic || quake ? 143 : 133, Anchor::Target, Trigger::Hit});
+            }
+            return result;
+        }();
+        return careers[static_cast<std::size_t>(tech - kFirstNewCraft)];
+    }
     if (tech >= kPinArrowTech && tech <= kRadiantVerdictTech) return RegisteredJob(tech);
     // 实战表与教官演练编号隔离。资源缺失时仍保留逐段时间、真实受体与结束点。
     static const auto duet = Load(5, L"gale-duet.json");

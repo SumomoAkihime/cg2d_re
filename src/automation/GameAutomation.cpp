@@ -1036,7 +1036,9 @@ Node Unit(const tactical::Unit& unit)
     auto result = Object();
     result["id"] = Integer(unit.id);
     result["owner"] = Integer(unit.owner);
-    if (unit.master >= 0) result["master"] = Integer(unit.master);
+    if (unit.master >= 0 || unit.petSlot >= 0) result["master"] = Integer(tactical::PetMaster(unit));
+    if (unit.petSlot >= 0) result["pet_slot"] = Integer(unit.petSlot);
+    if (unit.petCapacity) result["pet_capacity"] = Integer(unit.petCapacity);
     result["cell"] = Integer(unit.cell);
     result["size"] = Integer(unit.size);
     result["actions"] = Integer(unit.actions);
@@ -1153,6 +1155,12 @@ Node TacticalBattle(session::ClientSession& session)
     result["actor"] = Integer(state.active);
     result["owner"] = Integer(state.owner);
     result["mercenary_actors"] = Boolean(state.mercenaryActors);
+    if (state.multiPet) {
+        result["multi_pet"] = Boolean(true);
+        auto holds = Array();
+        for (const int id : state.seatHolds) holds.push_back(Integer(id));
+        result["seat_holds"] = holds;
+    }
     result["width"] = Integer(tactical::kBoardWidth);
     result["height"] = Integer(tactical::kBoardWidth);
     result["movement"] = Integer(state.movement);
@@ -1310,7 +1318,14 @@ Node TacticalBattle(session::ClientSession& session)
             entry["cell"] = Integer(pet.cell);
             if (!pet.name.empty()) entry["name"] = Wide(pet.name);
             if (pet.graphic > 0) entry["graphic"] = Integer(pet.graphic);
-            entry["available"] = Boolean(ready && tactical::ActionAvailable(session, {Kind::Pet, pet.slot, pet.key}));
+            if (actionState.multiPet) {
+                entry["target"] = Integer(pet.out);
+                auto recipients = Array();
+                for (const int id : pet.giveTo) recipients.push_back(Integer(id));
+                entry["give_to"] = recipients;
+            }
+            entry["available"] = Boolean(ready && tactical::ActionAvailable(session,
+                {Kind::Pet, pet.slot, pet.key, -1, pet.out}));
             actions.push_back(entry);
         }
     }
@@ -1427,7 +1442,8 @@ Node BattleAction(session::ClientSession& session, const Node& arguments, bool p
     const auto key = keyArg ? Identity(keyArg) : 0;
     if (kind == Kind::Item || kind == Kind::Pet) {
         if (key == 0 || (kind == Kind::Item && (tech < 8 || tech > 27))
-            || (kind == Kind::Pet && (!techArg || (tech > 4 && tech != 255)))) throw InvalidArgument{};
+            || (kind == Kind::Pet && (!techArg || (tech > 4 && (tech < 255 || tech >= 256 + tactical::kBattleSlots)))))
+            throw InvalidArgument{};
     } else if ((keyArg && (key != 86 || (kind != Kind::Attack && kind != Kind::Skill)))
         || (kind == Kind::Skill ? !techArg : tech != 0)) {
         throw InvalidArgument{};
@@ -1443,8 +1459,8 @@ Node BattleAction(session::ClientSession& session, const Node& arguments, bool p
             throw InvalidArgument{};
     }
     const auto control = TacticalControlProjection(tactical::ResolveControl(session));
+    const tactical::ActionChoice choice{kind, tech, key, latest.bagPage.value_or(-1), kind == Kind::Pet ? target : -1};
     if (preview) {
-        const tactical::ActionChoice choice{kind, tech, key, latest.bagPage.value_or(-1)};
         auto result = Success();
         result["control"] = control;
         result["remaining_ms"] = Integer(tactical::CommandRemainingMs(source->Tactical()));
@@ -1460,7 +1476,8 @@ Node BattleAction(session::ClientSession& session, const Node& arguments, bool p
             result["reason"] = why.empty() ? String("NO_LEGAL_TARGET") : Wide(why);
         }
         result["target_type"] = !available ? Null() : String(options.type == Target::Cell ? "cell" :
-            options.type == Target::Unit ? "unit" : options.type == Target::Mode ? "mode" : "none");
+            options.type == Target::Unit || (kind == Kind::Pet && target >= 0) ? "unit" :
+            options.type == Target::Mode ? "mode" : "none");
         auto targets = Array();
         for (const auto id : options.targets) targets.push_back(Integer(id));
         result["targets"] = targets;
@@ -1487,7 +1504,7 @@ Node BattleAction(session::ClientSession& session, const Node& arguments, bool p
         }
         return result;
     }
-    if (!tactical::SubmitControlAction(session, {kind, tech, key, latest.bagPage.value_or(-1)}, target)) {
+    if (!tactical::SubmitControlAction(session, choice, target)) {
         return Failure("ACTION_UNAVAILABLE", "原战棋界面未接受该动作或目标。");
     }
     auto result = Success("queued");

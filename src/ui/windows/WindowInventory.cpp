@@ -1,5 +1,8 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
+#include "cg/platform/MainLoop.hpp"
+#include "cg/platform/Startup.hpp"
+#include "cg/tactical/TacticalProtocol.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
@@ -8,14 +11,19 @@
 #include "cg/render/PngImage.hpp"
 #include "cg/ui/HitTest.hpp"
 #include "../WindowComponentHost.hpp"
+#include "../controls/UIControl.hpp"
 #include "../ArcaneButtonSkin.hpp"
 #include "../WindowRuntimeInternal.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../TacticalBattleWindows.hpp"
+#include "../../world/ChatHistory.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/WorldMapState.hpp"
 #include "../../world/WorldUpdateDependencies.hpp"
+
+#include <algorithm>
+#include <filesystem>
 
 namespace cg::ui {
 
@@ -46,6 +54,8 @@ enum class WindowInventoryElementId : ElementId {
     HandleSideArea = 23,
     HandleSideArea_24 = 24,
     Arcane = 600,
+    SortBag = 601,
+    AmountBar = 602,
 };
 
 void WindowRuntime_SetInventoryPages(session::ClientSession& session,
@@ -62,6 +72,14 @@ namespace detail {
 
 static constexpr int ArcaneEntryWidth = 60;
 static constexpr int ArcaneEntryHeight = 33;
+static constexpr wchar_t InventoryBarImage[] = L"effects/arcane-ui/inventory-sort.png";
+static constexpr int InventoryBarWidth = 250;
+static constexpr int InventoryBarHeight = 19;
+static constexpr int InventoryButtonWidth = 42;
+static constexpr int InventoryButtonHeight = 17;
+static constexpr int InventoryWalletX = 187;
+static constexpr int InventorySortX = InventoryWalletX + InventoryButtonWidth + 1;
+static constexpr int InventoryButtonY = 28;
 
 static bool WindowInventory_ArcaneOpen(session::ClientSession& session)
 {
@@ -80,19 +98,80 @@ static std::int32_t WindowInventory_Arcane(WindowInstance& window, ElementId, st
     return 0;
 }
 
-static void WindowInventory_UpdateArcane(WindowInstance& window)
+static bool WindowInventory_ShowsSort(WindowInstance& window)
 {
-    auto* element = window.FindElementById(WindowInventoryElementId::Arcane);
+    auto& session = *window.ownerSession;
+    const auto* items = window.FindElementById(WindowInventoryElementId::HandleItems);
+    return items && items->visible && items->mouseCallback == WindowInventory_HandleItems
+        && session.UiFrame().native.inventory.selectionMode == 0 && session.WorldScene().map.crypt
+        && tactical::TacticalRoleReady(session) && !session.Tactical().Active() && !session.Tactical().view;
+}
+
+static bool WindowInventory_CanSort(session::ClientSession& session)
+{
+    const auto& native = session.UiFrame().native;
+    const auto& arcaneState = session.TacticalProtocol().arcane;
+    if (WindowDrag_ReadKind(session) != 0 || arcaneState.busy || arcaneState.workshop
+        || (world::ReadPlayerActionFlags(session) & 0x80u) != 0 || world::IsObservationSceneTransitionActive_440B50(session)
+        || std::ranges::any_of(native.inventory.slotUseCounts, [](auto held) { return held != 0; })) return false;
+    const auto& windows = WindowRuntime_States(session);
+    for (const auto id : {WindowId_Trade, WindowId_TradeTarget, WindowId_Quantity, WindowId_Craft,
+            WindowId_ItemStorage, WindowId_Bank, WindowId_Shop, WindowId_OwnStall, WindowId_StallBrowse}) {
+        if (windows[id].window) return false;
+    }
+    const auto now = platform::ReadTickCount64();
+    const auto& chat = session.WorldScene().chat;
+    return now > native.interaction.actionTick + 500u && (!chat.disabled || now - chat.currentTick > 180000u)
+        && now - chat.currentTick >= session.Connection().GameplaySettings().chatMinimumIntervalMs;
+}
+
+static std::int32_t WindowInventory_SortBag(WindowInstance& window, ElementId, std::int32_t events)
+{
+    if (!(events & (MouseFlag_Hover | MouseFlag_LDownEvent))) return 0;
+    auto& session = *window.ownerSession;
+    const bool available = WindowInventory_ShowsSort(window) && WindowInventory_CanSort(session);
+    if (events & MouseFlag_Hover) {
+        session.UiFrame().hoverText = available ? L"合并并整理全部随身物品，不影响装备和银行。"
+                                               : L"当前无法整理，请稍后再试。";
+    }
+    if (!(events & MouseFlag_LDownEvent)) return 0;
+    if (!available) return 1;
+    // 沿用战棋服 privateCheat 的 TalkEvent。独立发送固定指令，不改聊天输入、历史和背包本地槽位。
+    const auto& scene = session.WorldScene();
+    const auto result = session.Connection().SendChatMessage(
+        static_cast<std::int32_t>(scene.map.crypt->playerX), static_cast<std::int32_t>(scene.map.crypt->playerY),
+        L"P|/sort", 5, scene.chatDisplay.range, platform::gChatTextSizeMode_73ECBC);
+    if (result == network::SendResult::Queued) {
+        session.UiFrame().native.interaction.actionTick = platform::ReadTickCount64();
+        static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
+    } else {
+        world::AppendChatMessage_44B050(session, L"整理请求未发送，请稍后再试。", 4, 3);
+    }
+    return 1;
+}
+
+static WindowElement* WindowInventory_Entry(WindowInstance& window, WindowInventoryElementId id,
+    int width, int height, WindowElementCallback callback)
+{
+    auto* element = window.FindElementById(id);
     if (!element) {
-        element = &WindowRuntime_AddElement(window, static_cast<ElementId>(WindowInventoryElementId::Arcane));
+        element = &WindowRuntime_AddElement(window, static_cast<ElementId>(id));
         element->type = WindowElementType_MouseArea;
         element->data.mouse = static_cast<WindowMouseData*>(std::calloc(1, sizeof(WindowMouseData)));
         if (!element->data.mouse) throw std::bad_alloc{};
-        element->width = ArcaneEntryWidth;
-        element->height = ArcaneEntryHeight;
-        element->seqNo = -1; element->mouseCallback = WindowInventory_Arcane;
+        element->width = width;
+        element->height = height;
+        element->seqNo = -1;
+        element->mouseCallback = callback;
         WindowRuntime_UpdateElementOrder(window);
     }
+    return element;
+}
+
+static void WindowInventory_UpdateButtons(WindowInstance& window)
+{
+    auto* element = WindowInventory_Entry(window, WindowInventoryElementId::Arcane,
+        ArcaneEntryWidth, ArcaneEntryHeight, WindowInventory_Arcane);
     auto& session = *window.ownerSession;
     const auto& inventory = session.UiFrame().native.inventory;
     const auto* equipment = window.FindElementById(WindowInventoryElementId::HandleEquipment);
@@ -103,6 +182,63 @@ static void WindowInventory_UpdateArcane(WindowInstance& window)
     if (element->visible) {
         element->x = equipment->x + 36 - element->width / 2;
         element->y = equipment->y + 180 - element->height / 2;
+    }
+
+    auto* wallet = window.FindElementById(WindowInventoryElementId::HandleMoney);
+    auto* money = window.FindElementById(WindowInventoryElementId::RefreshMoney);
+    auto* crystal = window.FindElementById(WindowInventoryElementId::RefreshExtraValue);
+    auto* bar = window.FindElementById(WindowInventoryElementId::AmountBar);
+    auto* button = window.FindElementById(WindowInventoryElementId::SortBag);
+    const bool compact = WindowInventory_ShowsSort(window) && wallet && wallet->visible
+        && wallet->type == WindowElementType_Graphic && money && money->type == WindowElementType_Number
+        && crystal && crystal->type == WindowElementType_Number;
+    if (compact) {
+        button = WindowInventory_Entry(window, WindowInventoryElementId::SortBag,
+            InventoryButtonWidth, InventoryButtonHeight, WindowInventory_SortBag);
+        if (!bar) {
+            // 未同步图集的客户端沿用旧金额栏，整理留在标题栏，避免图形与热区错位。
+            std::error_code error;
+            if (!std::filesystem::is_regular_file(InventoryBarImage, error)) {
+                button->x = 209;
+                button->y = 5;
+                button->visible = 1;
+                return;
+            }
+            // 原底图 244290 已含钱包和 G。替换金额行，按同序号、较大 ID 排在两组数字之后、底图之前。
+            bar = &WindowRuntime_AddElement(window, static_cast<ElementId>(WindowInventoryElementId::AmountBar));
+            bar->type = WindowElementType_PngImage;
+            bar->data.pngImage = new WindowPngImageData{};
+            auto& image = bar->data.pngImage->image;
+            image.path = InventoryBarImage;
+            image.hasRect = true;
+            image.rect = {0, InventoryBarWidth, 0, InventoryBarHeight}; // RECT16 为左、右、上、下。
+            bar->x = 22;
+            bar->y = 27;
+            bar->width = InventoryBarWidth;
+            bar->height = InventoryBarHeight;
+            bar->seqNo = crystal->seqNo;
+            bar->hitable = false;
+            WindowRuntime_UpdateElementOrder(window);
+        }
+        button->x = InventorySortX;
+        button->y = InventoryButtonY;
+    }
+    if (!button || button->mouseCallback != WindowInventory_SortBag) return;
+    if (!compact && !button->visible && (!bar || !bar->visible)) return;
+    button->visible = compact ? 1 : 0;
+    if (!bar) return;
+    bar->visible = button->visible;
+    if (wallet) {
+        wallet->x = compact ? InventoryWalletX : 221;
+        wallet->width = compact ? InventoryButtonWidth : 49;
+    }
+    if (money && money->type == WindowElementType_Number) {
+        money->x = compact ? 180 : 198;
+        if (!compact) money->data.number->style = 3;
+    }
+    if (crystal && crystal->type == WindowElementType_Number) {
+        crystal->x = compact ? 100 : 99;
+        if (!compact) crystal->data.number->style = 3;
     }
 }
 
@@ -728,7 +864,7 @@ updateSelector:
         WindowRuntime_States(*callbackWindow.ownerSession)[WindowId_Quantity].value14 = static_cast<std::uint32_t>(amount);
     }
     WindowItemSelector_Update(*callbackWindow.ownerSession, &callbackWindow, &inventory.normalSelector);
-    WindowInventory_UpdateArcane(callbackWindow);
+    WindowInventory_UpdateButtons(callbackWindow);
     return 1;
 }
 
@@ -793,7 +929,60 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
                 element63->data.animation->action, 4);
         }
     }
+    const auto* sort = currentWindow->FindElementById(WindowInventoryElementId::SortBag);
+    auto* wallet = currentWindow->FindElementById(WindowInventoryElementId::HandleMoney);
+    if (!sort || !sort->visible || sort->mouseCallback != WindowInventory_SortBag
+        || !wallet || wallet->type != WindowElementType_Graphic) {
+        WindowRuntime_DrawCurrent(callbackWindow);
+        return 1;
+    }
+
+    const auto drawPart = [&](int sx, int sy, int x, int y, int width, int height) {
+        const render::PngRectangle frame{sx, sy, sx + width, sy + height};
+        return render::DrawPngImage(InventoryBarImage, &frame, currentWindow->x + x, currentWindow->y + y,
+            width, height, 0xFFFFFFFFu, 223);
+    };
+    const auto drawButton = [&](const WindowElement& button, int column, int state, std::wstring_view caption) {
+        if (drawPart(column * InventoryButtonWidth, InventoryBarHeight + state * InventoryButtonHeight,
+                button.x, button.y, InventoryButtonWidth, InventoryButtonHeight) < 0) {
+            constexpr std::uint32_t fill[] = {0xFF3A6968u, 0xFF4A9ABFu, 0xFF214F52u};
+            const int x = currentWindow->x + button.x, y = currentWindow->y + button.y;
+            detail::arcaneButtonSkin::DrawPanelCaption(x, y, button.width, button.height, caption, state, true);
+            render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+                InventoryButtonWidth, InventoryButtonHeight, 223, fill[state]);
+        }
+    };
+    const int sortState = detail::arcaneButtonSkin::ColorFrame(sort->mouseState == WindowMouseState_Hover,
+        false, sort->mouseState == WindowMouseState_Press, WindowInventory_CanSort(*currentWindow->ownerSession));
+    drawButton(*sort, 1, sortState, L"整理");
+    const auto* bar = currentWindow->FindElementById(WindowInventoryElementId::AmountBar);
+    if (!bar || !bar->visible) {
+        WindowRuntime_DrawCurrent(callbackWindow);
+        return 1;
+    }
+
+    // 原生数字按右边界反排。长数值换用小字，超出图标旁的空间时让出图标位置，保留所有位数。
+    const auto drawAmount = [&](WindowInventoryElementId id, std::wstring_view text, bool gold) {
+        auto* number = currentWindow->FindElementById(id);
+        if (!number) return;
+        const auto first = text.find_first_not_of(L' ');
+        if (first != std::wstring_view::npos) text.remove_prefix(first);
+        number->data.number->style = text.size() > (gold ? 7u : 6u) ? 0 : 3;
+        if (text.size() > 8) return;
+        const int iconX = gold ? 108 : (text.size() == 8 ? 26 : 28);
+        drawPart(gold ? 104 : 84, InventoryBarHeight, iconX, InventoryButtonY,
+            gold ? 14 : 20, InventoryButtonHeight);
+    };
+    drawAmount(WindowInventoryElementId::RefreshExtraValue, inventory.valueText, false);
+    drawAmount(WindowInventoryElementId::RefreshMoney, inventory.moneyText, true);
+
+    // 沿用钱包回调决定的悬停、数量窗保持按下状态，仅在本次绘制中跳过原宽图。
+    auto& walletImage = wallet->data.graphic->imageNo;
+    const int original = walletImage;
+    drawButton(*wallet, 0, original == 244292 ? 2 : original == 244293 ? 1 : 0, L"钱包");
+    walletImage = 0;
     WindowRuntime_DrawCurrent(callbackWindow);
+    walletImage = original;
     return 1;
 }
 

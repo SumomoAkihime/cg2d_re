@@ -23,17 +23,18 @@ inline void Panel(int x, int y, int width, int height, std::uint32_t edge, std::
 }
 
 inline void DrawFrame(const WindowInstance& window, std::uint8_t layer = 221,
-    const wchar_t* texture = L"effects/arcane-ui/skills-background.png", std::uint32_t fill = 0xFF000001u)
+    const wchar_t* texture = L"effects/arcane-ui/skills-background.png", std::uint32_t fill = 0xFF000001u,
+    std::array<int, 4> sourceY = {0, 181, 258, 370})
 {
     // Original 360x370 panel: repeat and crop the nine regions without scaling corners or the close recess.
-    constexpr std::array<int, 4> sourceX{0, 80, 252, 360}, sourceY{0, 181, 258, 370};
-    if (window.width < 188 || window.height < 293) {
+    constexpr std::array<int, 4> sourceX{0, 80, 252, 360};
+    if (window.width < 188 || window.height < sourceY[1] + sourceY[3] - sourceY[2]) {
         if (window.width > 2 && window.height > 2)
             Panel(window.x, window.y, window.width, window.height, 0xFFDED4B8u, fill, layer);
         return;
     }
     const std::array targetX{0, 80, window.width - 108, window.width};
-    const std::array targetY{0, 181, window.height - 112, window.height};
+    const std::array targetY{0, sourceY[1], window.height - (sourceY[3] - sourceY[2]), window.height};
     bool failed = false;
     for (int row = 0; row < 3; ++row) for (int column = 0; column < 3; ++column) {
         const int tileWidth = sourceX[column + 1] - sourceX[column];

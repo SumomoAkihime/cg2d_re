@@ -1,11 +1,14 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../WindowComponents.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/BattleState.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/NameColors.hpp"
+
+#include <format>
 
 namespace cg::ui {
 
@@ -269,7 +272,7 @@ static std::int32_t WindowBattleResult_Update(WindowInstance& callbackWindow, co
             if (auto* const indexedElement2 = currentWindow->FindElementById(NativeElementKey(row + 9)); indexedElement2) indexedElement2->visible = 0;
             if (auto* const indexedElement3 = currentWindow->FindElementById(NativeElementKey(row + 13)); indexedElement3) indexedElement3->visible = 0;
             if (auto* const indexedElement4 = currentWindow->FindElementById(NativeElementKey(row + 1)); indexedElement4) indexedElement4->visible = 0;
-            if (result->value00 == 0xFFFFu) {
+            if (result->value00 == 0xFFFFu || currentWindow->ownerSession->WorldScene().battleResult.multiPet) {
                 continue;
             }
             if (auto* const indexedElement5 = currentWindow->FindElementById(NativeElementKey(row + 5)); indexedElement5) indexedElement5->visible = 1;
@@ -386,8 +389,9 @@ static std::int32_t WindowBattleResult_Update(WindowInstance& callbackWindow, co
         }
         currentWindow->ownerSession->WorldScene().battleResult.closeTick = platform::ReadTickCount64() + 5000u;
     }
-    const auto& results = currentWindow->ownerSession->WorldScene().battleResult.records;
-    for (std::int32_t row = 0; row < 4; ++row) {
+    const auto& battleResult = currentWindow->ownerSession->WorldScene().battleResult;
+    const auto& results = battleResult.records;
+    for (std::int32_t row = 0; !battleResult.multiPet && row < 4; ++row) {
         const std::uint16_t target = results[row].value00;
         if (target == 0xFFFFu) continue;
         const std::int16_t nameColor = target == 0xFFFEu
@@ -414,7 +418,64 @@ static std::int32_t WindowBattleResult_Draw(WindowInstance& callbackWindow, cons
     render::GraphicDescriptor16 descriptor {};
     descriptor.color = 0xFFFFFFFFu;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    const auto& graphics = currentWindow->ownerSession->WorldScene().battleResult.graphics;
+    auto& session = *currentWindow->ownerSession;
+    const auto& scene = session.WorldScene();
+    constexpr int left = 15, top = 27, right = 274, bottom = 122;
+    if (scene.battleResult.multiPet) {
+        constexpr int pitch = 13, firstRow = bottom - 6 * pitch;
+        constexpr int titleGold = 100, highlight = 116;
+        render::ClearTextQueueTail_456D50(3);
+        int y = top + 2;
+        const auto draw = [&](int x, int end, std::wstring_view text, int color, bool alignRight = false) {
+            if (alignRight) x = std::max(x, end - render::TextMeasure(text, 12));
+            const std::array<std::int32_t, 4> clip{currentWindow->x + x, currentWindow->y + y,
+                currentWindow->x + end, currentWindow->y + y + pitch};
+            render::DrawText2_456670(static_cast<std::int16_t>(clip[0]), static_cast<std::int16_t>(clip[1]),
+                3, 12, static_cast<std::int8_t>(color), text, 0, &clip);
+        };
+        const auto fill = [&](int x, int rowY, int width, int height, std::uint32_t color) {
+            render::DrawRectangle(static_cast<std::int16_t>(currentWindow->x + x),
+                static_cast<std::int16_t>(currentWindow->y + rowY),
+                static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), 0xDF, color);
+        };
+        draw(18, 158, L"参战成员", titleGold);
+        draw(190, 268, L"获得经验", titleGold, true);
+        fill(left, firstRow - 2, right - left - 4, 1, 0xCFCCBC93u);
+        y = firstRow;
+        for (const auto& record : scene.battleResult.records) {
+            if (record.value00 == 0xFFFFu) continue;
+            int color = 0;
+            bool capped = false;
+            std::wstring name;
+            const bool player = record.value00 == 0xFFFEu;
+            if (player && scene.player) {
+                name = world::GetPlayerDisplayText(session, 1);
+                color = scene.player->value188 & 0xFFu;
+                capped = scene.player->value68.Peek() == -1;
+            } else if (record.value00 < 5 && scene.petRecords) {
+                const auto& pet = (*scene.petRecords)[record.value00];
+                name = pet.name6BD.empty() ? pet.name6AC : pet.name6BD;
+                color = pet.nameColor < 0 ? 0 : pet.nameColor;
+                capped = pet.values0C[5].Peek() == -1;
+            } else continue;
+            draw(19, 47, player ? L"人物" : std::format(L"宠 {}", record.value00 + 1), player ? 117 : titleGold);
+            draw(51, record.value02 ? 156 : 185, name, color);
+            if (record.value02) {
+                draw(160, 187, L"升级", highlight);
+                fill(157, y, 30, pitch, 0x975B390Du);
+            }
+            draw(190, 268, capped ? L"满级" : std::format(L"{:+}", record.value04),
+                capped ? titleGold : record.value04 == 0 ? 11 : 0, true);
+            // 同层逆序绘制。原窗的半透明底色仍在，只轻压明暗以区分人物与随宠。
+            const bool alternate = ((y - firstRow) / pitch) % 2 != 0;
+            fill(left, y, right - left - 4, pitch, player ? 0x3DAD803Fu : alternate ? 0x410E0C08u : 0x190E0C08u);
+            y += pitch;
+        }
+        // 经验数字后方常有高亮地图和角色，增加单独的深色衬底，不覆盖物品或技能。
+        fill(left, top, right - left - 4, bottom - top, 0xA121293Eu);
+        render::ClearTextQueueTail_456D50(3);
+    }
+    const auto& graphics = scene.battleResult.graphics;
     for (std::int32_t row = 0; row < 3; ++row) {
         const std::int32_t image = graphics[row];
         if (image >= 0) {
@@ -422,6 +483,25 @@ static std::int32_t WindowBattleResult_Draw(WindowInstance& callbackWindow, cons
             const std::int32_t y = window->y;
             const std::int32_t x = window->x;
             cg::render::DrawGraphic(x + 39, y + 166 + row * 49, 223, image, 0, &descriptor);
+        }
+    }
+    if (scene.battleResult.multiPet) {
+        // 244350 的四行标题与虚线印在外框图上。仅挖去经验区域，保留独立的半透明底图 244351。
+        constexpr auto frameId = static_cast<ElementId>(WindowBattleResultElementId::Element63);
+        if (auto* frame = currentWindow->FindElementById(frameId); frame && frame->visible == 1) {
+            const auto drawPart = [&](int x1, int y1, int x2, int y2) {
+                const UIClipRect clip{static_cast<short>(currentWindow->x + x1), static_cast<short>(currentWindow->y + y1),
+                    static_cast<short>(currentWindow->x + x2), static_cast<short>(currentWindow->y + y2)};
+                WindowRuntime_DrawElement(callbackWindow, frameId, currentWindow->x, currentWindow->y, &clip);
+            };
+            drawPart(0, 0, 512, top);
+            drawPart(0, top, left, bottom);
+            drawPart(right, top, 512, bottom);
+            drawPart(0, bottom, 512, 301);
+            frame->visible = 0;
+            WindowRuntime_DrawCurrent(callbackWindow);
+            frame->visible = 1;
+            return 1;
         }
     }
     WindowRuntime_DrawCurrent(callbackWindow);

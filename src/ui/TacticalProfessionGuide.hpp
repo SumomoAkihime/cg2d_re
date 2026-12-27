@@ -43,7 +43,7 @@ inline const Description* Lookup(const tactical::ProfessionGuideEntry& entry)
         const std::string utf8((std::istreambuf_iterator<char>(input)), {});
         try {
             const auto root = YAML::Load(utf8);
-            if (!root.IsMap() || root.size() > 64) return result;
+            if (!root.IsMap() || root.size() > 96) return result;
             const auto lines = [](const YAML::Node& source, auto& dest) {
                 if (!source.IsSequence() || source.size() > dest.size()) return false;
                 for (std::size_t i = 0; i < source.size(); ++i) {
@@ -151,6 +151,8 @@ inline std::wstring Target(const tactical::ProfessionGuideEntry& entry)
 {
     if (entry.tech == tactical::kInterruptGuideTech) return L"普攻距离";
     if (tactical::IsSelfCenteredCraft(entry.tech)) return L"自身";
+    if (tactical::IsNewCraft(entry.tech) && tactical::NewCraft(entry.tech).aim == tactical::CraftAim::Pet)
+        return std::format(L"己宠{}格", entry.range);
     if (entry.tech == tactical::kSacredSwapTech) return std::format(L"移动力{}格", entry.range);
     if (entry.tech == tactical::kHomeHymnTech) return std::format(L"倒地友军{}格", entry.range);
     if (entry.span < 0) return L"八方向";
@@ -160,6 +162,17 @@ inline std::wstring Target(const tactical::ProfessionGuideEntry& entry)
 
 inline std::wstring Scope(const tactical::ProfessionGuideEntry& entry)
 {
+    if (tactical::IsNewCraft(entry.tech)) {
+        const auto& profile = tactical::NewCraft(entry.tech);
+        switch (profile.pattern) {
+        case tactical::CraftPattern::Row: return std::format(L"横排{}格", profile.span);
+        case tactical::CraftPattern::Wings: return L"两翼";
+        case tactical::CraftPattern::Charge: return L"沿途";
+        case tactical::CraftPattern::Pierce: return L"直线";
+        case tactical::CraftPattern::Square: return std::format(L"方形{}格", profile.span);
+        case tactical::CraftPattern::Circle: return std::format(L"直径{}格", profile.span);
+        }
+    }
     if (entry.tech == tactical::kEarlyWarningTech) return L"预告区";
     if (entry.tech == tactical::kReliefBladeTech) return L"周围八格";
     if (entry.tech == tactical::kLanceWallTech) return L"上下左右";
@@ -191,7 +204,7 @@ inline void DrawDetails(const WindowInstance& window, const tactical::Profession
     constexpr int left = 14, ink = 0xFB, brown = 0x8C, teal = 0x93;
     const bool large = font != 12;
     const int textLeft = left + (large ? 13 : 7), textRight = right - (large ? 12 : 6);
-    const int headerPitch = large ? 32 : 17, fontHeight = large ? 16 : 12;
+    const int headerPitch = large ? 32 : top >= RowTop + 4 * RowHeight ? 14 : 17, fontHeight = large ? 16 : 12;
     const int first = top + 1 + (headerPitch - 1 - fontHeight) / 2, second = first + headerPitch;
     const int body = top + 1 + 2 * headerPitch;
     const auto& description = Describe(entry);
@@ -204,10 +217,14 @@ inline void DrawDetails(const WindowInstance& window, const tactical::Profession
     Text(window, textLeft, first, requirement, 0, textRight, font);
     Right(window, textRight, first, target, 0, font);
     const auto mode = !entry.tech ? (unlocked ? L"自动生效" : L"解锁后生效") :
+        tactical::HasCraftStep(entry.tech) ? L"击后可移" : entry.tech == 97102 ? L"沿途攻击" :
+        entry.tech == 97101 || entry.tech == 97104 ? L"跃入攻击" :
+        tactical::IsNewCraft(entry.tech) && tactical::NewCraft(entry.tech).landing ? L"先移后攻" :
         entry.move ? (entry.cast ? L"蓄力后接近" : L"可先接近") : L"原地施放";
     Text(window, textLeft, second, mode, brown, textRight, font);
     if (entry.tech) {
-        const auto cast = entry.cast ? std::format(L"蓄力 {}", entry.cast) : std::wstring(L"瞬发");
+        const auto cast = entry.cast ? std::format(L"{} {}", entry.tech == 97106 ? L"咏唱" : L"蓄力", entry.cast)
+            : std::wstring(L"瞬发");
         Right(window, textRight, second, std::format(L"{} / 再动 {} AT", cast, entry.recovery), teal, font);
     } else {
         Right(window, textRight, second, L"使用药品或料理时触发", teal, font);

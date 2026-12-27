@@ -240,6 +240,7 @@ struct ViewPlayback {
     int pose = 0;
     int poseOffset = 0;
     int travel = 0;
+    int exitStart = -1; // 击后移动从伤害、反击与击退展示完毕后开始。
     int impact = 0;
     std::optional<bool> inspectionResult;
     int recoveryAt = -1;
