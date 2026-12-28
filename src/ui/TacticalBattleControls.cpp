@@ -1770,6 +1770,10 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         paperLabel(right - size, top, size + 1, value, color);
     };
     const int half = width / 2;
+    const auto& statFont = render::GetFontMetrics(render::ResolveFontId(12));
+    const int statGlyphHeight = statFont.fontHeight ? statFont.fontHeight
+        : statFont.doubleHeight > 0 ? statFont.doubleHeight : statFont.sHeight;
+    const int statTextInset = std::max(0, (statsPitch - statGlyphHeight) / 2);
     const auto columnLine = [&](int top) {
         Box(x + half, top + 2, 1, statsPitch - 4, 0xFFC7A670u, 228);
     };
@@ -1777,8 +1781,8 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         const int left = x + statInset + column * half;
         const int right = x + (column == 0 ? half : width) - statInset;
         const int labelWidth = right - left - render::TextMeasure(value, 12) - 4;
-        paperLabel(left, top, labelWidth, label, 4);
-        valueAt(right, top, value, color);
+        paperLabel(left, top + statTextInset, labelWidth, label, 4);
+        valueAt(right, top + statTextInset, value, color);
     };
     if (resistanceCount) {
         sectionLine(resistanceTop - 4);
@@ -1809,12 +1813,12 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         const int attackTop = gridTop + elementRows * statsPitch;
         Box(x + 8, attackTop, width - 16, statsPitch, 0xFFF0DCB4u, 226);
         columnLine(attackTop);
-        paperLabel(x + statInset, attackTop, half - 2 * statInset, L"普攻属性", 4);
+        paperLabel(x + statInset, attackTop + statTextInset, half - 2 * statInset, L"普攻属性", 4);
         const std::wstring school = unit->attackSchool ? MagicSchoolName(unit->attackSchool - 1) : L"无属性";
         const auto attack = unit->enchantTurns > 0 && unit->attackSchool
             ? std::format(L"{}系 · 附魔余 {} 动", school, unit->enchantTurns)
             : unit->attackSchool ? school + L"系" : school;
-        valueAt(x + width - statInset, attackTop, attack, 1);
+        valueAt(x + width - statInset, attackTop + statTextInset, attack, 1);
     }
     for (int i = 0; i < static_cast<int>(notes.size()); ++i)
         paperLabel(x + 9, y + noteTop + i * statsPitch, width - 18, PartyName(notes[i], width - 18), 4);
