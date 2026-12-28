@@ -51,8 +51,8 @@ inline SkillMenuLayout ReadSkillMenuLayout(int width, int height) noexcept
         return SkillMenuLayout{panelWidth, panelHeight, 12, 12, 12,
             margin, 31, 20, rowY, rowHeight, rows, rowY + rows * rowHeight + 5, panelHeight - 41};
     };
-    if (width >= 1500 && height >= 1000) return layout(680, 468, 26, kSkillMenuMaxRows);
-    if (width >= 1000 && height >= 700) return layout(590, 456, 24, kSkillMenuMaxRows);
+    if (width >= 1500 && height >= 1000) return layout(620, 442, 26, kSkillMenuMaxRows);
+    if (width >= 1000 && height >= 700) return layout(530, 430, 24, kSkillMenuMaxRows);
     if (width >= 760 && height >= 580) return layout(510, 414, 22, 9);
     return layout(436, 344, 20, 6);
 }

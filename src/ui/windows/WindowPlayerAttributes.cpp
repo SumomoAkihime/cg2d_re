@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "PlayerRosterEntry.hpp"
 #include "../TacticalStatusResistance.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/ChatHistory.hpp"
@@ -317,6 +318,7 @@ static void DrawPlayerDistances(const WindowInstance& window) {
 // 原型：窗口8；原全局：0x0054E390。
 static std::int32_t DrawPlayerAttributes(WindowInstance& window, std::int32_t value) {
     if ((window.state & 0x8000u) || window.scriptHidden) return WindowRuntime_DrawDefault(window, value);
+    playerRosterEntry::Draw(window, static_cast<ElementId>(WindowPlayerAttributesElementId::HandleButtons_39));
     // 同层按入队逆序绘制。先登记透明标签和数值，原生底色、外框及按钮仍交给窗口绘制。
     const bool labels = DrawPlayerAttributeLabels(window);
     if (auto* original = window.FindElementById(WindowPlayerAttributesElementId::Element40))
@@ -418,6 +420,7 @@ static std::int32_t WindowPlayerAttributes_HandleButtons(WindowInstance& callbac
         hint = L"切换成玩家称号视窗。";
         break;
     case WindowPlayerAttributesElementId::HandleButtons_39:
+        if (playerRosterEntry::Available(callbackWindow)) return playerRosterEntry::Handle(callbackWindow, state);
         if (callbackWindow.ownerSession->Connection().PukVersion() < 8u) {
             auto* const indexedElement = currentWindow->FindElementById(elementId);
             if (indexedElement) {
@@ -542,6 +545,7 @@ static void WindowPlayerAttributes_Refresh(WindowInstance* callbackWindow)
 // 原函数：0x00475DF0。
 static std::int32_t WindowPlayerAttributes_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
+    playerRosterEntry::Update(callbackWindow, static_cast<ElementId>(WindowPlayerAttributesElementId::HandleButtons_39));
     if (auto* profileTab = callbackWindow.FindElementById(WindowPlayerAttributesElementId::HandleButtons_36)) {
         profileTab->visible = WindowRuntime_HidesHudWindow(*callbackWindow.ownerSession, WindowId_PlayerProfile) ? 0 : 1;
     }

@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "PlayerRosterEntry.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/PlayerState.hpp"
 #include "../../world/NameColors.hpp"
@@ -276,7 +277,13 @@ static WindowElementPrototype gWindowElements55FD60[73] { // 原全局：0x0055F
 };
 
 // 原型：窗口7；原全局：0x0054E360。
-WindowPrototype gWindowPrototypePlayerProfile {0, 4, 15, 97, 315, 261, 0x80000080u, 73, gWindowElements55FD60, &WindowPlayerProfile_Update, &WindowRuntime_DrawDefault, &WindowPlayerProfile_Release}; // 7: 54E360
+static std::int32_t DrawPlayerProfile(WindowInstance& window, std::int32_t value)
+{
+    playerRosterEntry::Draw(window, static_cast<ElementId>(WindowPlayerProfileElementId::HandleButtons_22));
+    return WindowRuntime_DrawDefault(window, value);
+}
+
+WindowPrototype gWindowPrototypePlayerProfile {0, 4, 15, 97, 315, 261, 0x80000080u, 73, gWindowElements55FD60, &WindowPlayerProfile_Update, &DrawPlayerProfile, &WindowPlayerProfile_Release}; // 7: 54E360
 
 // 窗口函数实现。
 
@@ -357,6 +364,7 @@ static std::int32_t WindowPlayerProfile_HandleButtons(WindowInstance& callbackWi
         hint = L"切换成玩家称号视窗。";
         break;
     case WindowPlayerProfileElementId::HandleButtons_22:
+        if (playerRosterEntry::Available(callbackWindow)) return playerRosterEntry::Handle(callbackWindow, state);
         if (callbackWindow.ownerSession->Connection().PukVersion() < 8u) {
             auto* const indexedElement = currentWindow->FindElementById(elementId);
             if (indexedElement) {
@@ -594,6 +602,7 @@ static void WindowPlayerProfile_Refresh(WindowInstance* callbackWindow)
 // 原函数：0x00474540。
 static std::int32_t WindowPlayerProfile_Update(WindowInstance& callbackWindow, const std::int32_t)
 {
+    playerRosterEntry::Update(callbackWindow, static_cast<ElementId>(WindowPlayerProfileElementId::HandleButtons_22));
     WindowPlayerProfile_Refresh(&callbackWindow);
     return 1;
 }

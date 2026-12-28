@@ -602,7 +602,7 @@ static WindowElementPrototype gWindowElements563500[259] { // 原全局：0x0056
 };
 
 // 原型：窗口15；原全局：0x0054E540。
-WindowPrototype gWindowPrototypePetList {0, 4, 3, 85, 323, 281, 0x80010101u, 259, gWindowElements563500, &WindowPetList_Update, &rosterWindow::DrawPetList, &WindowRuntime_ReleaseDefault}; // 15: 54E540
+WindowPrototype gWindowPrototypePetList {0, 4, 3, 85, 323, 281, 0x80010101u, 259, gWindowElements563500, &WindowPetList_Update, &WindowRuntime_DrawDefault, &WindowRuntime_ReleaseDefault}; // 15: 54E540
 
 // 窗口函数实现。
 
@@ -1086,7 +1086,6 @@ static std::int32_t WindowPetList_Update(WindowInstance& callbackWindow, const s
         business.valuesD2EAA0[2] = -1;
     }
     WindowPetList_Refresh(&callbackWindow);
-    rosterWindow::UpdateEntry(callbackWindow);
     return 1;
 }
 

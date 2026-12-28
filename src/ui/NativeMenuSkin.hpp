@@ -22,6 +22,15 @@ inline void Panel(int x, int y, int width, int height, std::uint32_t edge, std::
         static_cast<std::int16_t>(width), static_cast<std::int16_t>(height), static_cast<std::uint8_t>(layer - 1), edge);
 }
 
+inline void DrawDivider(int x, int y, int width)
+{
+    if (width <= 0) return;
+    render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
+        static_cast<std::int16_t>(width), 1, 223, 0xFFAD9161u);
+    render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y + 1),
+        static_cast<std::int16_t>(width), 1, 223, 0xFFFFF9E1u);
+}
+
 inline void DrawFrame(const WindowInstance& window, std::uint8_t layer = 221,
     const wchar_t* texture = L"effects/arcane-ui/skills-background.png", std::uint32_t fill = 0xFF000001u,
     std::array<int, 4> sourceY = {0, 181, 258, 370})

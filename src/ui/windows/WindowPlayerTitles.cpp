@@ -1,6 +1,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/network/CgConnection.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "PlayerRosterEntry.hpp"
 #include "../controls/TextInputControl.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "../../world/PlayerState.hpp"
@@ -189,7 +190,13 @@ static WindowElementPrototype gWindowElements560F50[] { // 原全局：0x00560F5
 };
 
 // 原型：窗口9；原全局：0x0054E3C0。
-WindowPrototype gWindowPrototypePlayerTitles {0, 4, 15, 97, 315, 261, 0x80000080u, static_cast<int>(std::size(gWindowElements560F50)), gWindowElements560F50, &WindowPlayerTitles_Update, &WindowRuntime_DrawDefault, &WindowPlayerTitles_Release}; // 9: 54E3C0
+static std::int32_t DrawPlayerTitles(WindowInstance& window, std::int32_t value)
+{
+    playerRosterEntry::Draw(window, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_21));
+    return WindowRuntime_DrawDefault(window, value);
+}
+
+WindowPrototype gWindowPrototypePlayerTitles {0, 4, 15, 97, 315, 261, 0x80000080u, static_cast<int>(std::size(gWindowElements560F50)), gWindowElements560F50, &WindowPlayerTitles_Update, &DrawPlayerTitles, &WindowPlayerTitles_Release}; // 9: 54E3C0
 
 // 窗口函数实现。
 
@@ -293,6 +300,8 @@ static std::int32_t WindowPlayerTitles_HandleButtons(WindowInstance& callbackWin
     case WindowPlayerTitlesElementId::HandleButtons_18:
     case WindowPlayerTitlesElementId::HandleButtons_19:
     case WindowPlayerTitlesElementId::HandleButtons_21: {
+        if (elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_21)
+            && playerRosterEntry::Available(callbackWindow)) return playerRosterEntry::Handle(callbackWindow, state);
         if (elementId == static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_21) && callbackWindow.ownerSession->Connection().PukVersion() < 8u) {
             setImage(0x3C111);
             return 0;
@@ -572,6 +581,7 @@ static void WindowPlayerTitles_Refresh(WindowInstance* callbackWindow)
 // 原函数：0x004774C0。
 static std::int32_t WindowPlayerTitles_Update(WindowInstance& callbackWindow, const std::int32_t value)
 {
+    playerRosterEntry::Update(callbackWindow, static_cast<ElementId>(WindowPlayerTitlesElementId::HandleButtons_21));
     auto& business = callbackWindow.ownerSession->UiFrame().native.business;
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;

@@ -8,6 +8,7 @@
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "cg/render/TextPendingQueue.hpp"
 #include "cg/render/Palette.hpp"
+#include "cg/text/Encoding.hpp"
 #include "cg/resource/AnimationRuntime.hpp"
 #include "cg/resource/GraphicInfo.hpp"
 #include "cg/resource/GraphicRead.hpp"
@@ -144,6 +145,26 @@ void centered(int x, int y, int width, std::wstring_view value, std::int8_t colo
     text(x + offset, y, width - offset, value, color, font);
 }
 
+void fittedText(int x, int y, int width, std::wstring_view value, std::int8_t color = kText,
+    int font = kBodyFont, bool center = false)
+{
+    if (width <= 0) return;
+    if (font == kBodyFont && render::TextMeasure(value, font) > width) font = kSmallFont;
+    std::wstring label(value);
+    if (render::TextMeasure(label, font) > width) {
+        constexpr std::wstring_view ellipsis = L"…";
+        const int available = width - render::TextMeasure(ellipsis, font);
+        if (available < 0) return;
+        auto count = value.size();
+        while (count > 0 && render::TextMeasure(value.substr(0, count), font) > available)
+            count = cg::text::Previous(value, count);
+        label.assign(value.substr(0, count));
+        label.append(ellipsis);
+    }
+    if (center) centered(x, y, width, label, color, font);
+    else text(x, y, width, label, color, font);
+}
+
 void rule(int x, int y, int width, std::uint8_t layer = 222)
 {
     for (int offset = 0; offset < width; offset += 432) {
@@ -180,16 +201,19 @@ void drawRow(const WindowInstance& window, const MercenaryPanelRect& rect,
     rectangle(x + 1, y + 1, rect.width - 2, rect.height - 1, fill);
     if (kind == MercenaryPanelKind::roster) {
         const auto entry = parseEntry(value);
-        text(x + 9, y + 7, rect.width - 65, entry.name, kRowText);
-        text(x + rect.width - 48, y + 9, 43,
-            entry.vacant ? L"空闲" : entry.inParty ? L"在队" : L"离队", kMutedText, kSmallFont);
+        const auto state = entry.vacant ? L"空闲" : entry.inParty ? L"在队" : L"离队";
+        const int stateWidth = render::TextMeasure(state, kSmallFont);
+        const int stateX = x + rect.width - 9 - stateWidth;
+        fittedText(x + 9, y + 7, stateX - x - 19, entry.name, kRowText);
+        text(stateX, y + 9, stateWidth + 1, state, kMutedText, kSmallFont);
         const auto health = entry.vacant ? std::wstring(L"等待招募") :
             L"生命 " + std::to_wstring(entry.hp) + L"/" + std::to_wstring(entry.maxHp);
-        text(x + 9, y + 29, rect.width - 18, health, kMutedText, kSmallFont);
+        fittedText(x + 9, y + 29, rect.width - 18, health, kMutedText, kSmallFont);
     } else {
         text(x + 10, y + 9, 20, std::to_wstring(row + 1), kMutedText, kSmallFont);
-        text(x + 30, y + 7, rect.width - 39, trim(value), kRowText);
+        fittedText(x + 30, y + 7, rect.width - 39, trim(value), kRowText);
     }
+    if (hovered) window.ownerSession->UiFrame().hoverText = value;
 }
 
 void drawHealth(int x, int y, int width, const RosterEntry& entry)
@@ -221,20 +245,20 @@ void drawDetail(const WindowInstance& window, const Layout& box, MercenaryPanelK
     const int left = x + 10, width = box.detailWidth - 20, bottom = y + box.detailHeight - 10;
     rectangle(x, y, box.detailWidth, box.detailHeight, kDetailBackground);
     if (kind == MercenaryPanelKind::management) {
-        text(left, y + 12, width, trim(value), kLightText);
+        fittedText(left, y + 12, width, trim(value), kLightText);
         paragraph(left, y + 45, width, bottom, commandDescription(trim(value)));
         text(left, bottom - 16, width, L"按确定执行所选指令。", kLightText, kSmallFont);
         return;
     }
     const auto entry = parseEntry(value);
-    text(left, y + 12, width, entry.name, kLightText);
+    fittedText(left, y + 12, width, entry.name, kLightText);
     if (entry.vacant) {
         text(left, y + 42, width, L"空闲席位", kLightText);
         paragraph(left, y + 79, width, bottom, L"招募新的佣兵加入队伍。招募后可在这里查看状态、整备与培养伙伴。");
         return;
     }
-    text(left, y + 42, width, entry.inParty ? L"在队 · 随行中" : L"离队 · 可召回", kLightText);
-    text(left, y + 75, width,
+    fittedText(left, y + 42, width, entry.inParty ? L"在队 · 随行中" : L"离队 · 可召回", kLightText);
+    fittedText(left, y + 75, width,
         L"生命 " + std::to_wstring(entry.hp) + L"/" + std::to_wstring(entry.maxHp), kLightText);
     drawHealth(left, y + 100, width, entry);
     paragraph(left, y + 128, width, bottom, entry.inParty ?
@@ -299,21 +323,27 @@ void drawVisualCard(const WindowInstance& window, MercenaryPanelKind kind,
         centered(x + 8, y + 77, width - 16, L"空闲席位", kMutedText);
     }
     rule(x + 10, y + 146, width - 20, 223);
-    centered(x + 8, y + 155, width - 16, entry.name.empty() ? L"空闲席位" : entry.name, kRowText);
+    fittedText(x + 8, y + 155, width - 16, entry.name.empty() ? L"空闲席位" : entry.name,
+        kRowText, kBodyFont, true);
     if (vacant) {
         centered(x + 8, y + 185, width - 16, L"选择招募伙伴", kMutedText, kSmallFont);
         return;
     }
     const auto level = L"Lv." + std::to_wstring(std::max(0, entry.level));
-    if (kind == MercenaryPanelKind::roster) text(x + 10, y + 180, width - 66, level, kText, kSmallFont);
-    else centered(x + 8, y + 180, width - 16, level, kText, kSmallFont);
     const auto job = entry.jobName.empty() ? L"职业 " + std::to_wstring(entry.jobId) : std::wstring(entry.jobName);
-    centered(x + 8, y + 200, width - 16, job, kRowText);
+    fittedText(x + 8, y + 200, width - 16, job, kRowText, kBodyFont, true);
+    std::wstring_view state;
     if (kind == MercenaryPanelKind::roster) {
-        const auto state = entry.state == 1 ? L"在队" : entry.state == 2 ? L"离队" :
+        state = entry.state == 1 ? L"在队" : entry.state == 2 ? L"离队" :
             entry.state == 3 ? L"可召回" : entry.state == 4 ? L"待遣返" : L"已招募";
-        text(x + width - 56, y + 180, 48, state, kMutedText, kSmallFont);
-    }
+        const int stateWidth = render::TextMeasure(state, kSmallFont);
+        const int stateX = x + width - 10 - stateWidth;
+        fittedText(x + 10, y + 180, stateX - x - 20, level, kText, kSmallFont);
+        text(stateX, y + 180, stateWidth + 1, state, kMutedText, kSmallFont);
+    } else fittedText(x + 8, y + 180, width - 16, level, kText, kSmallFont, true);
+    if (hovered)
+        window.ownerSession->UiFrame().hoverText = std::wstring(entry.name) + L" · " + level + L" · " + job +
+            (state.empty() ? std::wstring{} : L" · " + std::wstring(state));
 }
 
 void drawCatalogue(WindowInstance& window, MercenaryPanelKind kind, std::wstring_view title,

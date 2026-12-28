@@ -1,7 +1,6 @@
 // 由 WindowPetList.cpp 在 cg::ui::detail 内引入。编队草稿随连接与角色绑定，窗口不保存宠物指针。
 namespace rosterWindow {
 
-constexpr ElementId Entry = 260;
 constexpr ElementId Close = 1, Refresh = 2, Save = 3, Balanced = 4, Solo = 5;
 constexpr ElementId Select = 10, Active = 20, Fewer = 30, More = 40, Pet = 50;
 constexpr ElementId Training = 6, LearnMember = 60, LearnPet = 70;
@@ -22,16 +21,30 @@ static void Area(WindowInstance& window, ElementId id, int x, int y, int width, 
 }
 
 constexpr int Ink = 0x8C, Muted = 0xFC, White = 0x80, Gold = 0xF4;
+constexpr int BodyFont = 12;
+
+static std::wstring Fit(std::wstring_view label, int width, int font)
+{
+    if (render::TextMeasure(label, font) <= width) return std::wstring(label);
+    constexpr std::wstring_view ellipsis = L"…";
+    if (render::TextMeasure(ellipsis, font) > width) return {};
+    const int available = width - render::TextMeasure(ellipsis, font);
+    std::size_t end = label.size();
+    while (end && render::TextMeasure(label.substr(0, end), font) > available)
+        end = cg::text::Previous(label, end);
+    return std::wstring(label.substr(0, end)) + std::wstring(ellipsis);
+}
 
 static void Text(const WindowInstance& window, int x, int y, int width, int height,
-    std::wstring_view label, int color = Ink, int font = 12, bool center = false)
+    std::wstring_view label, int color = Ink, int font = BodyFont, bool center = false)
 {
     const auto face = static_cast<std::int8_t>(font);
-    const int left = x + (center ? std::max(0, (width - render::TextMeasure(label, face)) / 2) : 0);
+    const auto fitted = Fit(label, width, face);
+    const int left = x + (center ? std::max(0, (width - render::TextMeasure(fitted, face)) / 2) : 0);
     const int top = y + (height - render::GetFontMetrics(face).sHeight) / 2;
     const std::array<std::int32_t, 4> clip{window.x + x, window.y + y, window.x + x + width, window.y + y + height};
     render::DrawText2_456670(static_cast<std::int16_t>(window.x + left), static_cast<std::int16_t>(window.y + top),
-        4, face, static_cast<std::int8_t>(color), label, 0, &clip);
+        4, face, static_cast<std::int8_t>(color), fitted, 0, &clip);
 }
 
 static void Button(WindowInstance& window, ElementId id, std::wstring_view label, bool enabled = true, bool active = false)
@@ -62,34 +75,6 @@ static void Plaque(const WindowInstance& window, int x, int y, int width, int ro
         render::DrawPngImage(L"effects/arcane-ui/battle-plaques.png", &src, window.x + x + target[part],
             window.y + y, target[part + 1] - target[part], 40, 0xFFFFFFFFu, 221);
     }
-}
-
-static std::int32_t Open(WindowInstance& window, ElementId, std::int32_t events)
-{
-    auto& session = *window.ownerSession;
-    if (events & MouseFlag_Hover) session.UiFrame().hoverText = L"分配六个战棋席位，安排佣兵和宠物的首发顺序。";
-    if (!(events & MouseFlag_LDownEvent) || !session.TacticalProtocol().rosterAvailable ||
-        session.Tactical().Active()) return 0;
-    if (auto* existing = WindowRuntime_States(session)[WindowId_TacticalRoster].window) {
-        existing->state |= component_detail::WIN_STATE_FOCUS;
-    } else if (WindowRuntime_Open(session, WindowId_TacticalRoster)) {
-        (void)tactical::RequestRoster(session);
-    }
-    return 1;
-}
-
-static void UpdateEntry(WindowInstance& window)
-{
-    auto& session = *window.ownerSession;
-    const bool visible = session.TacticalProtocol().rosterAvailable && !session.Tactical().Active();
-    if (visible || window.FindElementById(Entry)) Area(window, Entry, 202, 5, 77, 20, Open, visible);
-}
-
-static std::int32_t DrawPetList(WindowInstance& window, std::int32_t value)
-{
-    // 宠物底图与 3 号文字同层，原窗口应最后入队。
-    if (!(window.state & 0x8000u) && !window.scriptHidden) Button(window, Entry, L"战棋编队");
-    return WindowRuntime_DrawDefault(window, value);
 }
 
 static int PetCount(const tactical::RosterMember& member, bool readyOnly)
@@ -285,21 +270,25 @@ static void MemberCard(WindowInstance& window, const tactical::Roster& roster, i
     const auto& member = roster.members[i];
     const int y = RowTop + i * RowHeight;
     const bool chosen = i == roster.selected;
-    const bool hover = Hover(window, Select + i);
+    const bool hover = Hover(window, Select + i) || Hover(window, Active + i)
+        || Hover(window, Fewer + i) || Hover(window, More + i);
     const int ink = chosen || hover ? White : Ink;
     Plaque(window, 21, y, 287, hover ? 1 : chosen ? 2 : member.active ? 0 : 3);
     const auto* player = window.ownerSession->WorldScene().player.get();
     if (!member.mine || member.mercenary || !player ||
         !petVisual::Sprite(player->imageNo, window.x + 25, window.y + y + 3, 31, 34))
         Icon(window, 28, y + 7, member.mercenary ? 1 : 6, 26);
-    Text(window, 67, y + 4, 92, 17, member.name, ink, 10);
-    Text(window, 67, y + 21, 92, 16, member.missing ? L"缺宠" : member.mercenary ? L"佣兵" : member.mine ? L"本人" : L"队友",
+    const auto role = member.missing ? L"缺宠" : member.mercenary ? L"佣兵" : member.mine ? L"本人" : L"队友";
+    Text(window, 64, y + 3, 94, 18, member.name, ink);
+    Text(window, 64, y + 21, 94, 16, role,
         chosen || hover ? Gold : Muted);
+    if (hover) window.ownerSession->UiFrame().hoverText = std::format(L"{}（{}）  宠物名额 {}/{}",
+        member.name, role, member.quota, member.capacity);
     if (member.mine && member.mercenary)
         Button(window, Active + i, member.active ? L"上阵" : L"休息", editable, member.active);
     else Text(window, 162, y, 44, 40, member.active ? L"上阵" : L"休息", ink, 12, true);
     Button(window, Fewer + i, L"-", editable && roster.leader && member.quota > 0);
-    Text(window, 236, y, 38, 40, std::format(L"{}/{}", member.quota, member.capacity), ink, 10, true);
+    Text(window, 236, y, 38, 40, std::format(L"{}/{}", member.quota, member.capacity), ink, BodyFont, true);
     Button(window, More + i, L"+", editable && roster.leader && member.active && member.quota < member.capacity);
 }
 
@@ -315,24 +304,25 @@ static void PetCard(WindowInstance& window, const tactical::RosterMember& owner,
     Plaque(window, 315, y, 272, hover ? 1 : !pet.ready ? 3 : 0);
     const auto& scene = window.ownerSession->WorldScene();
     bool drawn = false;
-    std::wstring detail = std::format(L"第 {} 栏", pet.slot + 1);
+    std::wstring detail = std::format(L"第{}栏", pet.slot + 1);
     if (owner.mine && !owner.mercenary && scene.petRecords && pet.slot >= 0 && pet.slot < 5) {
         const auto& local = (*scene.petRecords)[pet.slot];
         if (local.used && (pet.name == local.name6AC.data() || pet.name == local.name6BD.data())) {
             drawn = petVisual::Sprite(local.imageNo6A0, window.x + 319, window.y + y + 4, 32, 32);
-            detail = std::format(L"Lv.{}   第 {} 栏", local.value08, pet.slot + 1);
+            detail = std::format(L"Lv.{}  第{}栏", local.value08, pet.slot + 1);
         }
     }
     if (!drawn) Icon(window, 322, y + 7, 8, 26);
-    Text(window, 362, y + 4, 128, 17, pet.name, hover ? White : Ink, 10);
-    Text(window, 362, y + 21, 128, 16, detail, hover ? White : Muted);
+    Text(window, 358, y + 3, 122, 18, pet.name, hover ? White : Ink);
+    Text(window, 358, y + 21, 122, 16, detail, hover ? White : Muted);
+    if (Hover(window, Pet + i)) window.ownerSession->UiFrame().hoverText = std::format(L"{}  {}", pet.name, detail);
     if (pet.ready && pet.rank && owner.active) {
         // 用同一套名牌标出顺序。缩小后保留左侧编号分隔和右侧星饰。
         const int top = first ? 80 : 120;
         const render::PngRectangle badge{0, top, 100, top + 40};
         render::DrawPngImage(L"effects/arcane-ui/battle-plaques.png", &badge,
             window.x + 488, window.y + y + 7, 82, 26, 0xFFFFFFFFu, 222);
-        Text(window, 490, y + 7, 28, 26, std::to_wstring(pet.rank), first ? Gold : Ink, 10, true);
+        Text(window, 490, y + 7, 28, 26, std::to_wstring(pet.rank), first ? Gold : Ink, BodyFont, true);
         Text(window, 522, y + 7, 37, 26, first ? L"首发" : L"候补", first ? White : Ink, 12, true);
     } else {
         const auto status = !pet.ready ? (pet.rank ? std::format(L"不可用 · {}", pet.rank) : L"不可出战") :
@@ -349,11 +339,11 @@ static void SoloPreview(WindowInstance& window, const tactical::RosterMember& me
     if (!member.mine || member.mercenary || !player ||
         !petVisual::Sprite(player->imageNo, window.x + 50, window.y + 192, 68, 76))
         Icon(window, 68, 214, 6, 32);
-    Text(window, 149, 183, 155, 24, member.name, Ink, 1);
+    Text(window, 149, 183, 155, 24, member.name, Ink, 10);
     if (member.training >= 0)
-        Text(window, 149, 212, 155, 18, std::format(L"调教等级  {}", member.training), Ink, 10);
-    Text(window, 149, 235, 155, 18, std::format(L"首发宠物  {} / {}",
-        std::min(PetCount(member, true), member.quota), member.quota), Ink, 10);
+        Text(window, 149, 212, 155, 18, std::format(L"调教等级  {}", member.training));
+    Text(window, 149, 235, 155, 18, std::format(L"首发宠物  {}/{}",
+        std::min(PetCount(member, true), member.quota), member.quota));
     Text(window, 149, 258, 155, 18, member.next > 0 ? std::format(L"调教 {} 级增加名额", member.next) :
         L"已达到携宠上限", Muted);
 }
@@ -366,8 +356,11 @@ static void TrainingCard(WindowInstance& window, ElementId button, int x, int y,
     const int next = learned == 0 ? 2 : learned + 1;
     const auto status = learned < 0 ? L"当前不可训练" : learned == 0 ? std::format(L"未学习 · 上限 {} 人", limit)
         : std::format(L"已学 {} 人 · 可用 {} 人", learned, std::min(limit, learned));
-    Text(window, x + 12, y + 2, width - 118, 19, name, selected ? White : Ink, 10);
+    Text(window, x + 12, y + 2, width - 118, 19, name, selected ? White : Ink);
     Text(window, x + 12, y + 21, width - 118, 17, status, selected ? White : Muted);
+    const ElementId row = button >= LearnPet ? Pet + button - LearnPet : Select + button - LearnMember;
+    if (Hover(window, button) || Hover(window, row))
+        window.ownerSession->UiFrame().hoverText = std::format(L"{}  {}", name, status);
     if (learned < 0) return;
     const bool canLearn = next <= limit;
     const auto label = learned == 4 ? L"已学满" : !canLearn ? L"职阶不足" : std::format(L"学习 {} 人", next);
@@ -435,7 +428,7 @@ static std::int32_t Draw(WindowInstance& window, std::int32_t value)
         if (i < assigned) Icon(window, 241 + 30 * i, 43, i < people ? 6 : 8, 24);
         else Text(window, 241 + 30 * i, 35, 24, 40, L"○", White, 1, true);
     }
-    Text(window, 428, 35, 141, 40, std::format(L"已分配  {} / 6", assigned), valid ? White : Gold, 1, true);
+    Text(window, 428, 35, 141, 40, std::format(L"已分配 {}/6", assigned), valid ? White : Gold, 10, true);
     Text(window, 31, 76, 122, 24, L"队伍成员", Ink, 10);
     Text(window, 157, 76, 53, 24, L"出场", Ink, 12, true);
     Text(window, 210, 76, 90, 24, roster.leader ? L"名额 / 上限" : L"队长分配", Ink, 12, true);
@@ -464,8 +457,8 @@ static std::int32_t Draw(WindowInstance& window, std::int32_t value)
     else if (selected.mine && PetCount(selected, true) < selected.quota) tip = L"当前人物可首发的宠物少于分配名额。";
     else if (people == 1) tip = L"仅有一人上阵时，人物倒地即战败。";
     Text(window, 66, 345, 514, 18, tip, valid && !selected.missing ? Muted : 6);
-    Button(window, Solo, L"1 人 5 宠", editable);
-    Button(window, Balanced, L"3 人 3 宠", editable);
+    Button(window, Solo, L"1人5宠", editable);
+    Button(window, Balanced, L"3人3宠", editable);
     Button(window, Save, state.rosterSaving ? L"保存中" : L"保存编队", valid && editable, valid && editable);
     render::ClearTextQueueTail_456D50(4);
     return WindowRuntime_DrawDefault(window, value);

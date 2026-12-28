@@ -23,7 +23,6 @@
 #include "../../world/WorldUpdateDependencies.hpp"
 
 #include <algorithm>
-#include <filesystem>
 
 namespace cg::ui {
 
@@ -76,10 +75,10 @@ static constexpr wchar_t InventoryBarImage[] = L"effects/arcane-ui/inventory-sor
 static constexpr int InventoryBarWidth = 250;
 static constexpr int InventoryBarHeight = 19;
 static constexpr int InventoryButtonWidth = 42;
-static constexpr int InventoryButtonHeight = 17;
+static constexpr int InventoryButtonHeight = 20;
 static constexpr int InventoryWalletX = 187;
 static constexpr int InventorySortX = InventoryWalletX + InventoryButtonWidth + 1;
-static constexpr int InventoryButtonY = 28;
+static constexpr int InventoryButtonY = 27;
 
 static bool WindowInventory_ArcaneOpen(session::ClientSession& session)
 {
@@ -196,14 +195,6 @@ static void WindowInventory_UpdateButtons(WindowInstance& window)
         button = WindowInventory_Entry(window, WindowInventoryElementId::SortBag,
             InventoryButtonWidth, InventoryButtonHeight, WindowInventory_SortBag);
         if (!bar) {
-            // 未同步图集的客户端沿用旧金额栏，整理留在标题栏，避免图形与热区错位。
-            std::error_code error;
-            if (!std::filesystem::is_regular_file(InventoryBarImage, error)) {
-                button->x = 209;
-                button->y = 5;
-                button->visible = 1;
-                return;
-            }
             // 原底图 244290 已含钱包和 G。替换金额行，按同序号、较大 ID 排在两组数字之后、底图之前。
             bar = &WindowRuntime_AddElement(window, static_cast<ElementId>(WindowInventoryElementId::AmountBar));
             bar->type = WindowElementType_PngImage;
@@ -230,7 +221,9 @@ static void WindowInventory_UpdateButtons(WindowInstance& window)
     bar->visible = button->visible;
     if (wallet) {
         wallet->x = compact ? InventoryWalletX : 221;
+        wallet->y = compact ? InventoryButtonY : 28;
         wallet->width = compact ? InventoryButtonWidth : 49;
+        wallet->height = compact ? InventoryButtonHeight : 17;
     }
     if (money && money->type == WindowElementType_Number) {
         money->x = compact ? 180 : 198;
@@ -942,19 +935,13 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
         return render::DrawPngImage(InventoryBarImage, &frame, currentWindow->x + x, currentWindow->y + y,
             width, height, 0xFFFFFFFFu, 223);
     };
-    const auto drawButton = [&](const WindowElement& button, int column, int state, std::wstring_view caption) {
-        if (drawPart(column * InventoryButtonWidth, InventoryBarHeight + state * InventoryButtonHeight,
-                button.x, button.y, InventoryButtonWidth, InventoryButtonHeight) < 0) {
-            constexpr std::uint32_t fill[] = {0xFF3A6968u, 0xFF4A9ABFu, 0xFF214F52u};
-            const int x = currentWindow->x + button.x, y = currentWindow->y + button.y;
-            detail::arcaneButtonSkin::DrawPanelCaption(x, y, button.width, button.height, caption, state, true);
-            render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
-                InventoryButtonWidth, InventoryButtonHeight, 223, fill[state]);
-        }
+    const auto drawButton = [&](const WindowElement& button, std::wstring_view caption, bool enabled,
+                                bool hovered, bool pressed) {
+        detail::arcaneButtonSkin::DrawTextButton(currentWindow->x + button.x, currentWindow->y + button.y,
+            button.width, button.height, caption, hovered, false, pressed, enabled);
     };
-    const int sortState = detail::arcaneButtonSkin::ColorFrame(sort->mouseState == WindowMouseState_Hover,
-        false, sort->mouseState == WindowMouseState_Press, WindowInventory_CanSort(*currentWindow->ownerSession));
-    drawButton(*sort, 1, sortState, L"整理");
+    drawButton(*sort, L"整理", WindowInventory_CanSort(*currentWindow->ownerSession),
+        sort->mouseState == WindowMouseState_Hover, sort->mouseState == WindowMouseState_Press);
     const auto* bar = currentWindow->FindElementById(WindowInventoryElementId::AmountBar);
     if (!bar || !bar->visible) {
         WindowRuntime_DrawCurrent(callbackWindow);
@@ -970,8 +957,7 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
         number->data.number->style = text.size() > (gold ? 7u : 6u) ? 0 : 3;
         if (text.size() > 8) return;
         const int iconX = gold ? 108 : (text.size() == 8 ? 26 : 28);
-        drawPart(gold ? 104 : 84, InventoryBarHeight, iconX, InventoryButtonY,
-            gold ? 14 : 20, InventoryButtonHeight);
+        drawPart(gold ? 104 : 84, InventoryBarHeight, iconX, 28, gold ? 14 : 20, 17);
     };
     drawAmount(WindowInventoryElementId::RefreshExtraValue, inventory.valueText, false);
     drawAmount(WindowInventoryElementId::RefreshMoney, inventory.moneyText, true);
@@ -979,7 +965,7 @@ static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const s
     // 沿用钱包回调决定的悬停、数量窗保持按下状态，仅在本次绘制中跳过原宽图。
     auto& walletImage = wallet->data.graphic->imageNo;
     const int original = walletImage;
-    drawButton(*wallet, 0, original == 244292 ? 2 : original == 244293 ? 1 : 0, L"钱包");
+    drawButton(*wallet, L"钱包", true, original == 244293, original == 244292);
     walletImage = 0;
     WindowRuntime_DrawCurrent(callbackWindow);
     walletImage = original;

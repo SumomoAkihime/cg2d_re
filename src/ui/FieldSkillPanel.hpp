@@ -5,12 +5,12 @@
 namespace cg::ui::detail::fieldSkill {
 
 // 241×258 为原生窗口的命中尺寸，264×258 的 BIN 图右侧另有一段可拖动的羽饰。
-inline constexpr int Width = 428, Height = 470, ExtraX = Width - 241, ExtraY = Height - 258;
+inline constexpr int Width = 360, Height = 400, ExtraX = Width - 241, ExtraY = Height - 258;
 inline constexpr int Left = 14, Right = 221 + ExtraX, ScrollX = 223 + ExtraX;
-inline constexpr int TabX = 16, TabY = 31, TabWidth = 124, TabGap = 8, TabHeight = 28;
-inline constexpr int RowsY = 63, RowHeight = 31, CraftHeight = 36;
+inline constexpr int TabX = 16, TabY = 31, TabWidth = 104, TabGap = 8, TabHeight = 24;
+inline constexpr int RowsY = 59, RowHeight = 26, CraftHeight = 30;
 inline constexpr int InfoY = RowsY + 10 * RowHeight + 1, Bottom = 246 + ExtraY;
-inline constexpr int Font = 10, FontHeight = 16; // font.yml 的原生宋体，按目标字号栅格化。
+inline constexpr int Font = 12, FontHeight = 12; // font.yml 的原生宋体，按目标字号栅格化。
 
 // DrawGraphic 使用图档锚点。切片只重复无字、无装饰的区域，源和目标始终为 1:1。
 struct Bin {
@@ -87,7 +87,8 @@ inline void Frame(const WindowInstance& w, int image, bool tabs)
 inline void Title(const WindowInstance& w, std::wstring_view title, std::wstring_view counter)
 {
     // “职业”“技能名称”“等级”均由标题栏原图提供。
-    professionGuide::Text(w, 87, 10, title, 127, 315, Font);
+    const int titleRight = Width - 38 - render::TextMeasure(counter, Font);
+    professionGuide::Text(w, 87, 10, title, 127, titleRight, Font);
     professionGuide::Right(w, Width - 28, 10, counter, 127, Font);
 }
 
@@ -140,7 +141,7 @@ inline void Guide(const WindowInstance& w, const tactical::ProfessionGuide& guid
 {
     const int count = static_cast<int>(guide.rows.size());
     if (!count) {
-        professionGuide::Text(w, 114, Height / 2, L"当前职业暂无专属战技。", 0, Right, Font);
+        professionGuide::Text(w, Left + 11, Height / 2, L"当前职业暂无专属战技。", 0, Right, Font);
         return;
     }
     const int current = std::clamp(hover >= 0 ? hover : selected, 0, count - 1);
@@ -167,7 +168,7 @@ inline void Description(const WindowInstance& w, std::wstring_view text)
     for (const auto& line : render::Font::split(text, Font, Right - 37)) {
         if (y + FontHeight > Bottom) break;
         professionGuide::Text(w, 26, y, line, 0, Right - 6, Font);
-        y += 19;
+        y += 16;
     }
 }
 
