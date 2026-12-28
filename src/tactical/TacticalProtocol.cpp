@@ -2031,7 +2031,15 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
              (capability >= kDragonSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
                 IsDragonScene(scene)) ||
              (capability >= kMedalSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
-                IsMedalScene(scene))))
+                IsMedalScene(scene)) ||
+             (capability >= kAmberSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsAmberScene(scene)) ||
+             (capability >= kSingerSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsSingerScene(scene)) ||
+             (capability >= kDawnSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsDawnScene(scene)) ||
+             (capability >= kBaptismSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsBaptismScene(scene))))
             map.bossScene = scene;
     }
     for (const auto& entry : Sequence(root, "blocked", kBoardCells)) {
@@ -3956,6 +3964,26 @@ void UpdateProtocol(session::ClientSession& session)
         if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kMedalSceneCapability))
                 != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = kMedalSceneCapability;
+    }
+    if (state.capability < kAmberSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kAmberSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kAmberSceneCapability;
+    }
+    if (state.capability < kSingerSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSingerSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSingerSceneCapability;
+    }
+    if (state.capability < kDawnSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kDawnSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kDawnSceneCapability;
+    }
+    if (state.capability < kBaptismSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kBaptismSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kBaptismSceneCapability;
     }
     // 每个分页在接收并校验完整快照后独立执行，不等轮到本人或切到前台。
     RestoreLinkConsent(session);

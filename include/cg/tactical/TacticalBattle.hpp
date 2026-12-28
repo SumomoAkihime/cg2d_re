@@ -176,6 +176,34 @@ inline constexpr int kStorySceneCapability = 64;
 inline constexpr int kCurseSceneCapability = 65;
 inline constexpr int kIceWindSceneCapability = 66;
 inline constexpr int kSixTowerCapability = 67;
+inline constexpr int kBaptismSceneCapability = 73;
+inline constexpr bool IsBaptismScene(int scene) {
+    return scene == 5205201 || scene == 5205301 || scene == 5205901 || scene == 5206301 ||
+        scene == 5206302 || scene == 5206303 || scene == 5206304 || scene == 5206601 ||
+        scene == 5206701 || scene == 5206801 || scene == 5206901 || scene == 5207101 ||
+        scene == 5207501 || scene == 5207601 || scene == 5207701;
+}
+inline constexpr int kDawnSceneCapability = 72;
+inline constexpr bool IsDawnScene(int scene) {
+    return scene == 5231501 || scene == 5233001 || scene == 5233301 || scene == 5233401 ||
+        scene == 5233501 || scene == 5233701 || scene == 5233801 || scene == 5233901 ||
+        scene == 5234001 || scene == 5234301 || scene == 5234601 || scene == 5234801 ||
+        scene == 5234802 || scene == 5234803 || scene == 5234804;
+}
+inline constexpr int kSingerSceneCapability = 71;
+inline constexpr bool IsSingerScene(int scene) {
+    return scene == 5998201 || scene == 5998202 || scene == 5998203 || scene == 5998204 ||
+        scene == 5975201 || scene == 5998801 || scene == 5998501 || scene == 5998401 ||
+        scene == 5998802 || scene == 5999201 || scene == 5975901 || scene == 5975902 ||
+        scene == 5976101;
+}
+inline constexpr int kAmberSceneCapability = 70;
+inline constexpr bool IsAmberScene(int scene) {
+    return scene == 5956001 || scene == 5951001 || scene == 5970701 || scene == 5950201 ||
+        scene == 5971601 || scene == 5971401 || scene == 5971602 || scene == 5971603 ||
+        scene == 5973701 || scene == 5974301 || scene == 5974401 || scene == 5974302 ||
+        scene == 5974101;
+}
 inline constexpr int kMedalSceneCapability = 69;
 inline constexpr bool IsMedalScene(int scene) {
     return scene == 3324901 || scene == 3700201 || scene == 3700401 || scene == 3500101 ||

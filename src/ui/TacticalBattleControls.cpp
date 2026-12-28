@@ -1782,7 +1782,8 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
         scene == 2015801 || scene == 2016001 || scene == 2016101 || scene == 2016401;
     const bool towerBarrage = scene == 2016601 || scene == 2016801 || scene == 2011201;
     const bool dragon = scene == 2011401 || scene == 2011601;
-    const bool campaignScene = IsDragonScene(scene) || IsMedalScene(scene);
+    const bool campaignScene = IsDragonScene(scene) || IsMedalScene(scene) || IsAmberScene(scene) ||
+        IsSingerScene(scene) || IsDawnScene(scene) || IsBaptismScene(scene);
     const Cast* next = nullptr;
     const Unit* marked = nullptr;
     for (const auto& cast : visual.casts) {
@@ -1812,7 +1813,63 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
     std::wstring text;
     std::wstring_view hint;
     if (!next) {
-        if (scene == 3500801 && visual.wave == 1) {
+        if (scene == 5207101) {
+            text = L"圣魔双殿";
+            hint = L"先杀魔龙会触发魔封，先杀圣龙会触发死亡咆哮";
+        } else if (scene == 5206601 || scene == 5206701 || scene == 5206801 || scene == 5206901) {
+            text = L"龙之试炼";
+            hint = L"神使生命降至 45% 后可施放大地之怒，保留打断";
+        } else if (scene == 5207501) {
+            text = L"最后的洗礼 · 奥尔曼";
+            hint = L"近卫可能施放全场魔封，注意打断回复";
+        } else if (scene == 5207601) {
+            text = L"最后的洗礼 · 古尔迪亚";
+            hint = L"四系魔法轮换，留意中毒和大地之怒";
+        } else if (scene == 5207701) {
+            text = L"最后的洗礼 · 菲尔尼";
+            hint = L"四名士官长各擅一系，分散躲避弹幕";
+        } else if (scene == 5234301 && visual.wave == 1) {
+            text = L"地下实验室 · 1/2";
+            hint = L"清掉改造僵尸后，阿鲁巴斯会带九名援兵登场";
+        } else if (scene == 5234301 && visual.wave == 2) {
+            text = L"地下实验室 · 2/2";
+            hint = L"注意异常魔法，剩两只僵尸时可打断补援";
+        } else if (scene == 5234601 && visual.wave == 1) {
+            text = L"奇异之镜 · 1/2";
+            hint = L"恶梦鼠会施放昏睡，留好下一战的打断";
+        } else if (scene == 5234601 && visual.wave == 2) {
+            text = L"奇异之镜 · 2/2";
+            hint = L"露比可群体回复，鼠群剩两只时提防增援";
+        } else if (scene >= 5234801 && scene <= 5234804) {
+            static constexpr std::array<const wchar_t*,4> titles{
+                L"弭患之境 · 星门", L"弭患之境 · 月环", L"弭患之境 · 日轮", L"弭患之境 · 天穹"};
+            static constexpr std::array<const wchar_t*,4> tactics{
+                L"圣盾和近战点名，注意打断群体回复", L"留意攻击吸收，分散躲避弹幕",
+                L"提防攻击反弹，掩护被点名的队友", L"留意魔法反弹，分散躲避弹幕"};
+            text = titles[scene - 5234801];
+            hint = tactics[scene - 5234801];
+        } else if (scene == 5998501 && visual.wave == 1) {
+            text = L"幼体摇篮 · 1/2";
+            hint = L"下一战雪蕾洁与两名护卫登场，留好打断";
+        } else if (scene == 5998501 && visual.wave == 2) {
+            text = L"幼体摇篮 · 2/2";
+            hint = L"注意雪蕾洁的回复，分散站位";
+        } else if (scene == 5999201 && visual.wave >= 1 && visual.wave <= 5) {
+            static constexpr std::array<const wchar_t*,5> names{
+                L"真之顶 · 1/5 青龙", L"真之顶 · 2/5 白虎", L"真之顶 · 3/5 朱雀",
+                L"真之顶 · 4/5 玄武", L"真之顶 · 5/5 四使者"};
+            static constexpr std::array<const wchar_t*,5> tips{
+                L"留意中毒和回复，下一战白虎擅长近战", L"提防点名重击，下一战朱雀擅长火系魔法",
+                L"分散避开火焰，下一战玄武擅长防守", L"下一战四使者同时登场，保留回复和打断",
+                L"布欧可群体回复，保护血量较低的队友"};
+            text = names[visual.wave - 1];
+            hint = tips[visual.wave - 1];
+        } else if (scene == 5976101 && visual.wave >= 1 && visual.wave <= 3) {
+            text = std::format(L"星咏祭坛 · {}/3", visual.wave);
+            hint = visual.wave == 1 ? L"本战可打断荷特普对雪蕾洁的召唤" :
+                visual.wave == 2 ? L"本战可打断荷特普对半神约尔克的召唤" :
+                L"两名伙伴倒下后，荷特普可再召唤一人";
+        } else if (scene == 3500801 && visual.wave == 1) {
             text = L"研究管理室 · 三忍";
             hint = L"三忍撤退后盖美拉登场，留好打断技能";
         } else if ((scene == 4606501 || scene == 4606001) && visual.wave == 1) {
@@ -1829,10 +1886,20 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
         if (campaignScene) {
             const auto* source = FindUnit(visual, next->unit);
             const auto* title = DragonCastName(next->tech);
+            if (scene == 5234301 && next->tech == 9301) {
+                title = L"召唤改造僵尸";
+            } else if (scene == 5234601 && next->tech == 9301) {
+                title = L"召唤鼠群";
+            } else if (IsSingerScene(scene) && next->tech == 9300) {
+                title = scene == 5998204 ? L"召唤怨念" : visual.wave == 1 ? L"召唤雪蕾洁" :
+                    visual.wave == 2 ? L"召唤半神约尔克" : L"召回伙伴";
+            } else if (IsSingerScene(scene) && next->tech == 9302) {
+                title = L"召唤亡灵";
+            }
             if (!source || !title) return;
             text = DisplayName(*source) + L" · " + title;
             switch (next->tech) {
-            case 9300: case 9301: case 9302: case 9303: hint = L"打断可阻止本场增援"; break;
+            case 9300: case 9301: case 9302: case 9303: hint = L"打断可阻止本次增援"; break;
             case 9751: case 8850: case 4854: case 96032: hint = L"全场生效，优先打断"; break;
             case 8300: case 96071: case 96075: hint = L"打断可阻止敌方回血"; break;
             default: hint = L"避开落点或打断施法"; break;
