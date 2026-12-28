@@ -351,6 +351,7 @@ struct Unit {
     int hp = 0, maxHp = 0;
     int mp = 0, maxMp = 0;
     int cp = 0, maxCp = 0;
+    std::optional<int> level;
     bool hasInterrupt = false;
     int range = 0;
     bool enemy = false;
@@ -388,6 +389,9 @@ struct Unit {
     bool marchReady = false; // 本轮能被急行令提前；实际范围由预览模板决定。
     int lanceCharges = 0; // 非零表示枪阵，所有受护者共享骑士的剩余次数。
     int dualForm = 0, formTurns = 0; // 两仪化身：1 攻、2 守，按自身行动计时。
+    int mercenarySlot = -1, mercenaryJob = -1; // 主人的名册位与职业系，旧服不提供时保持手动。
+    std::uint64_t mercenaryTacticsId = 0; // 仅主人可见的持久实例身份；缺省不能保存策略。
+    std::uint64_t tacticalIncarnation = 0; // 当前战斗入场代次；缺省不能复用单位目标。
     int insightTurns = 0, affinityMask = 0; // 洞察公开的优势系，低位起依次为地水火风，全平为 15。
     bool melee = false;
     int petTrait = 0; // 仅服务端确认的出战宠原型，缺省无天性。
@@ -875,6 +879,14 @@ struct BattleSession {
         std::uint64_t sequence;
         int actor;
         Kind kind;
+        int tech, target;
+        std::uint64_t key;
+    };
+
+    struct ConfirmedAction {
+        SubmittedAction command;
+        std::uint64_t identity;
+        std::uint64_t targetIdentity = 0;
     };
 
     struct ReadyInput {
@@ -902,6 +914,7 @@ struct BattleSession {
     bool announced = false;
     bool submitted = false;
     std::optional<SubmittedAction> pendingSubmission; // 只在实际发送会话跟踪请求与拒绝回复。
+    std::array<std::optional<ConfirmedAction>, kBattleSlots> confirmedActions;
     bool ending = false;
     std::unique_ptr<ControlsState> controls;
     std::unique_ptr<ViewState> view;

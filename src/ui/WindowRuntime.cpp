@@ -2,6 +2,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/core/m_log.hpp"
 #include "cg/platform/KeyState.hpp"
+#include "cg/platform/LegacyWindow.hpp"
 #include "cg/tactical/ArcaneEquipment.hpp"
 #include "cg/tactical/ArcaneVariants.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
@@ -542,6 +543,7 @@ static constexpr auto kWindowCategories = std::to_array<std::int8_t>({
     4, // 73：个人星盘与普通背包共存；工房模式在开窗时设置类别。
     1, // 74：钓鱼选饵。
     1, // 75：战棋编队。
+    1, // 76：场外战斗战术。
 });
 static_assert(kWindowCategories.size() == kWindowCount);
 
@@ -655,6 +657,7 @@ static auto gWindowDragPrototypes57C24C = std::to_array<WindowDragPrototype*>({ 
     &gDragPrototypes[41], // 73：奥术星盘使用现有零矩形原型。
     &gDragPrototypes[3], // 74：沿用采集窗标题拖动区域。
     &gDragPrototypes[41], // 75：战棋编队按实例设置标题拖动范围。
+    &gDragPrototypes[41], // 76：战前战术由共享面板处理拖动。
 });
 static_assert(gWindowDragPrototypes57C24C.size() == kWindowCount);
 
@@ -3173,11 +3176,56 @@ static void WindowRuntime_PlayShortcutEmote(session::ClientSession& session, con
     static_cast<void>(audio::PlaySe_52C450(session, 51, 320));
 }
 
+bool WindowRuntime_FieldTacticsFront(session::ClientSession& session)
+{
+    const auto& windows = detail::WindowRuntime_Windows(session);
+    const int count = static_cast<int>(std::find(windows.begin(), windows.end(), nullptr) - windows.begin());
+    for (const auto& entry : MergeWindowOrder(session, count)) {
+        const auto& window = *entry.window;
+        if ((window.state & 0x8000u) || window.scriptHidden || window.width <= 0 || window.height <= 0) continue;
+        if (window.id == WindowId_FieldTactics) return true;
+        if (window.id <= WindowId_BottomBar || window.id == WindowId_Chat || window.id == WindowId_CompactChat ||
+            window.id == WindowId_TimerNotice || window.id == 80001) continue;
+        return false;
+    }
+    return false;
+}
+
+bool WindowRuntime_ToggleFieldTactics(session::ClientSession& session)
+{
+    const auto& frame = session.UiFrame();
+    const auto& scene = session.WorldScene();
+    if (!platform::IsClientWindowForeground() || !platform::IsSessionInputTarget(session) ||
+        scene.sceneType != 9 || session.Tactical().Active() || session.Tactical().view ||
+        scene.npcDialog.type != -1 || frame.focusedInput.winId >= 0 || !frame.ime.composition.empty() ||
+        frame.ime.candidateList || (frame.inputState.currentContext &&
+            (frame.inputState.currentContext != &frame.native.inputs.chat || !frame.native.inputs.chat.empty())) ||
+        frame.pointerDragReserved)
+        return false;
+    auto& states = detail::WindowRuntime_States(session);
+    for (const int id : {WindowId_Dialog, WindowId_DialogCreate, WindowId_Confirmation, WindowId_Quantity}) {
+        const auto* modal = states[id].window;
+        if (modal && !(modal->state & 0x8000u)) return false;
+    }
+    if (auto* window = states[WindowId_FieldTactics].window) {
+        window->state |= 0x8000u;
+        return true;
+    }
+    return WindowRuntime_Open(session, WindowId_FieldTactics) != nullptr;
+}
+
 // 原函数：0x004C7AE0。
 static void WindowRuntime_ProcessShortcuts(session::ClientSession& session)
 {
     auto& chatDisplay = session.WorldScene().chatDisplay;
     auto& chatWindow = session.UiFrame().native.chat;
+    if ((platform::ReadSessionKeyState(session, 0x75) & 4u) != 0 &&
+        !(platform::ReadSessionKeyState(session, 0x10) & 2u) &&
+        !(platform::ReadSessionKeyState(session, 0x11) & 2u) &&
+        !(platform::ReadSessionKeyState(session, 0x12) & 2u) && WindowRuntime_ToggleFieldTactics(session)) {
+        session.UiFrame().keyStates[0x75] &= static_cast<std::uint8_t>(~4u);
+        return;
+    }
     if ((platform::ReadSessionKeyState(session, 0x1B) & 4u) != 0) {
         session.UiFrame().keyStates[0x1B] &= static_cast<std::uint8_t>(~4u);
         if(auto* arcane=WindowRuntime_States(session)[WindowId_Arcane].window) {
@@ -4575,6 +4623,16 @@ void WindowRuntime_QueuePagePresentation(const WindowInstance& source, const Win
 
 // 窗口函数实现。
 
+bool WindowRuntime_ToggleFieldTactics(session::ClientSession& session)
+{
+    return detail::WindowRuntime_ToggleFieldTactics(session);
+}
+
+bool WindowRuntime_FieldTacticsFront(session::ClientSession& session)
+{
+    return detail::WindowRuntime_FieldTacticsFront(session);
+}
+
 bool WindowRuntime_UsesTacticalHud(session::ClientSession& session) noexcept
 {
     return session.WorldScene().sceneType == 9 && (session.Tactical().Active() || session.Tactical().view);
@@ -4594,6 +4652,7 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_PetSkills:
     case WindowId_Arcane:
     case WindowId_TacticalRoster:
+    case WindowId_FieldTactics:
     case WindowId_PetEquipment:
     case WindowId_MiniMap:
     case WindowId_BigMap:
@@ -4851,6 +4910,7 @@ static bool NeedsCustomWindowStack(const WindowInstance& window, bool extended)
     switch (window.id) {
     case WindowId_Arcane:
     case WindowId_TacticalRoster:
+    case WindowId_FieldTactics:
         return true;
     case WindowId_Skill:
         return IsTacticalSkillWindow(window) || IsExpandedFieldSkillWindow(window);
@@ -4937,6 +4997,9 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
     auto& pointer = session.UiFrame().native.pointer;
     using namespace detail;
     auto& states = WindowRuntime_States(session);
+    if (auto* field = states[WindowId_FieldTactics].window;
+        field && (session.WorldScene().sceneType != 9 || session.Tactical().Active() || session.Tactical().view))
+        WindowRuntime_Close(field);
     // 仅诊断去重，不参与字段／协议状态；失败回调结束后仍继续输入和绘制。
     auto& frame = session.UiFrame();
     bool encodingFailed = false;
