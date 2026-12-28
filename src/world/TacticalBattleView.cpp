@@ -7445,6 +7445,13 @@ Snapshot RenderSnapshot(const ViewState& view)
             }
         }
         if (after != nullptr && !after->escaped && play.elapsed >= ResultTime(play, unit.id)) {
+            unit.level = after->level;
+            unit.race = after->race;
+            unit.statusResistances = after->statusResistances;
+            unit.instantDeathResistanceKnown = after->instantDeathResistanceKnown;
+            unit.attributeDownResistanceKnown = after->attributeDownResistanceKnown;
+            unit.combatAttributes = after->combatAttributes;
+            unit.intel = after->intel;
             unit.arcaneEffects = after->arcaneEffects;
             unit.effects = after->effects;
             unit.statusExtras = after->statusExtras;
@@ -7799,6 +7806,72 @@ void AdvanceRehearsal(session::ClientSession& session, ViewState& view, const Vi
 }
 
 } // namespace
+
+namespace {
+
+ControlBounds ActorSpriteScreenBounds(const ViewState& view, const Viewport& board, const ActorPose& actor)
+{
+    if (actor.opacity == 0 || actor.scale <= 0.0f) return {};
+    const auto sprite = ResolvePoseSprite(actor.unit->graphic, actor.direction, actor.pose, actor.elapsed,
+        actor.loop, actor.windup);
+    if (!sprite) return {};
+    const auto at = actor.flightPosition.value_or(ScreenPoint(view, board, actor.point));
+    const float scale = actor.flightPosition ? actor.flightZoom : view.zoom * actor.scale;
+    const auto origin = at + sprite->offset * scale;
+    return {static_cast<int>(std::floor(origin.x)), static_cast<int>(std::floor(origin.y)),
+        static_cast<int>(std::ceil(origin.x + sprite->width * scale)),
+        static_cast<int>(std::ceil(origin.y + sprite->height * scale))};
+}
+
+} // namespace
+
+const Unit* BattleUnitAtPoint(session::ClientSession& session, const Snapshot& state, int x, int y,
+    const std::bitset<kBattleSlots>& candidates, int fallbackCell)
+{
+    const auto& view = session.Tactical().view;
+    const auto board = BattleViewport();
+    if (!view || !board.Contains(x, y)) return nullptr;
+    const Unit* hit = nullptr;
+    float depth = std::numeric_limits<float>::lowest();
+    bool solid = false;
+    const auto visiblePixel = [&](const Unit& candidate) {
+        const auto pose = PoseActor(*view, candidate, view->tick);
+        const auto sprite = ResolvePoseSprite(candidate.graphic, pose.direction, pose.pose, pose.elapsed,
+            pose.loop, pose.windup);
+        if (!sprite) return false;
+        const auto scale = pose.flightPosition ? pose.flightZoom : view->zoom * pose.scale;
+        if (scale <= 0.0f) return false;
+        const auto origin = pose.flightPosition.value_or(ScreenPoint(*view, board, pose.point)) + sprite->offset * scale;
+        const auto w = static_cast<int>(sprite->width), h = static_cast<int>(sprite->height);
+        auto sx = std::clamp(static_cast<int>((x - origin.x) / scale), 0, w - 1);
+        auto sy = std::clamp(static_cast<int>((y - origin.y) / scale), 0, h - 1);
+        if (sprite->descriptor.mixFlags & render::GraphicMixFlag_FlipX) sx = w - 1 - sx;
+        if (sprite->descriptor.mixFlags & render::GraphicMixFlag_FlipY) sy = h - 1 - sy;
+        return !render::IsGraphicImageTransparent(sprite->image, sx, sy);
+    };
+    for (const auto& unit : state.units) {
+        if (unit.id < 0 || unit.id >= kBattleSlots || !candidates.test(unit.id)
+            || unit.escaped || !BoardCell(unit.cell)) continue;
+        const auto actor = PoseActor(*view, unit, view->tick);
+        // 与 DrawActors 使用同一帧、翻转偏移、实际倍率和脚点深度；名字不扩大图档命中区。
+        if (!ActorSpriteScreenBounds(*view, board, actor).Contains(x, y)) continue;
+        // 单个图档整个范围都可命中。只有重叠时才查询透明像素，避免前景空白抢走后方怪物。
+        if (hit && !solid) solid = visiblePixel(*hit);
+        const bool currentSolid = hit && visiblePixel(unit);
+        if (!hit || (currentSolid && !solid) || (currentSolid == solid && actor.point.y > depth)) {
+            hit = &unit;
+            depth = actor.point.y;
+            solid = currentSolid;
+        }
+    }
+    if (hit || !BoardCell(fallbackCell)) return hit;
+    // 保留旧的脚下格子入口，但真实图档命中始终优先。
+    for (const auto& unit : state.units) {
+        if (unit.id >= 0 && unit.id < kBattleSlots && candidates.test(unit.id)
+            && !unit.escaped && BoardCell(unit.cell) && Footprint(unit).test(fallbackCell)) return &unit;
+    }
+    return nullptr;
+}
 
 ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit)
 {

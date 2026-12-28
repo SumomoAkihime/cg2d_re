@@ -124,6 +124,8 @@ struct ControlsState {
     ControlBounds timelineDetail;
     std::array<PartyCardTarget, 2 * kPartyColumns> partyCards;
     ControlBounds statusDetail; // 仅可滚动的详情占用输入，普通悬浮卡不拦截战场。
+    ControlBounds statusPlacement; // Keep the target card stable beside the same actor.
+    ControlBounds statusSubject;
     int statusUnit = -1;
     int inspectedAlly = -1; // 非本机成员只显示服务器下发的战斗信息。
     int statusScroll = 0;
@@ -176,6 +178,8 @@ bool ControlsObscure(session::ClientSession& session, int left, int top, int rig
 bool ControlsCover(session::ClientSession& session, int x, int y);
 bool ControlsBlockWheel(session::ClientSession& session, int x, int y);
 ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit);
+const Unit* BattleUnitAtPoint(session::ClientSession& session, const Snapshot& state, int x, int y,
+    const std::bitset<kBattleSlots>& candidates, int fallbackCell);
 const Highlight& CurrentHighlight(session::ClientSession& session);
 bool IsTargeting(session::ClientSession& session);
 std::bitset<kBoardCells> TacticalAreaCells(const Area& area, int origin, int target, int reach,

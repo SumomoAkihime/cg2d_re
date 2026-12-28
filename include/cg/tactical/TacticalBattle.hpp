@@ -351,6 +351,7 @@ struct Unit {
     int hp = 0, maxHp = 0;
     int mp = 0, maxMp = 0;
     int cp = 0, maxCp = 0;
+    std::optional<int> level, race; // Optional native identity; absent on older servers.
     bool hasInterrupt = false;
     int range = 0;
     bool enemy = false;

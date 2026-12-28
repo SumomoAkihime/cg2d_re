@@ -728,6 +728,8 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.maxMp = Integer(node, "maxMp");
     unit.cp = Integer(node, "cp");
     unit.maxCp = Integer(node, "maxCp");
+    if (node["level"]) unit.level = InRange(Integer(node, "level"), 1, (std::numeric_limits<int>::max)());
+    if (node["race"]) unit.race = InRange(Integer(node, "race"), 0, (std::numeric_limits<int>::max)());
     unit.hasInterrupt = Boolean(node, "hasInterrupt");
     unit.melee = Boolean(node, "melee");
     unit.boomerang = Boolean(node, "boomerang");
