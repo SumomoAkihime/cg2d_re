@@ -38,6 +38,7 @@ extern std::uint8_t& gRendererMode;       // 原 0x62A640，与 MainLoop.hpp 的
 
 // A08：选人入口在状态11且角色存在时调用；仅目标槽成功消费一次标记。
 bool ConsumeAutoLoginCharacterSlot(network::CgConnection& connection, std::uint32_t slot) noexcept;
+bool AutoLoginAcceptsUsageNotice() noexcept;
 
 // NSM01：只查找尚未消费的非0编号组；不创建会话、不修改参数。
 bool FindNextAutoLoginSessionIndex(std::uint64_t& groupIndex) noexcept;
