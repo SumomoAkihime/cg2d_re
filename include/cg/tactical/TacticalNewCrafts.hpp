@@ -18,7 +18,8 @@ struct NewCraftProfile {
     bool landing = false;
 };
 inline constexpr int kFirstNewCraft = 97100;
-inline constexpr std::array<NewCraftProfile, 43> kNewCrafts{{
+inline constexpr int kPurifyTech = 97143;
+inline constexpr std::array<NewCraftProfile, 44> kNewCrafts{{
     {L"回风斩", CraftAim::Enemy, CraftPattern::Row, 3, 3, CraftStep::Side}, // 97100
     {L"震地跃斩", CraftAim::Ground, CraftPattern::Circle, 5, 4, CraftStep::None, true}, // 97101
     {L"破阵冲锋", CraftAim::Ground, CraftPattern::Charge, 5, 3, CraftStep::None, true}, // 97102
@@ -62,6 +63,7 @@ inline constexpr std::array<NewCraftProfile, 43> kNewCrafts{{
     {L"猎索", CraftAim::Enemy, CraftPattern::Circle, 3, 2, CraftStep::Back}, // 97140
     {L"碎岩扬尘", CraftAim::Ground, CraftPattern::Circle, 3, 3}, // 97141
     {L"织网", CraftAim::Ground, CraftPattern::Circle, 3, 3}, // 97142
+    {L"净化", CraftAim::Ally, CraftPattern::Circle, 3, 10}, // 97143（王宫前为单体）
 }};
 
 inline constexpr bool IsNewCraft(int tech) {

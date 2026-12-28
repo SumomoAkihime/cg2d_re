@@ -6,7 +6,7 @@
 #include <string_view>
 #include <utility>
 namespace cg::ui::detail {
-inline std::wstring_view LocalTacticalSkillDescription(int tech, std::wstring_view name)
+inline std::wstring_view LocalTacticalSkillDescription(int tech, std::wstring_view name, bool statusV2 = true)
 {
     static constexpr std::array<std::pair<std::wstring_view, std::wstring_view>, 82> descriptions{{
         {L"石之锤", L"造成魔法伤害。"}, // 96000
@@ -94,6 +94,23 @@ inline std::wstring_view LocalTacticalSkillDescription(int tech, std::wstring_vi
     }};
     if (tech < 96000 || tech >= 96000 + static_cast<int>(descriptions.size())) return {};
     const auto& entry = descriptions[static_cast<std::size_t>(tech - 96000)];
+    if (statusV2 && name == entry.first) switch (tech) {
+    case 96008: case 96010: return L"魔法伤害，20% 石化1动。石化中常规直伤降低40%。";
+    case 96015: case 96016: return L"魔法伤害，20% 冻结2动。首次造成伤害的火属性直伤为125%，随后破冰。";
+    case 96027: case 96028: case 96029: case 96058: return L"魔法伤害，20% 封技2动。封技限制CP战技、打断和连携。";
+    case 96033: case 96034: case 96035: case 96036: return L"魔法伤害，20% 气绝1动。气绝期间直接攻击命中必暴。";
+    case 96041: return L"魔法伤害，移动力降低2格，持续2动，向中心牵引最多2格。";
+    case 96057: return L"防御降低30%，持续3动。";
+    case 96061: return L"移动力降低3格，持续2动。";
+    case 96062: return L"使目标混乱2动，基础成功率100%。";
+    case 96065: return L"魔法伤害，90% 混乱1动。";
+    case 96067: return L"封魔3动，基础成功率100%。";
+    case 96068: return L"范围封魔2动，基础成功率100%。";
+    case 96069: return L"封魔2动、魔防降低30%持续2动，两项分别判断抗性。";
+    case 96070: return L"敏捷降低30%，持续3动。";
+    case 96078: return L"100% 解除一名友方的全部可净化异常。满血也能使用。";
+    case 96079: return L"100% 解除范围内每名友方的全部可净化异常。满血也能使用。";
+    }
     return name == entry.first ? entry.second : std::wstring_view{};
 }
 } // namespace cg::ui::detail

@@ -143,7 +143,7 @@ struct CraftBoard {
             }
             result.targetUnit = target;
             result.targetCells = Footprint(*anchor);
-            if (skill.aim == Aim::Ally && profile.aim != CraftAim::Self) result.craftSupport.set(target);
+            if (skill.aim == Aim::Ally && profile.aim != CraftAim::Self && skill.tech != kPurifyTech) result.craftSupport.set(target);
         } else if (!ValidCell(center) || Distance(Difference(actor.cell,center)) > skill.range) return false;
         const auto [dx,dy] = kDirections[Direction(Difference(actor.cell,center))];
         const int distance = Distance(Difference(actor.cell,center));
@@ -151,6 +151,20 @@ struct CraftBoard {
         result.areaCenter = center;
         result.ground = skill.aim == Aim::Ground;
         result.centeredOnUnit = !result.ground;
+        if (skill.tech == kPurifyTech) {
+            // 王宫起，健康友方也能作为圆心。仅圈内可净化者获得预览和高亮。
+            result.area = TacticalAreaCells(skill.area,actor.cell,center,skill.range);
+            result.circleRadius = TacticalCircleRadius(skill.area,0);
+            result.centeredOnUnit = skill.area.shape == Shape::Circle;
+            for (const auto& member : state.units) {
+                if (member.enemy != actor.enemy || !CanCleanse(member)) continue;
+                const auto cells = Footprint(member);
+                if (member.id != target && (!result.centeredOnUnit || (result.area & cells).none())) continue;
+                result.craftSupport.set(member.id);
+                result.affected |= cells;
+            }
+            return result.affected.any();
+        }
         if (profile.landing && !Landing(result,center,distance)) return false;
         if (profile.pattern == CraftPattern::Charge) return Charge(result,center,dx,dy,distance);
         std::array<int,kBoardCells> sides{};
@@ -291,6 +305,7 @@ int HighlightNewCraft(Highlight& h, const Snapshot& state, const Unit& actor, co
         return hover;
     }
     h.ground = ground;
+    if (skill.tech == kPurifyTech) h.friendly = true;
     h.originCell = actor.cell;
     if (!targetOnly) {
         if (ground) {

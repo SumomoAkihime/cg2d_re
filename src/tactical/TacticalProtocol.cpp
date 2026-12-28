@@ -1,4 +1,5 @@
 #include "cg/tactical/TacticalProtocol.hpp"
+#include "cg/tactical/TacticalPreferences.hpp"
 #include "cg/tactical/TacticalLink.hpp"
 #include "TacticalLatency.hpp"
 #include "cg/tactical/PetTraits.hpp"
@@ -8,6 +9,7 @@
 #include "cg/tactical/TacticalAutoBattle.hpp"
 
 #include "cg/platform/MainLoop.hpp"
+#include "cg/session/ClientHost.hpp"
 #include "cg/session/ClientSession.hpp"
 #include "cg/text/Encoding.hpp"
 #include "cg/ui/GamepadNpcMenu.hpp"
@@ -20,8 +22,10 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <charconv>
 #include <format>
+#include <fstream>
 #include <initializer_list>
 #include <limits>
 #include <string>
@@ -429,7 +433,7 @@ constexpr std::array<CraftTargeting, kRadiantVerdictTech - kGaleSlashTech + 1> k
     {Aim::Ally, 0, false, true},  // 归途圣歌
     {Aim::Ally, 3, false},        // 一叶结界
     {Aim::Enemy, 0, false},       // 无相弹
-    {Aim::Enemy, 3, false, true}, // 四象共鸣
+    {Aim::Enemy, 3, false, true}, // 七曜共鸣
     {Aim::Ally, 0, false},        // 两仪化身
     {Aim::Ally, 5, false},        // 返璞归真
     {Aim::Enemy, 0, false},       // 洞察破绽
@@ -501,7 +505,7 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
         ProfessionGuide guide;
         guide.rank = InRange(Integer(node, "rank"), 0, 7);
         const auto rows = node["rows"];
-        Require(rows.IsSequence() && rows.size() <= 3 && (guide.rank > 0 || rows.size() == 0));
+        Require(rows.IsSequence() && rows.size() <= 4 && (guide.rank > 0 || rows.size() == 0));
         for (const auto& row : rows) {
             Require(row.IsSequence() && row.size() == 8);
             ProfessionGuideEntry entry{
@@ -518,7 +522,7 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
                 Require(entry.minimumRank == 1 && entry.weapon != 3 && entry.cp > 0 && entry.recovery > 0
                     && (entry.cast > 0) == NewCraftCharged(entry.tech)
                     && (entry.range == 0) == IsSelfCenteredCraft(entry.tech)
-                    && entry.span == (line ? -profile.span : profile.span));
+                    && entry.span == (entry.tech == kPurifyTech && guide.rank < 3 ? 0 : line ? -profile.span : profile.span));
                 entry.aim = NewCraftAim(entry.tech);
             } else {
                 Require(IsJobCraftTech(entry.tech) && entry.weapon != 3 && entry.cp > 0);
@@ -529,15 +533,21 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
                 entry.aim = profile.aim;
                 entry.move = profile.move;
             }
-            // 药剂师的两项被动可与新主动技共存。新技每个祖系仍只有一项。
+            // 治愈师的两项施药被动、安神药雾与净化可以共存。
             for (const auto& previous : guide.rows) {
                 if (IsNewCraft(entry.tech) || IsNewCraft(previous.tech))
-                    Require(IsNewCraft(entry.tech) != IsNewCraft(previous.tech));
+                    Require(IsNewCraft(entry.tech) != IsNewCraft(previous.tech)
+                        || (entry.tech == kPurifyTech && previous.tech == 97116)
+                        || (entry.tech == 97116 && previous.tech == kPurifyTech));
                 else Require(entry.tech ? previous.tech && previous.tech != entry.tech
                     : !previous.tech && (entry.span > 0) != (previous.span > 0));
             }
             guide.rows.push_back(entry);
         }
+        if (guide.rows.size() == 4)
+            Require(std::ranges::count(guide.rows, 0, &ProfessionGuideEntry::tech) == 2
+                && std::ranges::count(guide.rows, kPurifyTech, &ProfessionGuideEntry::tech) == 1
+                && std::ranges::count(guide.rows, 97116, &ProfessionGuideEntry::tech) == 1);
         std::stable_sort(guide.rows.begin(), guide.rows.end(), [](const auto& left, const auto& right) {
             return left.minimumRank < right.minimumRank;
         });
@@ -561,10 +571,13 @@ void ValidateJobCraft(const Entry& value)
         const auto& profile = NewCraft(value.tech);
         Require(value.command == JobCraftCommand(value.tech) && value.effectCommand == value.tech
             && (value.level == 1 || value.level == 3) && value.aim == NewCraftAim(value.tech)
-            && value.recipients == Recipients::Enemy && !value.area.offsetsByDirection
+            && value.recipients == (value.tech == kPurifyTech ? Recipients::Ally : Recipients::Enemy)
+            && !value.area.offsetsByDirection
             && value.prepare == (value.tech == 97106 ? Preparation::Magic
                 : value.tech == 97117 ? Preparation::Physical : Preparation::None));
-        if (profile.pattern == CraftPattern::Circle)
+        if (value.tech == kPurifyTech && value.level < 3)
+            Require(value.area.fromTemplate && value.area.shape == Shape::Single);
+        else if (profile.pattern == CraftPattern::Circle)
             Require(value.area.fromTemplate && value.area.shape == Shape::Circle && value.area.diameter == profile.span);
         else if (profile.pattern == CraftPattern::Charge || profile.pattern == CraftPattern::Pierce)
             Require(value.area.fromTemplate && value.area.shape == Shape::Line && value.area.gridLength
@@ -574,7 +587,7 @@ void ValidateJobCraft(const Entry& value)
         return;
     }
     if (!IsJobCraftTech(value.tech)) {
-        Require(value.command < 9800 || value.command > 9842);
+        Require(value.command < 9800 || value.command >= 9800 + static_cast<int>(kNewCrafts.size()));
         Require(value.command < JobCraftCommand(kGaleSlashTech) || value.command > JobCraftCommand(kRadiantVerdictTech));
         return;
     }
@@ -602,7 +615,14 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& uni
     skill.name = text::FromUtf8Wide(String(node["name"]));
     skill.command = Integer(node, "command");
     skill.level = Integer(node, "level");
+    if (const auto preview = node["statusPreview"]) {
+        Require(preview.IsSequence() && preview.size() == 3);
+        skill.statusIdentity = InRange(Decimal<int>(preview[0]), 0, static_cast<int>(kStatusResistanceCount) - 1);
+        skill.statusChance = InRange(Decimal<int>(preview[1]), 1, 100);
+        skill.statusTurns = InRange(Decimal<int>(preview[2]), 1, 4);
+    }
     skill.effectCommand = Integer(node, "effectCommand");
+    skill.hitSchool = InRange(Integer(node, "hitSchool", -1), -1, 7);
     skill.menuMetadata = static_cast<bool>(node["menuMagic"]);
     if (skill.menuMetadata) {
         Require(node["menuEligible"] && node["menuUsesCp"] && node["menuSchool"]);
@@ -739,6 +759,19 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
         Require(unit.master != unit.id);
     }
     unit.darkness = InRange(Integer(node, "darkness", 0), 0, 10000);
+    if (capability >= kStatusRulesCapability) {
+        unit.cleanseCount = InRange(Integer(node, "cleanseCount", 0), 0, 10000);
+        unit.poisonTick = InRange(Integer(node, "poisonTick", 0), 0, (std::numeric_limits<int>::max)());
+        unit.darkValue = InRange(Integer(node, "darkValue", -30), -100, 0);
+        unit.skipTurns = InRange(Integer(node, "skipTurns", 0), 0, 10000);
+        unit.statusBoss = Boolean(node, "statusBoss");
+        unit.mechanicWard = Boolean(node, "mechanicWard");
+        if (const auto wards = node["statusWards"]) {
+            Require(wards.IsSequence() && wards.size() == unit.statusWards.size());
+            for (std::size_t i = 0; i < unit.statusWards.size(); ++i)
+                unit.statusWards[i] = InRange(Decimal<int>(wards[i]), 0, 2);
+        }
+    }
     unit.pushImmune = Boolean(node, "pushImmune");
     unit.defending = Boolean(node, "defending");
     unit.escaped = Boolean(node, "escaped");
@@ -757,6 +790,16 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
         Require(capability >= kProfessionCraftCapability4 && CopyCharacter(unit) && EligibleRecipient(unit, false));
         unit.dualForm = InRange(Integer(node, "dualForm"), 1, 2);
         unit.formTurns = InRange(Integer(node, "formTurns"), 1, 3);
+    }
+    if (const auto rates = node["elementRates"]) {
+        Require(rates.IsSequence() && rates.size() == 7);
+        auto& values = unit.elementRates.emplace();
+        for (std::size_t i = 0; i < values.size(); ++i)
+            values[i] = InRange(Decimal<int>(rates[i]), -100, 200);
+        unit.showRates = Boolean(node, "showRates");
+        unit.attackSchool = InRange(Integer(node, "attackSchool"), 0, 7);
+        unit.enchantTurns = InRange(Integer(node, "enchantTurns", 0), 0, 5);
+        Require(unit.enchantTurns == 0 || unit.attackSchool > 0);
     }
     if (node["insightTurns"] || node["affinityMask"]) {
         Require(capability >= kProfessionCraftCapability4 && unit.enemy && EligibleRecipient(unit, false));
@@ -870,6 +913,23 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
         }
     }
     Require(unit.skills.size() <= kMaxTacticalTechniques);
+    if (unit.unifiedStatus) {
+        if (unit.darkness) unit.statusExtras.push_back({26,unit.darkValue,unit.darkness});
+        if (unit.taunt) {
+            unit.tauntSource = InRange(Integer(node,"tauntSource",-1),-1,kBattleSlots-1);
+            unit.statusExtras.push_back({27,1,unit.taunt,0,unit.tauntSource});
+        }
+        if (const auto extra = node["traitStatuses"]) {
+            Require(capability >= kStatusRulesCapability && extra.IsSequence() && extra.size() <= 4*64 && extra.size()%4 == 0);
+            for (std::size_t i=0; i<extra.size(); i+=4) {
+                const int kind = Decimal<int>(extra[i]);
+                Require(kind==8 || (kind>=29 && kind<=31));
+                unit.statusExtras.push_back({kind,Decimal<int>(extra[i+1]),
+                    InRange(Decimal<int>(extra[i+2]),1,10000),0,InRange(Decimal<int>(extra[i+3]),-1,kBattleSlots-1)});
+            }
+        }
+        if (unit.skipTurns) unit.statusExtras.push_back({28,1,unit.skipTurns});
+    }
     return unit;
 }
 
@@ -1095,7 +1155,7 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
     }
     if (node["craftElement"]) {
         Require(resolvedCraft && action.tech == kResonanceTech);
-        action.craftElement = InRange(Integer(node, "craftElement"), 1, 4);
+        action.craftElement = InRange(Integer(node, "craftElement"), 1, kResonanceSchoolCount);
     }
     Require(action.warningCells.any() == (resolvedCraft && action.tech == kEarlyWarningTech));
     if (resolvedCraft && (action.tech == kDualFormTech || action.tech == kReturnOriginTech))
@@ -1169,6 +1229,15 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
     if (const auto sealed = node["sealedMagic"]) {
         action.sealedMagic = Boolean(node, "sealedMagic");
         Require(action.sealedMagic && action.kind == Kind::Skill && action.phase == Phase::Fizzle);
+    }
+    if (const auto notes = node["statusNotices"]) {
+        Require(capability >= kStatusRulesCapability && notes.IsSequence() && notes.size() <= 420 && notes.size() % 3 == 0);
+        for (std::size_t i = 0; i < notes.size(); i += 3) {
+            const int target = Decimal<int>(notes[i]);
+            Require(SlotValid(target));
+            action.statusNotices.push_back({target, InRange(Decimal<int>(notes[i+1]), 1, 12),
+                InRange(Decimal<int>(notes[i+2]), 0, (std::numeric_limits<int>::max)())});
+        }
     }
     if (const auto recovery = node["statusRecovery"]) {
         Require(recovery.IsMap() && action.phase != Phase::Cast);
@@ -1923,6 +1992,8 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     snapshot.mercenaryActors = Boolean(root, "mercenaryActors");
     Require(!snapshot.mercenaryActors || capability >= kMercenaryCapability);
     snapshot.sixSeatRules = Boolean(root, "sixSeatRules");
+    snapshot.statusV2 = Boolean(root, "statusV2");
+    Require(!snapshot.statusV2 || (snapshot.sixSeatRules && capability >= kStatusRulesCapability));
     snapshot.newCrafts = Boolean(root, "newCrafts");
     Require(!snapshot.newCrafts || snapshot.sixSeatRules);
     snapshot.linkEnabled = Boolean(root, "linkEnabled");
@@ -1939,6 +2010,29 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             InRange(Integer(ground, "originX"), 0, maxOrigin), InRange(Integer(ground, "originY"), 0, maxOrigin),
             InRange(Integer(ground, "arena", 0), 0, 2), InRange(Integer(ground, "theme", 0), 0, 65535),
             Boolean(ground, "passAllies")};
+        const int scene = Integer(ground, "bossScene", 0);
+        auto& map = *snapshot.ground;
+        if (capability >= kBossSceneCapability && map.mapType == 0 &&
+            ((scene == 1100401 && map.mapId == 11004 && map.arena == 1) ||
+             (scene == 1550701 && map.mapId == 15507 && map.arena == 2) ||
+             (capability >= kStorySceneCapability && map.arena == 2 &&
+                ((scene == 1651101 && map.mapId == 16511) || (scene == 2400101 && map.mapId == 24001))) ||
+             (capability >= kCurseSceneCapability && map.arena == 2 &&
+                map.mapId >= 24018 && map.mapId <= 24068 && (map.mapId - 24018) % 10 == 0 &&
+                scene == map.mapId * 100 + 1) ||
+             (capability >= kIceWindSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                (scene == 450101 || scene == 2052701 || scene == 2041401 ||
+                 scene == 2030601 || scene == 2030602 || scene == 2000201)) ||
+             (capability >= kSixTowerCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                (scene == 200001 || scene == 2000401 || scene == 2011201 || scene == 2011401 ||
+                 scene == 2011601 || scene == 2012001 || scene == 2015001 || scene == 2015201 ||
+                 scene == 2015401 || scene == 2015601 || scene == 2015801 || scene == 2016001 ||
+                 scene == 2016101 || scene == 2016401 || scene == 2016601 || scene == 2016801)) ||
+             (capability >= kDragonSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsDragonScene(scene)) ||
+             (capability >= kMedalSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsMedalScene(scene))))
+            map.bossScene = scene;
     }
     for (const auto& entry : Sequence(root, "blocked", kBoardCells)) {
         snapshot.blocked.set(static_cast<std::size_t>(InRange(Decimal<int>(entry), 0, kBoardCells - 1)));
@@ -2125,7 +2219,7 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             const auto* target = FindUnit(snapshot, id);
             Require(!snapshot.resonancePreview[id] && target && target->enemy && EligibleRecipient(*target, false)
                 && FootprintDistance(caster->cell, caster->size, target->cell, target->size) <= skill->range);
-            snapshot.resonancePreview[id] = InRange(Decimal<int>(pair[1]), 1, 4);
+            snapshot.resonancePreview[id] = InRange(Decimal<int>(pair[1]), 1, kResonanceSchoolCount);
         }
     }
     if (snapshot.multiPet && root["seatHolds"]) {
@@ -2554,7 +2648,10 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
         if (prior || snapshot.leftBattle) return;
         FinishPresentation(session);
     }
-    if (!prior) session.TacticalProtocol().roster.reset(); // 进战作废未提交草稿，不能在战后沿用旧队伍令牌。
+    if (!prior) {
+        session.TacticalProtocol().roster.reset(); // 进战作废未提交草稿，不能在战后沿用旧队伍令牌。
+        session.TacticalProtocol().linkConsent = {};
+    }
     if (!prior || newWave) battle.traitHistory.clear();
     if (!snapshot.traitEvents.empty() &&
         (battle.traitHistory.empty() || battle.traitHistory.back().revision != snapshot.revision)) {
@@ -2647,6 +2744,119 @@ network::SendResult SendCommand(network::CgConnection& connection, std::string_v
     return connection.SendPacket(packet.data(), static_cast<std::uint32_t>(packet.size()));
 }
 
+constexpr wchar_t kLinkConsentFile[] = L"TacticalLinkConsent.txt";
+
+// 文件中两个数字分别表示混队和纯同容器队伍的选择。人物位 1，宠物位 2。
+struct LinkConsentMasks {
+    int mixed = 0;
+    int local = 3;
+};
+
+std::optional<LinkConsentMasks> ReadLinkConsent(const std::filesystem::path& path)
+{
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        std::error_code error;
+        if (!std::filesystem::exists(path, error) && !error) return LinkConsentMasks{};
+        return {};
+    }
+    // ASCII「混队 同容器」，兼容旧单数字及无换行、LF、CRLF。损坏时不自动授权。
+    std::array<char, 6> bytes{};
+    file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    std::string_view value(bytes.data(), static_cast<std::size_t>(file.gcount()));
+    if (!file.eof() || file.bad()) return {};
+    if (value.ends_with("\r\n")) value.remove_suffix(2);
+    else if (value.ends_with('\n')) value.remove_suffix(1);
+    if (value.empty() || value[0] < '0' || value[0] > '3') return {};
+    LinkConsentMasks masks;
+    masks.mixed = value[0] - '0';
+    if (value.size() == 1) return masks;
+    if (value.size() != 3 || value[1] != ' ' || value[2] < '0' || value[2] > '3') return {};
+    masks.local = value[2] - '0';
+    return masks;
+}
+
+const Unit* LinkConsentOwner(session::ClientSession& session)
+{
+    const auto& battle = session.Tactical();
+    if (!battle.latest || !battle.latest->linkEnabled || battle.latest->leftBattle || battle.ending
+        || !ConnectedWorld(session)) return nullptr;
+    const auto* owner = FindUnit(*battle.latest, battle.latest->owner);
+    return owner && !owner->escaped && !owner->mercenary && owner->linkLearned >= 0 ? owner : nullptr;
+}
+
+enum class LinkParty { Solo, Local, Mixed };
+
+LinkParty LinkPartyOf(session::ClientSession& session)
+{
+    const auto& battle = *session.Tactical().latest;
+    std::bitset<kBattleSlots> others;
+    for (const auto& unit : battle.units) {
+        if (!unit.enemy && !unit.escaped && unit.id == unit.owner && unit.id != battle.owner)
+            others.set(unit.id);
+    }
+    if (others.none()) return LinkParty::Solo;
+    // 现服授权对全队生效。必须逐一确认所有真人队友，不能只看是否开启集中操作。
+    const auto self = GetControlIdentity(session);
+    if (!self || self->serverInstance.front() == '\0') return LinkParty::Mixed;
+    for (auto& page : cg::session::GetClientHost().Sessions()) {
+        if (!page.initialized || &page.session == &session) continue;
+        const auto peer = GetControlIdentity(page.session);
+        if (!peer || peer->serverInstance != self->serverInstance || peer->lease != self->lease
+            || peer->owner / (kBattleSlots / 2) != self->owner / (kBattleSlots / 2)) continue;
+        if (!others.test(peer->owner)) return LinkParty::Mixed;
+        others.reset(peer->owner);
+    }
+    return others.none() ? LinkParty::Local : LinkParty::Mixed;
+}
+
+void SendLinkConsent(session::ClientSession& session, int current, int target, bool local, bool saveFailed)
+{
+    const auto id = session.Connection().Id();
+    const auto binding = session.TacticalProtocol().bindingEpoch;
+    const auto lease = session.Tactical().latest->lease;
+    auto& consent = session.TacticalProtocol().linkConsent;
+    const int previous = consent.localParty == local && consent.target >= 0 ? consent.target : current;
+    consent = {target, local, 0};
+    const bool queued = SendCommand(session.Connection(),
+        std::format("TcSync {},L,{} \n", lease, target)) == network::SendResult::Queued;
+    // 发送钩子可能切换连接。不得在下一场或别的角色上写回结果。
+    if (session.Connection().Id() != id || session.TacticalProtocol().bindingEpoch != binding
+        || !session.Tactical().latest || session.Tactical().latest->lease != lease
+        || consent.target != target || consent.localParty != local) return;
+    if (!queued) {
+        consent.target = previous;
+        world::AppendChatMessage_44B050(session, L"本场连携授权未能发送，请核对授权开关。", 4, 3);
+    }
+    if (saveFailed)
+        world::AppendChatMessage_44B050(session, L"连携授权偏好保存失败，下场战斗可能沿用旧设置。", 4, 3);
+}
+
+void RestoreLinkConsent(session::ClientSession& session)
+{
+    const auto* owner = LinkConsentOwner(session);
+    if (!owner) return;
+    const auto party = LinkPartyOf(session);
+    if (party == LinkParty::Solo) return;
+    const bool local = party == LinkParty::Local;
+    auto& consent = session.TacticalProtocol().linkConsent;
+    if (consent.target >= 0 && consent.localParty == local) return;
+    if (!local && consent.target < 0) {
+        // 多个分页会分帧收到开场。先等同容器角色到齐，不要提前套用混队设置。
+        const auto now = platform::ReadTickCount64();
+        if (!consent.waitUntil) consent.waitUntil = now + 1500;
+        if (now < consent.waitUntil) return;
+    }
+    const auto path = PreferencePath(session, kLinkConsentFile);
+    if (path.empty()) return;
+    const auto masks = ReadLinkConsent(path).value_or(LinkConsentMasks{0, 0});
+    const int target = local ? masks.local : masks.mixed;
+    // 类型变化时还要覆盖可能在途的旧请求，即使当前快照暂时与目标一致。
+    if (target == owner->linkConsent && (consent.target < 0 || target == consent.target))
+        consent = {target, local, 0};
+    else SendLinkConsent(session, owner->linkConsent, target, local, false);
+}
+
 void AcknowledgeExit(session::ClientSession& session)
 {
     auto& state = session.TacticalProtocol();
@@ -2670,6 +2880,7 @@ void EndLease(session::ClientSession& session, bool acknowledge) noexcept
     battle.ending = true;
     auto& state = session.TacticalProtocol();
     state.parts = {};
+    state.linkConsent = {};
     state.acknowledgeExit = acknowledge;
     // 结算可能改变关系。作废战中的在途响应，回图后复用原属性请求重新确认。
     state.statusResistances.petRelations = {};
@@ -3354,6 +3565,12 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
         case Aim::Ground:
             if (!CellValid(target)) return false;
             if (IsJobCraftTech(tech) && FootprintDistance(active->cell, 1, target, 1) > skill->range) return false;
+            if (snapshot->statusV2 && IsPurifySpell(tech)) {
+                const auto area = TacticalAreaCells(skill->area, active->cell, target, kBoardWidth - 1);
+                if (std::ranges::none_of(snapshot->units, [&](const Unit& unit) {
+                    return unit.enemy == active->enemy && CanCleanse(unit) && (area & Footprint(unit)).any();
+                })) return false;
+            }
             if (tech == kPiercingFistTech && PiercingFistTargets(*snapshot, *active, target, skill->range)[0] < 0) return false;
             if (tech == kShadowBindTech) {
                 const auto area = TacticalAreaCells(skill->area, active->cell, target, skill->range);
@@ -3369,6 +3586,7 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
             if (!SlotValid(target) || !recipient || !EligibleRecipient(*recipient, TargetsFallenAlly(*skill))
                 || !SelectableSkillRecipient(skill->command, *active, *recipient)
                 || ((recipient->enemy != active->enemy) != (skill->aim == Aim::Enemy))) return false;
+            if (snapshot->statusV2 && IsPurifySpell(tech) && !CanCleanse(*recipient)) return false;
             if (tech == kReliefBladeTech && !ReliefBladeHasTarget(*snapshot, *recipient)) return false;
             if (tech == kResonanceTech && !snapshot->resonancePreview[target]) return false;
             if (tech == kEarlyWarningTech && !EarlyWarningCast(*snapshot, *active, *recipient)) return false;
@@ -3446,13 +3664,23 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
 
 void ToggleLinkConsent(session::ClientSession& session, int bit)
 {
-    const auto& battle = session.Tactical();
-    if ((bit != 1 && bit != 2) || !battle.latest || !battle.latest->linkEnabled || battle.ending
-        || !ConnectedWorld(session)) return;
-    const auto* owner = FindUnit(*battle.latest, battle.latest->owner);
-    if (!owner || owner->escaped || owner->mercenary || owner->linkLearned < 0) return;
-    static_cast<void>(SendCommand(session.Connection(),
-        std::format("TcSync {},L,{} \n", battle.latest->lease, owner->linkConsent ^ bit)));
+    if (bit != 1 && bit != 2) return;
+    const auto* owner = LinkConsentOwner(session);
+    if (!owner) return;
+    const auto party = LinkPartyOf(session);
+    if (party == LinkParty::Solo) return;
+    const bool local = party == LinkParty::Local;
+    const auto& consent = session.TacticalProtocol().linkConsent;
+    const auto path = PreferencePath(session, kLinkConsentFile);
+    auto masks = ReadLinkConsent(path).value_or(LinkConsentMasks{0, 0});
+    auto& target = local ? masks.local : masks.mixed;
+    // 点击的开关按画面显示翻转，另一位保留最新请求。换队时不沿用另一类队伍的授权。
+    if (consent.target >= 0 && consent.localParty == local) target = consent.target;
+    target = (target & ~bit) | ((owner->linkConsent ^ bit) & bit);
+    const bool saved = WritePreference(path, [&](std::ostream& out) {
+        out << static_cast<char>('0' + masks.mixed) << ' ' << static_cast<char>('0' + masks.local) << '\n';
+    });
+    SendLinkConsent(session, owner->linkConsent, target, local, !saved);
 }
 
 void ToggleSwapConsent(session::ClientSession& session)
@@ -3689,6 +3917,49 @@ void UpdateProtocol(session::ClientSession& session)
                 != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = kSixSeatRulesCapability;
     }
+    if (state.capability < kStatusRulesCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kStatusRulesCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kStatusRulesCapability;
+    }
+    if (state.capability < kBossSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kBossSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kBossSceneCapability;
+    }
+    if (state.capability < kStorySceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kStorySceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kStorySceneCapability;
+    }
+    if (state.capability < kCurseSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kCurseSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kCurseSceneCapability;
+    }
+    if (state.capability < kIceWindSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kIceWindSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kIceWindSceneCapability;
+    }
+    if (state.capability < kSixTowerCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSixTowerCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSixTowerCapability;
+    }
+    if (state.capability < kDragonSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kDragonSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kDragonSceneCapability;
+    }
+    if (state.capability < kMedalSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kMedalSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kMedalSceneCapability;
+    }
+    // 每个分页在接收并校验完整快照后独立执行，不等轮到本人或切到前台。
+    RestoreLinkConsent(session);
+    if (connection.Id() != id || state.bindingEpoch != binding) return;
     if ((state.rosterLoading || state.rosterSaving) && platform::ReadTickCount64() - state.rosterRequestedAt > 8000) {
         state.rosterLoading = state.rosterSaving = false;
         state.trainingMember = -1;

@@ -545,6 +545,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
     const auto* volley = SpiracleVolley(actor, choice);
     const bool centered = choice.kind == Kind::Skill && IsSelfCenteredCraft(choice.tech);
     const bool relief = choice.kind == Kind::Skill && choice.tech == kReliefBladeTech;
+    const bool cleanse = state.statusV2 && choice.kind == Kind::Skill && IsPurifySpell(choice.tech);
     const bool piercing = choice.kind == Kind::Skill && choice.tech == kPiercingFistTech;
     const bool otherAllies = choice.kind == Kind::Skill && (choice.tech == kLanceWallTech || choice.tech == kReturnOriginTech);
     const bool resonance = choice.kind == Kind::Skill && choice.tech == kResonanceTech;
@@ -706,7 +707,8 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
                     const bool affected = rangeTargets ? FootprintDistance(origin, actor.size, unit.cell, unit.size) <= reach
                         : groupMedicine ? highlight.area.test(movingMedic ? origin : unit.cell)
                         : areaAction ? (highlight.area & footprint).any() : unit.id == target;
-                    if (recipient && affected) {
+                    if (recipient && affected && (!cleanse || CanCleanse(unit))) {
+                        if (cleanse) highlight.craftSupport.set(unit.id);
                         highlight.affected |= footprint;
                         if (selection.revive) highlight.reviveTargets |= footprint;
                         if (centered) highlight.craftSupport.set(unit.id);
@@ -753,6 +755,10 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             if (BestOrigin(paths, actor.cell, actor.size, unit.cell, unit.size, selection) >= 0)
                 highlight.range |= Footprint(unit);
         }
+    } else if (cleanse && selection.aim == Aim::Ally) {
+        for (const auto& unit : state.units)
+            if (unit.enemy == actor.enemy && CanCleanse(unit) && firingCell(unit.cell,unit.size) >= 0)
+                highlight.range |= Footprint(unit);
     } else if (selection.command == kCopyCommand || selection.command == kGuardCommand
         || selection.command == JobCraftCommand(kOathGuardTech) || selection.command == JobCraftCommand(kSacredSwapTech) || centered || relief
         || (choice.kind == Kind::Skill && choice.tech == kHomeHymnTech)) {
@@ -797,7 +803,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             highlight.range = (highlight.range & ~unitCells) | reachableUnits;
         }
     }
-    if (!confirmCenter || (choice.kind == Kind::Skill && (choice.tech == kShadowBindTech || piercing || relief || otherAllies || warning)
+    if (!confirmCenter || (choice.kind == Kind::Skill && (choice.tech == kShadowBindTech || piercing || relief || otherAllies || warning || cleanse)
         && highlight.affected.none()))
         return -1;
     return origin >= 0 ? target : -1;
@@ -1065,14 +1071,15 @@ void Box(int x, int y, int width, int height, std::uint32_t color, std::uint8_t 
     }
 }
 
-void Label(int x, int y, int width, std::wstring_view text, std::int8_t color = 0)
+void Label(int x, int y, int width, std::wstring_view text, std::int8_t color = 0,
+    std::int8_t renderMode = 0)
 {
     if (width <= 0 || text.empty()) {
         return;
     }
     const std::array<std::int32_t, 4> clip {x, y, x + width, y + 16};
     render::DrawText2_456670(static_cast<std::int16_t>(x), static_cast<std::int16_t>(y),
-        0, 12, color, text, 0, &clip);
+        renderMode, 12, color, text, 0, &clip);
 }
 
 std::wstring_view AtBonusHint(AtBonusKind kind)
@@ -1533,13 +1540,13 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     const auto trait = PetTrait(unit->petTrait);
     if (trait.name.empty() && !inspecting && !partyUnit && !pinned && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
         !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->statusResistances &&
-        (!unit->unifiedStatus || unit->effects.empty())) return;
+        (!unit->unifiedStatus || (unit->effects.empty() && unit->statusExtras.empty()))) return;
     const auto statuses = OrderedStatuses(*unit);
     const int spend = PartySpend(*unit, active, cost);
-    const int width = std::min(platform::gWindowWidth - 16, !trait.name.empty() ? 230 : statuses.empty() && !unit->intel ? 168 : 202);
+    const int width = std::min(platform::gWindowWidth - 16, visual.statusV2 ? 254 : !trait.name.empty() ? 230 : statuses.empty() && !unit->intel ? 168 : 202);
     constexpr int meterPitch = 15;
     constexpr int statsPitch = 16;
-    constexpr int effectPitch = 21;
+    const int effectPitch = visual.statusV2 ? 36 : 21;
     constexpr int statsTop = 22 + 3 * meterPitch + 3;
 
     // 魔攻、魔防固定成对。仅列出已知且非零的抗性，不用十个零值撑宽浮窗。
@@ -1558,6 +1565,14 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         if (known && value != 0) stats[statCount++] = {kAilmentNames[i], value};
     }
     std::vector<std::wstring> notes;
+    if (unit->elementRates && unit->showRates) {
+        const auto& rates = *unit->elementRates;
+        notes.push_back(std::format(L"受伤%  地{} 水{} 火{} 风{}", rates[0], rates[1], rates[2], rates[3]));
+        notes.push_back(std::format(L"时{} 空{} 幻{}  普攻·{}", rates[4], rates[5], rates[6],
+            unit->attackSchool ? MagicSchoolName(unit->attackSchool - 1) : L"无"));
+        if (unit->enchantTurns)
+            notes.push_back(std::format(L"附魔 · {}系　余{}动", MagicSchoolName(unit->attackSchool - 1), unit->enchantTurns));
+    }
     if (!trait.name.empty()) {
         notes.push_back(std::format(L"天性 · {}", trait.name));
         std::wstring line;
@@ -1585,12 +1600,54 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         notes.push_back(std::format(L"移动{} 射程{} 行动{}次{}", intel.movement, unit->range, unit->actions,
             unit->pushImmune ? L" 免击退" : L""));
     }
-    if (unit->darkness) notes.push_back(std::format(L"黑暗 命中-30 余{}回合", unit->darkness));
+    if (visual.statusV2) {
+        if (unit->mechanicWard) notes.emplace_back(L"机制保护 · 不可打断或控制");
+        if (unit->cleanseCount) notes.push_back(std::format(L"可净化 {} 项", unit->cleanseCount));
+        constexpr std::array<std::wstring_view,5> wardNames{L"硬控",L"混乱",L"遗忘",L"封技",L"封魔"};
+        std::wstring wards;
+        for (std::size_t i=0; i<wardNames.size(); ++i) if (unit->statusWards[i])
+            wards += std::format(L" {}{}动", wardNames[i], unit->statusWards[i]);
+        if (!wards.empty()) notes.push_back(L"保护" + wards);
+        const auto* source = FindUnit(visual, active);
+        const auto* selected = source && controls->selection && controls->selection->kind == Kind::Skill
+            ? FindSkill(*source,controls->selection->tech) : nullptr;
+        const auto has = [&](int kind) {
+            return std::ranges::any_of(unit->effects, [kind](const auto& effect){ return effect.kind == kind; });
+        };
+        if (has(2)) notes.emplace_back(L"气绝中 · 直接攻击命中必暴");
+        if (selected && selected->statusIdentity >= 0 && unit->statusResistances && source->enemy != unit->enemy) {
+            const auto preview = [&](int identity, int base, int turns) {
+                const bool hard = identity == 1 || identity == 2 || identity == 4 || identity == 5;
+                const int ward = hard ? 0 : identity == 3 ? 1 : identity == 6 ? 3 : identity == 7 ? 4 : -1;
+                const int resistance = std::clamp((*unit->statusResistances)[identity],0,100);
+                const std::wstring label(kAilmentNames[identity]);
+                if (unit->mechanicWard && ward >= 0) notes.push_back(label + L" · 机制保护");
+                else if (ward >= 0 && unit->statusWards[ward]) notes.push_back(label + L" · 保护中");
+                else if ((hard || identity == 3) && (has(0) || has(2) || has(13) || has(14) || unit->skipTurns))
+                    notes.push_back(label + L" · 已受硬控");
+                else if (selected->magic && has(10)) notes.push_back(label + L" · 魔法屏障");
+                else if (resistance == 100) notes.push_back(label + L" · 免疫");
+                else {
+                    if (unit->statusBoss) turns = std::min(turns, identity == 0 ? 3 : identity == 9 ? 2 : 1);
+                    const int chance = base * (100 - resistance);
+                    const auto rate = chance % 100 ? std::format(L"{}.{:02}%", chance/100,chance%100)
+                        : std::format(L"{}%",chance/100);
+                    if (identity == 8) { notes.push_back(label + L" " + rate); return; }
+                    notes.push_back(std::format(L"{}{} {} · {}{}",selected->tech >= 97100 ? L"首目标" : L"",
+                        label,rate,turns,identity == 0 ? L"跳" : L"动"));
+                }
+            };
+            preview(selected->statusIdentity,selected->statusChance,selected->statusTurns);
+            if (selected->tech == 96069) preview(9,100,2);
+        }
+    }
+
     if (spend > 0) notes.push_back(std::format(L"预计 {} -{}", cost.cp ? L"CP" : L"MP", spend));
     const int noteTop = statsTop + ((statCount + 1) / 2) * statsPitch;
     const int effectTop = noteTop + static_cast<int>(notes.size()) * statsPitch;
     const int count = static_cast<int>(statuses.size());
-    const int visible = std::min(count, controls->selection ? 3 : 5);
+    const int room = std::max(1, (platform::gWindowHeight - effectTop - 48) / effectPitch);
+    const int visible = std::min({count, controls->selection ? 3 : 5, room});
     const int maximumScroll = count - visible;
     const bool scrollable = maximumScroll > 0 && (inspecting || !controls->selection);
     if (controls->statusUnit != unit->id || !scrollable) controls->statusScroll = 0;
@@ -1659,8 +1716,28 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         const int top = y + effectTop + i * effectPitch;
         if (!DrawStatusIcon(effect, x + 8, top + 1, 18, 229))
             paperLabel(x + 10, top + 3, 16, StatusName(effect).substr(0, 1), 4);
-        paperLabel(x + 31, top + 3, width - 39, PartyName(StatusDescription(effect), width - 39),
-            effect.value < 0 ? 7 : 0);
+        auto line = StatusDescription(effect);
+        if (visual.statusV2) {
+            switch (effect.kind) {
+            case 0: line += L" · 火伤125%后破冰"; break;
+            case 1: line += L" · 禁用CP战技"; break;
+            case 2: line += L" · 命中必暴"; break;
+            case 11: line += L" · 禁用魔法"; break;
+            case 12: line += std::format(L" · 每跳{} HP{}",unit->poisonTick,
+                unit->poisonTick >= unit->hp ? L" 危险" : L""); break;
+            case 13: line += L" · 直伤唤醒"; break;
+            case 14: line += L" · 直伤降低40%"; break;
+            case 16: line += L" · 可能误伤"; break;
+            case 26: line += L" · 降低命中"; break;
+            }
+            auto origin = StatusOrigin(effect, visual);
+            if (origin.empty()) origin = L"来源未记录";
+            const bool debuff = effect.kind <= 2 || (effect.kind >= 11 && effect.kind <= 17)
+                || effect.kind >= 26 || effect.value < 0;
+            if (debuff) origin = (effect.kind != 31 && unit->cleanseCount ? L"可净化 · " : L"不可净化 · ") + origin;
+            paperLabel(x + 31, top + 19, width - 39, PartyName(origin, width - 39), 4);
+        }
+        paperLabel(x + 31, top + 3, width - 39, PartyName(line, width - 39), effect.value < 0 ? 7 : 0);
     }
     if (maximumScroll) {
         const auto summary = scrollable
@@ -1674,34 +1751,162 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     if (scrollable) controls->statusDetail = bounds;
 }
 
+// 战场由快照白名单确认。只提示已进入准备队列的动作，优先展示最早释放的一项。
+const wchar_t* DragonCastName(int tech)
+{
+    switch (tech) {
+    case 9300: return L"召唤麒麟";
+    case 9301: return L"召唤援军";
+    case 9302: return L"召唤忍者";
+    case 4854: return L"全场混乱";
+    case 96032: return L"死亡咆哮";
+    case 9303: return L"召唤反抗军之灵";
+    case 9751: return L"大地之怒";
+    case 8850: return L"全场魔封";
+    case 8653: return L"强力即死";
+    case 8300: return L"献祭";
+    case 96071: return L"单体补血";
+    case 96075: return L"群体补血";
+    case 3802: return L"中毒";
+    case 3902: return L"昏睡";
+    case 4002: return L"石化";
+    case 4202: return L"混乱";
+    default: return nullptr;
+    }
+}
+
 void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, int left, int top, int bottom)
 {
+    const int scene = visual.ground ? visual.ground->bossScene : 0;
+    const bool towerGuard = scene == 2015001 || scene == 2015201 || scene == 2015401 || scene == 2015601 ||
+        scene == 2015801 || scene == 2016001 || scene == 2016101 || scene == 2016401;
+    const bool towerBarrage = scene == 2016601 || scene == 2016801 || scene == 2011201;
+    const bool dragon = scene == 2011401 || scene == 2011601;
+    const bool campaignScene = IsDragonScene(scene) || IsMedalScene(scene);
     const Cast* next = nullptr;
     const Unit* marked = nullptr;
     for (const auto& cast : visual.casts) {
         const auto* target = BossWarningTarget(visual, cast);
-        if (!target || (next && std::tie(next->releaseAt, next->releaseOrder)
+        const auto* source = FindUnit(visual, cast.unit);
+        const bool special = source && source->enemy && EligibleRecipient(*source, false) &&
+            ((campaignScene && DragonCastName(cast.tech)) || (source->size == 3 &&
+            ((scene == 1550701 && (cast.tech == 96000 || cast.tech == 96075 || cast.tech == 9301)) ||
+             (scene == 2401801 && cast.tech == 9301) ||
+             (scene == 2404801 && (cast.tech == 96071 || cast.tech == 96075)) ||
+             (scene == 2405801 && (cast.tech == 3802 || cast.tech == 4202 || cast.tech == 4002 || cast.tech == 3902)) ||
+             (scene == 2406801 && (cast.tech == 8850 || cast.tech == 96032)) ||
+             (scene == 2052701 && (cast.tech == 9305 || cast.tech == 4806)) ||
+             (scene == 2041401 && cast.tech == 8653) ||
+             (dragon && cast.tech == 9751) ||
+             (scene == 2012001 && cast.tech == 4854) ||
+             (scene == 2000401 && cast.tech == 96032) ||
+             ((scene == 2012001 || scene == 2000401) &&
+                (cast.tech == 3802 || cast.tech == 4002 || cast.tech == 4202)) ||
+             (scene == 2030601 && (cast.tech == 96024 || cast.tech == 96015)) ||
+             (scene == 2030602 && (cast.tech == 96010 || cast.tech == 96005)))));
+        if ((!target && !special) || (next && std::tie(next->releaseAt, next->releaseOrder)
             <= std::tie(cast.releaseAt, cast.releaseOrder))) continue;
         next = &cast;
         marked = target;
     }
-    if (!next || !marked) return;
-
-    const auto* caster = FindUnit(visual, next->unit);
-    const int distance = FootprintDistance(next->origin, caster->size, marked->cell, marked->size);
-    const bool outside = distance < next->bossWarning->inner || distance > next->bossWarning->outer;
-    const bool duel = next->bossWarning->kind == BossWarning::Kind::Duel;
-    const std::wstring title = duel ? L"锁阵重击" : L"金羽弹幕";
-    const auto remaining = next->releaseAt > visual.now ? next->releaseAt - visual.now : 0;
-    auto name = DisplayName(*marked);
-    if (name.size() > 7) {
-        name.resize(6);
-        if (name.back() >= 0xD800 && name.back() <= 0xDBFF) name.pop_back();
-        name += L"…";
+    std::wstring text;
+    std::wstring_view hint;
+    if (!next) {
+        if (scene == 3500801 && visual.wave == 1) {
+            text = L"研究管理室 · 三忍";
+            hint = L"三忍撤退后盖美拉登场，留好打断技能";
+        } else if ((scene == 4606501 || scene == 4606001) && visual.wave == 1) {
+            text = scene == 4606501 ? L"马杜克 · 前哨战" : L"仲时 · 前哨战";
+            hint = L"还有第二波，结束前注意站位和剩余 CP";
+        } else if (scene == 4701701 && visual.wave == 1) {
+            text = L"森之墓场 · 亡灵";
+            hint = L"下一战紧接本场，留好打断召唤所需的 CP";
+        } else if (scene == 450101 && visual.wave == 1) {
+            text = L"依代 · 分身";
+            hint = L"集中攻击一个分身，压至半血以下迫使它们撤退";
+        } else return;
+    } else if (!marked) {
+        if (campaignScene) {
+            const auto* source = FindUnit(visual, next->unit);
+            const auto* title = DragonCastName(next->tech);
+            if (!source || !title) return;
+            text = DisplayName(*source) + L" · " + title;
+            switch (next->tech) {
+            case 9300: case 9301: case 9302: case 9303: hint = L"打断可阻止本场增援"; break;
+            case 9751: case 8850: case 4854: case 96032: hint = L"全场生效，优先打断"; break;
+            case 8300: case 96071: case 96075: hint = L"打断可阻止敌方回血"; break;
+            default: hint = L"避开落点或打断施法"; break;
+            }
+        } else if (dragon) {
+            text = scene == 2011401 ? L"北方护龙神 · 大地之怒" : L"南方护龙神 · 大地之怒";
+            hint = L"全场伤害，优先打断";
+        } else if (scene == 2000401 && next->tech == 96032) {
+            text = L"李贝留斯 · 死亡咆哮";
+            hint = L"全场生效，打断后不会再次施放";
+        } else if (scene == 2012001 || scene == 2000401) {
+            text = next->tech == 4854 ? L"巴洛斯 · 全场混乱" : next->tech == 3802 ? L"巴洛斯 · 中毒" :
+                next->tech == 4002 ? L"巴洛斯 · 石化" : L"巴洛斯 · 混乱";
+            hint = next->tech == 4854 ? L"全场生效，优先打断" : L"分散站位或打断施法";
+        } else if (scene == 2052701) {
+            text = next->tech == 9305 ? L"露比 · 鼠群增援" : L"露比 · 全场混乱";
+            hint = next->tech == 9305 ? L"打断可阻止本场召唤" : L"全场生效，优先打断";
+        } else if (scene == 2041401) {
+            text = L"佛利波罗 · 强力即死";
+            hint = L"尽快离开落点或打断施法";
+        } else if (scene == 2030601 || scene == 2030602) {
+            text = next->tech == 96024 ? L"西守护者 · 风之领域" : next->tech == 96015 ? L"西守护者 · 钻石星尘" :
+                next->tech == 96010 ? L"东守护者 · 岩石之云" : L"东守护者 · 螺旋之炎";
+            hint = L"分散站位或打断施法";
+        } else if (scene == 2401801) {
+            text = L"纳帕 · 召唤翼龙";
+            hint = L"打断可阻止援军入场";
+        } else if (scene == 2404801) {
+            text = next->tech == 96071 ? L"亚尔法 · 单体回复" : L"亚尔法 · 群体回复";
+            hint = L"打断可阻止本次回复";
+        } else if (scene == 2405801) {
+            text = next->tech == 3802 ? L"马帝亚 · 中毒" : next->tech == 4202 ? L"马帝亚 · 混乱" :
+                next->tech == 4002 ? L"马帝亚 · 石化" : L"马帝亚 · 昏睡";
+            hint = L"分散站位或打断施法";
+        } else if (scene == 2406801) {
+            text = next->tech == 8850 ? L"凯法 · 全场魔封" : L"帕布提斯马 · 死亡咆哮";
+            hint = L"全场生效，优先打断";
+        } else if (next->tech == 96000) {
+            text = L"树精长老 · 落石";
+            hint = L"离开红圈，落点不会移动";
+        } else if (next->tech == 96075) {
+            text = L"树精长老 · 群体回复";
+            hint = L"打断可阻止本场唯一一次回复";
+        } else {
+            text = L"树精长老 · 召唤";
+            hint = L"打断可阻止援军入场";
+        }
+    } else {
+        const auto* caster = FindUnit(visual, next->unit);
+        const int distance = FootprintDistance(next->origin, caster->size, marked->cell, marked->size);
+        const bool outside = distance < next->bossWarning->inner || distance > next->bossWarning->outer;
+        const bool duel = next->bossWarning->kind == BossWarning::Kind::Duel;
+        auto name = DisplayName(*marked);
+        if (name.size() > 7) {
+            name.resize(6);
+            if (name.back() >= 0xD800 && name.back() <= 0xDBFF) name.pop_back();
+            name += L"…";
+        }
+        if (campaignScene) text = DisplayName(*caster) + (duel ? L" · 重击" : L" · 气功弹");
+        else text = scene == 1100401 ? L"熊男重击" : scene == 2400101 ? L"犹大重击" :
+            scene == 2403801 ? L"瑟贝塔重击" : scene == 2406801 ? L"凯法重击" :
+            scene == 450101 ? L"依代重击" : scene == 2000201 ? L"阿卡斯重击" :
+            scene == 200001 ? L"渔夫重击" : towerGuard ? L"塔卫重击" : towerBarrage ? L"气功弹" : duel ? L"锁阵重击" : L"金羽弹幕";
+        text += L"  点名 " + name;
+        hint = outside ? L"已脱离，释放前别回红区" : scene == 1100401 ? L"离熊男至少两格"
+            : scene == 2400101 ? L"离犹大至少两格" : scene == 2403801 ? L"离瑟贝塔至少两格"
+            : scene == 2406801 ? L"离凯法至少两格" : scene == 450101 ? L"离依代至少两格"
+            : scene == 2000201 ? L"离阿卡斯至少两格" : scene == 200001 || towerGuard || (campaignScene && duel) ? L"与首领拉开至少两格" :
+              duel ? L"离将军至少两格" : L"点名者走出红区可化解整波";
     }
-    const auto text = title + L"  点名 " + name + L"  剩余 " + std::to_wstring(remaining) + L" AT";
-    const std::wstring_view hint = outside ? L"已脱离，释放前别回红区"
-        : duel ? L"离将军至少两格" : L"点名者走出红区可化解整波";
+    if (next) {
+        const auto remaining = next->releaseAt > visual.now ? next->releaseAt - visual.now : 0;
+        text += L"  剩余 " + std::to_wstring(remaining) + L" AT";
+    }
     const int textWidth = render::TextMeasure(text, 12);
     const int hintWidth = render::TextMeasure(hint, 12);
     const int right = platform::gWindowWidth - 8;
@@ -2061,6 +2266,9 @@ bool ActionAvailable(session::ClientSession& session, ActionChoice choice)
     const auto* skill = FindSkill(*actor, choice.tech);
     if (IsJobCraftTech(choice.tech) && (!JobCraftEnabled(state, choice.tech) || !CopyCharacter(*actor)
         || !forecast || !skill || !HasCraftTarget(state, *actor, *skill))) return false;
+    if (state.statusV2 && IsPurifySpell(choice.tech) && std::ranges::none_of(state.units, [&](const Unit& unit) {
+        return unit.enemy == actor->enemy && CanCleanse(unit);
+    })) return false;
     if (choice.tech == kDualFormTech) {
         if (choice.key < 1 || choice.key > 2 || static_cast<int>(choice.key) == actor->dualForm) return false;
     } else if (choice.key && !(HasCraftStep(choice.tech) && choice.key <= kBoardCells)
@@ -2094,9 +2302,10 @@ std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoi
         return cost.cp ? L"CP 不足" : L"MP 不足";
     }
     if (skill || choice.kind == Kind::Interrupt) {
-        const bool magic = skill && IsMagicMenuSkill(*skill);
+        const bool magic = skill && (state.statusV2 ? skill->magic || NewCraftMagic(skill->tech) : IsMagicMenuSkill(*skill));
+        const bool craft = state.statusV2 ? choice.kind == Kind::Interrupt || cost.cp || (skill && skill->usesCp) : !magic;
         for (const auto* effect : OrderedStatuses(*actor)) {
-            if ((magic && effect->kind == 11) || (!magic && effect->kind == 1))
+            if ((magic && effect->kind == 11) || (craft && effect->kind == 1))
                 return std::wstring(StatusName(*effect)) + L"中";
         }
     }
@@ -2104,6 +2313,10 @@ std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoi
         if (forecast->cp > actor->cp) return L"CP 不足";
         return L"范围内没有可打断的魔法吟唱";
     }
+    if (skill && state.statusV2 && ((skill->tech == kPurifyTech && !HasCraftTarget(state,*actor,*skill))
+        || (IsPurifySpell(skill->tech) && std::ranges::none_of(state.units,[&](const Unit& unit) {
+            return unit.enemy == actor->enemy && CanCleanse(unit);
+        })))) return L"范围内没有可解除异常的友方";
     if (skill && skill->tech == kMarchOrderTech && forecast && !forecast->available)
         return L"当前没有可提前行动的同伴";
     if (skill && skill->tech == kBloodOathTech && actor->hp <= BloodOathCost(*actor))
@@ -2140,6 +2353,8 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
         const auto& profile = NewCraft(choice.tech);
         const auto* skill = FindSkill(*actor,choice.tech);
         if (!skill) return L"范围数据待同步";
+        if (choice.tech == kPurifyTech)
+            return std::format(L"友方含自己 {} 格 · {} · 立即净化",skill->range,skill->level >= 3 ? L"直径 3 格" : L"单体");
         const auto aim = profile.aim == CraftAim::Self ? L"自身" : profile.aim == CraftAim::Pet ? L"自己的宠物" :
             profile.aim == CraftAim::Ally ? L"友方含自己" : profile.landing ? L"空地" :
             profile.aim == CraftAim::Ground ? L"地点" : L"敌方";
@@ -3149,8 +3364,8 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
                 || !platform::IsClientWindowForeground() || !platform::IsPointerInGameClient()
                 || !(edges & platform::LegacyMouseEdge_LDown) || pointerWasCaptured
                 || NativeWindowsObscure(session, x, y, x + 1, y + 1)) continue;
-            ToggleLinkConsent(session, 1 << i);
             controls.pointerCaptured = true;
+            ToggleLinkConsent(session, 1 << i);
             return;
         }
         if (controls.swapConsent.Contains(x, y) && platform::IsSessionInputTarget(session)
@@ -3763,6 +3978,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     if (controls->selection->stepTarget >= 0)
                         hint = tech == 97127 ? L"点原敌格尝试跟进，点自己留在原地，右键重选"
                             : L"点亮格选择击后落点，点自己留在原地，右键重选";
+                    else if (tech == kPurifyTech) hint = L"选择亮起的友方或自己，立即解除可净化状态";
                     else if (tech == 97102) hint = L"沿八方向选空地，亮线为冲锋路径，亮框为推开位置";
                     else if (tech == 97101) hint = L"选 2～4 格内的空地跃斩，亮框为内圈";
                     else if (tech == 97108) hint = L"选择自己的出战宠物，攻击其周围敌人";
@@ -3836,7 +4052,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 case kResonanceTech:
                     hint = target && highlight.resonanceElement
                         ? std::format(L"预计{}系 · 锁定{}，圈内敌人同系结算", MagicSchoolName(highlight.resonanceElement - 1), DisplayName(*target))
-                        : L"选择主目标 · 预览地、水、火、风中最有利的一系";
+                        : L"选择主目标 · 预览七系中有效率最高的一系";
                     break;
                 case kDualFormTech:
                     hint = controls->selection->key == 1 ? L"点击自己进入攻姿 · 攻击 +15%，防御 −10%"
@@ -3926,6 +4142,22 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 if (optionPet && PetTraitOption(optionPet->petTrait,controls->selection->kind,controls->selection->tech))
                     hint=std::wstring(PetTrait(optionPet->petTrait).name)+L" · 按住 Shift 确认启用，直接确认照常出手";
             }
+            if (!extra && target && target->enemy && target->elementRates && aimingActor) {
+                int school = controls->selection->kind == Kind::Attack ? aimingActor->attackSchool : -1;
+                if (controls->selection->kind == Kind::Skill) {
+                    if (const auto* selectedSkill = FindSkill(*aimingActor, controls->selection->tech))
+                        school = selectedSkill->hitSchool;
+                    if (controls->selection->tech == kResonanceTech && highlight.resonanceElement > 0)
+                        school = highlight.resonanceElement;
+                }
+                if (school == 0) hint = L"无属性 100% · " + hint;
+                else if (school >= 1 && school <= 7) {
+                    const auto rate = (*target->elementRates)[static_cast<std::size_t>(school - 1)];
+                    const auto label = rate < 0 ? std::format(L"吸收{}%", -rate)
+                        : rate == 0 ? std::wstring(L"免疫") : std::format(L"{}%", rate);
+                    hint = std::format(L"{}系 {} · {}", MagicSchoolName(school - 1), label, hint);
+                }
+            }
             const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16-(extra ? 60 : 0),render::TextMeasure(hint,12)+20);
             if (hintWidth>20) {
                 const int left=timelineRight+8;
@@ -3979,6 +4211,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     if (controls && battle.latest && !battle.ending && !visual.opening && width >= 110) {
         const auto& live = *battle.latest;
         const auto* owner = FindUnit(live, live.owner);
+        std::wstring_view consentHint;
         if (live.linkEnabled && owner && owner->linkLearned >= 0 && std::ranges::any_of(live.units, [&](const Unit& member) {
             return !member.enemy && !member.escaped && member.owner == member.id && member.id != live.owner;
         })) {
@@ -3987,7 +4220,9 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 const int left = x + (width >= 224 ? i * 114 : 0);
                 auto& box = controls->linkConsent[i];
                 box = {left, warningTop, left + 110, warningTop + 19};
-                Box(left, warningTop, 110, 19, box.Contains(mouseX, mouseY) ? 0xff865f3eu
+                const bool hovered = box.Contains(mouseX, mouseY);
+                if (hovered) consentHint = allowed ? L"点击关闭连携授权" : L"开启后全队可邀请";
+                Box(left, warningTop, 110, 19, hovered ? 0xff865f3eu
                     : allowed ? 0xf4256454u : 0xf447382cu);
                 Label(left + 5, warningTop + 2, 102, std::format(L"授权{}连携  {}", i ? L"宠物" : L"人物", allowed ? L"开" : L"关"), 4);
                 if (width < 224 || i == 1) warningTop += 21;
@@ -4004,6 +4239,12 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         } else if (!live.knightCrafts && live.professionCrafts) {
             Label(x,warningTop,width,L"旧版队伍 · 教团骑士沿用骑士战技",4);
             warningTop += 17;
+        }
+        if (!consentHint.empty()) {
+            const int span = render::TextMeasure(consentHint, 12) + 12;
+            Box(x, warningTop, span, 19, 0xf4353029u);
+            Label(x + 6, warningTop + 2, span - 12, consentHint, 4);
+            warningTop += 21;
         }
     }
     if (auto* source = control.commandSession; source && !source->Tactical().feedback.empty()) {

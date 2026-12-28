@@ -88,6 +88,7 @@ inline constexpr int kHomeHymnTech = 97021;
 inline constexpr int kLeafWardTech = 97022;
 inline constexpr int kNeutralOrbTech = 97023;
 inline constexpr int kResonanceTech = 97024;
+inline constexpr int kResonanceSchoolCount = 7;
 inline constexpr int kDualFormTech = 97025;
 inline constexpr int kReturnOriginTech = 97026;
 inline constexpr int kInsightTech = 97027;
@@ -132,7 +133,7 @@ inline constexpr std::wstring_view JobCraftName(int tech)
     case kHomeHymnTech: return L"归途圣歌";
     case kLeafWardTech: return L"一叶结界";
     case kNeutralOrbTech: return L"无相弹";
-    case kResonanceTech: return L"四象共鸣";
+    case kResonanceTech: return L"七曜共鸣";
     case kDualFormTech: return L"两仪化身";
     case kReturnOriginTech: return L"返璞归真";
     case kInsightTech: return L"洞察破绽";
@@ -169,13 +170,39 @@ inline constexpr int kMercenaryCapability = 52;
 inline constexpr int kKnightCapability = 53;
 // 54～60 是独立功能探测，不表示已支持新战斗协议。
 inline constexpr int kSixSeatRulesCapability = 61;
+inline constexpr int kStatusRulesCapability = 62;
+inline constexpr int kBossSceneCapability = 63;
+inline constexpr int kStorySceneCapability = 64;
+inline constexpr int kCurseSceneCapability = 65;
+inline constexpr int kIceWindSceneCapability = 66;
+inline constexpr int kSixTowerCapability = 67;
+inline constexpr int kMedalSceneCapability = 69;
+inline constexpr bool IsMedalScene(int scene) {
+    return scene == 3324901 || scene == 3700201 || scene == 3700401 || scene == 3500101 ||
+        scene == 3500401 || scene == 3500501 || scene == 3500601 || scene == 3500801 ||
+        scene == 3311801 || scene == 3401901 || scene == 3402401 || scene == 3402201 ||
+        scene == 4603901 || scene == 4604001 || scene == 4604101 || scene == 4604201 ||
+        scene == 4604301 || scene == 4319301 || scene == 4603101 || scene == 4603201 ||
+        scene == 4604701 || scene == 4398201 || scene == 4377201 || scene == 4397401 ||
+        scene == 4703201 || scene == 4606501 || scene == 4605801 || scene == 4606001 ||
+        scene == 3360001 || scene == 3360101 || scene == 3360201 || scene == 3360301 ||
+        scene == 3360501 || scene == 3360601 || scene == 3360701 || scene == 3360801 ||
+        scene == 3360802;
+}
+inline constexpr int kDragonSceneCapability = 68;
+inline constexpr bool IsDragonScene(int scene) {
+    return scene == 4601001 || scene == 4601002 || scene == 4701701 || scene == 4601801 ||
+        scene == 4802501 || scene == 4701901 || scene == 4702101 || scene == 4702301 ||
+        scene == 4702501 || scene == 4381001 || scene == 4702901 || scene == 4801201 ||
+        scene == 4383001 || scene == 5110001 || scene == 5110201;
+}
 inline constexpr std::size_t kAilmentResistanceCount = 8;
 inline constexpr std::size_t kInstantDeathResistance = kAilmentResistanceCount;
 inline constexpr std::size_t kAttributeDownResistance = kAilmentResistanceCount + 1;
 inline constexpr std::size_t kStatusResistanceCount = kAilmentResistanceCount + 2;
 using AilmentResistances = std::array<int, kStatusResistanceCount>;
 inline constexpr std::array<std::wstring_view,kStatusResistanceCount> kAilmentNames{
-    L"中毒",L"睡眠",L"石化",L"混乱",L"冻结",L"气绝",L"封技",L"封魔",L"即死",L"弱化"
+    L"中毒",L"昏睡",L"石化",L"混乱",L"冻结",L"气绝",L"封技",L"封魔",L"即死",L"属性降低"
 };
 struct CombatAttributes { int magicAttack=0, magicDefense=0; };
 struct CombatDistances { int movement=0, range=1; };
@@ -255,6 +282,8 @@ struct Skill {
     bool melee = false;
     bool shotsEstimated = false;
     int shotsMin = 0, shotsMax = 0; // 仅服务端确认的常规气功弹，含主目标。
+    int statusIdentity = -1, statusChance = 0, statusTurns = 0;
+    int hitSchool = -1; // 未提供、无属性 0 或单系 1..7。
 };
 
 struct Stance {
@@ -302,10 +331,11 @@ struct Unit {
     unsigned ailments = 0;
     std::vector<StatusEffect> arcaneEffects;
     std::vector<StatusEffect> effects;
+    std::vector<StatusEffect> statusExtras; // 独立状态字段的显示投影，不参与技能判定。
     bool unifiedStatus = false;
     int attributeDance = 0;
     int reversal = 0;
-    int taunt = 0;
+    int taunt = 0, tauntSource = -1;
     bool revivable = false;
     Timing timing;
     std::vector<Skill> skills;
@@ -317,6 +347,9 @@ struct Unit {
     std::optional<CombatAttributes> combatAttributes;
     std::optional<EnemyIntel> intel;
     int darkness=0;
+    int cleanseCount = 0, poisonTick = 0, darkValue = -30, skipTurns = 0;
+    std::array<int, 5> statusWards{}; // 硬控、混乱、遗忘、封技、封魔
+    bool statusBoss = false, mechanicWard = false;
     int oathGuard = -1; // 被保护者持有骑士的战斗槽，不占原生护卫姿态。
     bool marchReady = false; // 本轮能被急行令提前；实际范围由预览模板决定。
     int lanceCharges = 0; // 非零表示枪阵，所有受护者共享骑士的剩余次数。
@@ -331,6 +364,9 @@ struct Unit {
     std::array<std::uint64_t, 4> linkAt{};
     bool boomerang = false; // 普攻按整条横线选敌。
     int petCapacity = 0; // 本人或佣兵的调教上限，不能据此推断本轮的增派权限。
+    std::optional<std::array<int,7>> elementRates;
+    int attackSchool = 0, enchantTurns = 0;
+    bool showRates = false;
 };
 
 std::bitset<kBoardCells> Footprint(int cell, int size);
@@ -496,6 +532,8 @@ struct StealResult {
     bool physical = false;
 };
 
+struct StatusNotice { int unit, kind, amount; };
+
 struct Action : Effect {
     Kind kind = Kind::Wait;
     Phase phase = Phase::Instant;
@@ -511,6 +549,7 @@ struct Action : Effect {
     std::vector<Push> pushes;
     std::optional<AssassinAction> assassin;
     std::optional<StatusRecovery> statusRecovery;
+    std::vector<StatusNotice> statusNotices;
     std::vector<CpRecovery> cpRecoveries;
     std::optional<DanceResult> dance;
     std::optional<StealResult> steal;
@@ -579,6 +618,7 @@ struct Ground {
     int arena = 0; // 0 原景，1 加宽走廊，2 侧路厅
     int theme = 0;
     bool passAllies = false;
+    int bossScene = 0;
 };
 
 struct ItemOption {
@@ -696,6 +736,7 @@ struct Snapshot {
     std::vector<int> seatHolds; // 每个预约独占一席，同一人物可重复。
     bool knightCrafts = false;
     bool sixSeatRules = false;
+    bool statusV2 = false;
     bool newCrafts = false;
     bool linkEnabled = false;
     std::array<int, kBattleSlots> resonancePreview{}; // 本轮可选主目标的预测系别，0 表示不可选。
@@ -708,9 +749,16 @@ struct Snapshot {
     std::vector<int> traitEvents;  // 此次修订实际触发的天性原型。
 };
 
+inline constexpr bool IsPurifySpell(int tech) { return tech == 96078 || tech == 96079; }
+
+inline bool CanCleanse(const Unit& unit)
+{
+    return EligibleRecipient(unit, false) && unit.cleanseCount > 0;
+}
+
 inline bool JobCraftEnabled(const Snapshot& state, int tech)
 {
-    if (IsNewCraft(tech)) return state.sixSeatRules && state.newCrafts;
+    if (IsNewCraft(tech)) return state.sixSeatRules && state.newCrafts && (tech != kPurifyTech || state.statusV2);
     return IsJobCraftTech(tech) && state.professionCrafts
         && (tech < kPinArrowTech || state.professionCrafts2)
         && (tech < kLanceWallTech || state.professionCrafts3)

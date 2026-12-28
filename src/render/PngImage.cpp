@@ -588,6 +588,52 @@ bool UpdatePixelImage(PixelImage* const image, const std::uint32_t* const pixels
 
 void ReleasePixelImage(PixelImage* const image) { delete image; }
 
+PixelImage* CreateGrayscaleGraphic(const std::int32_t imageNo, const GraphicDescriptor16& descriptor)
+{
+    if (imageNo <= 0 || imageNo >= resource::gMaxGraphicCount || !gGraphicDxCache103CFA4) return nullptr;
+    GraphicCacheItem32 graphic{};
+    graphic.imageNo = imageNo;
+    graphic.descriptor = descriptor;
+    static_cast<void>(LoadGraphicIndependentPalette_523140(&graphic));
+    if (!LoadGraphic_522570(imageNo)) return nullptr;
+    const int width = ReadGraphicDxWidth(imageNo);
+    const int height = ReadGraphicDxHeight(imageNo);
+    auto* node = gGraphicDxCache103CFA4->Read(imageNo).head;
+    if (!node || width <= 0 || height <= 0) return nullptr;
+    const bool original = (descriptor.mixFlags & GraphicMixFlag_OriginalPalette) != 0;
+    const bool flipX = (descriptor.mixFlags & GraphicMixFlag_FlipX) != 0;
+    const bool flipY = (descriptor.mixFlags & GraphicMixFlag_FlipY) != 0;
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(width) * height);
+    for (; node; node = node->next) {
+        // 原调色板上传可能被当帧限流，等下一帧重试，避免给同图不同色的单位固化错误的外观。
+        if (!LoadGraphicTexture_520B10(&graphic, node)
+            || node->paletteChoice != (original ? 0 : gActivePalette)
+            || node->paletteVersion != static_cast<std::int16_t>(original ? 0 : gPaletteFrameVersion)
+            || node->paletteIndex != graphic.descriptor.paletteIndex) return nullptr;
+        node->reuseState = platform::gFrameCount;
+        const auto* surface = GetTextureSdlSurface(node->surface);
+        if (!surface || node->blockX < 0 || node->blockY < 0) return nullptr;
+        const int rows = std::min(surface->h, height - node->blockY);
+        const int columns = std::min(surface->w, width - node->blockX);
+        for (int y = 0; y < rows; ++y) {
+            const auto* src = reinterpret_cast<const std::uint32_t*>(
+                static_cast<const std::uint8_t*>(surface->pixels) + y * surface->pitch);
+            const int row = flipY ? height - 1 - node->blockY - y : node->blockY + y;
+            auto* dst = pixels.data() + row * width;
+            for (int x = 0; x < columns; ++x) {
+                const auto c = src[x];
+                const unsigned luma = (77 * ((c >> 16) & 255) + 150 * ((c >> 8) & 255)
+                    + 29 * (c & 255) + 128) >> 8;
+                const unsigned gray = 24 + luma * 207 / 255;
+                dst[flipX ? width - 1 - node->blockX - x : node->blockX + x] =
+                    (c & 0xff000000u) | (gray * 0x010101u);
+            }
+        }
+    }
+    std::unique_ptr<PixelImage> image(CreatePixelImage(width, height));
+    return UpdatePixelImage(image.get(), pixels.data(), width, height) ? image.release() : nullptr;
+}
+
 std::int32_t DrawGraphicImage(const std::int32_t imageNo,
     const std::int32_t x, const std::int32_t y, const std::int32_t width, const std::int32_t height,
     const std::uint8_t layer, const PngRectangle* const clipRectangle, const std::uint32_t color)

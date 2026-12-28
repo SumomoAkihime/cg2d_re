@@ -268,6 +268,8 @@ struct ViewPlayback {
 };
 
 // 只保留演出和镜头状态，任何输入资格仍由 BattleSession::latest 判定。
+struct StonePoses;
+
 struct ViewState {
     enum class Stage { CoverMap, RevealBoard, Playing, CoverBoard, RevealMap };
     Stage stage = Stage::CoverMap;
@@ -283,10 +285,12 @@ struct ViewState {
     std::bitset<kBoardCells> targetRange;
     std::array<int, kBattleSlots> directions {};
     std::array<std::uint64_t, kBattleSlots> castStarts {};
+    std::shared_ptr<StonePoses> stonePoses; // 只持有本场战斗的姿势和灰度纹理。
     std::uint64_t tick = 0;
     std::uint64_t stageStart = 0;
     std::uint64_t nextTerrainRead = 0;
     int terrainReport = -1;
+    bool bossTerrain = false;
     std::uint64_t turnSequence = 0;
     ViewPoint camera, cameraGoal, edgeDirection;
     ViewPoint gamepadPan{};

@@ -197,9 +197,6 @@ void WindowMail_SortIndices(session::ClientSession& session,
 // 4A5970各成功发送路径分别取时，不跨收件人复用时间或Input正文。
 void WindowMail_FormatTimestamp(session::ClientSession& session, std::wstring& destination);
 
-// 宠物状态和详细属性共用的本人关系栏。
-void WindowPetDetail_DrawRelation(WindowInstance& window);
-
 // 原函数：0x00492260。
 void WindowPetDetail_ResetDraftFlag(session::ClientSession& session);
 

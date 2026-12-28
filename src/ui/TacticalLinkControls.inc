@@ -172,29 +172,39 @@ void UpdateLink(session::ClientSession& session, ControlsState& controls, const 
 void DrawLinkConfirmation(ControlsState& controls, const Snapshot& state, int mouseX, int mouseY)
 {
     const auto* enemy = FindUnit(state, controls.linkTarget);
-    if (!enemy || controls.linkMembers.size() < 2) return;
+    std::array<const Unit*, 4> members{};
+    if (!enemy || controls.linkMembers.size() < 2 || controls.linkMembers.size() > members.size()) return;
     const int count = static_cast<int>(controls.linkMembers.size());
+    for (int i = 0; i < count; ++i) {
+        members[i] = FindUnit(state, controls.linkMembers[i]);
+        if (!members[i]) return;
+    }
     const int width = std::min(374, platform::gWindowWidth - 24);
     const int height = 118 + count * 24;
     const int x = (platform::gWindowWidth - width) / 2, y = std::max(4, (TacticalPartyTop() - height) / 2);
     controls.linkPanel = {x, y, x + width, y + height};
+    // 模式 2 的文字在 216 层，盖过面板和按钮（211–214），仍位于原生窗口下方。
+    constexpr std::int8_t textMode = 2;
+    const auto label = [](int left, int top, int span, std::wstring_view line, int color = 0x8C) {
+        Label(left, top, span, line, static_cast<std::int8_t>(color), textMode);
+    };
+    render::ClearTextQueueTail_456D50(textMode);
     Box(x, y, width, height, 0xff80572cu, 211);
     Box(x + 2, y + 2, width - 4, height - 4, 0xffffedc9u, 212);
     Box(x + 5, y + 5, width - 10, 25, 0xff694d36u, 213);
-    Label(x + 16, y + 10, width - 32, std::format(L"{} 人连携    主目标  {}", count, enemy->name), 4);
-    Label(x + 18, y + 36, 117, L"出手顺序");
-    Label(x + 138, y + 36, 60, L"消耗");
-    Label(x + 206, y + 36, 62, L"倍率");
-    Label(x + 267, y + 36, 90, L"下次 AT");
+    label(x + 16, y + 10, width - 32, std::format(L"{} 人连携    主目标  {}", count, enemy->name), 0x80);
+    label(x + 18, y + 36, 117, L"出手顺序");
+    label(x + 138, y + 36, 60, L"消耗");
+    label(x + 206, y + 36, 62, L"倍率");
+    label(x + 267, y + 36, 90, L"下次 AT");
     for (int i = 0; i < count; ++i) {
-        const auto* member = FindUnit(state, controls.linkMembers[i]);
-        if (!member) return;
+        const auto* member = members[i];
         const int top = y + 55 + i * 24;
         if (i % 2 == 0) Box(x + 8, top - 3, width - 16, 22, 0xffefd6adu, 213);
-        Label(x + 18, top, 114, std::format(L"{}  {}", i + 1, PartyName(member->name, 88)));
-        Label(x + 138, top, 65, std::format(L"{} CP", link::Cost(i)));
-        Label(x + 206, top, 61, std::format(L"{}%", link::Scale(i)));
-        Label(x + 267, top, 95, std::to_wstring(member->linkAt[i]));
+        label(x + 18, top, 114, std::format(L"{}  {}", i + 1, PartyName(member->name, 88)));
+        label(x + 138, top, 65, std::format(L"{} CP", link::Cost(i)));
+        label(x + 206, top, 61, std::format(L"{}%", link::Scale(i)));
+        label(x + 267, top, 95, std::to_wstring(member->linkAt[i]));
     }
     std::wstring splash = L"波及";
     for (int id : controls.highlight.linkVictims) {
@@ -202,14 +212,15 @@ void DrawLinkConfirmation(ControlsState& controls, const Snapshot& state, int mo
         if (const auto* unit = FindUnit(state, id)) splash += L"  " + unit->name;
     }
     if (splash == L"波及") splash += L"  无";
-    Label(x + 16, y + height - 60, width - 32, PartyName(splash, width - 32));
+    label(x + 16, y + height - 60, width - 32, PartyName(splash, width - 32));
     const auto button = [&](ControlBounds& bounds, int left, std::wstring_view title, std::uint32_t color) {
         bounds = {left, y + height - 35, left + 110, y + height - 9};
-        Box(left, bounds.top, 110, 26, bounds.Contains(mouseX, mouseY) ? 0xff957140u : color, 214);
-        Label(left + 28, bounds.top + 5, 76, title, 4);
+        Box(left, bounds.top, 110, 26, bounds.Contains(mouseX, mouseY) ? 0xff8f6b3cu : color, 214);
+        label(left + 28, bounds.top + 5, 76, title, 0x80);
     };
     button(controls.linkBack, x + width / 2 - 118, L"重新选敌", 0xff75553cu);
     button(controls.linkConfirm, x + width / 2 + 8, L"确认出手", 0xff326554u);
+    render::ClearTextQueueTail_456D50(textMode);
 }
 
 } // namespace

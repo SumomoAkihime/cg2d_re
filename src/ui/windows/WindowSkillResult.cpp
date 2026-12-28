@@ -2,6 +2,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../FieldCareCost.hpp"
 #include "cg/scene/character_select/CharacterSelectScene.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/audio/LegacyAudio.hpp"
@@ -338,8 +339,8 @@ static std::int32_t WindowSkillResult_ButtonContinue(WindowInstance& callbackWin
     if (graphicElement) {
         auto* const graphic = graphicElement->data.graphic;
         const std::int32_t skill = request.index;
-        const std::int32_t cost = callbackWindow.ownerSession->WorldScene().playerSkills.skills[skill].techniques3C[level].value7C
-            * callbackWindow.ownerSession->WorldScene().playerSkills.skills[skill].fpReduce / 100;
+        const std::int32_t cost = FieldSkillMinimumMp(session.Connection().TacticalEndpoint(),
+            session.WorldScene().playerSkills.skills[skill], level);
         if ((callbackWindow.ownerSession->WorldScene().player->fp < cost)) {
             graphic->imageNo = 0x3BA32;
             if ((state & MouseFlag_LDownEvent) != 0) {

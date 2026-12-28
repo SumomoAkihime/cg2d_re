@@ -86,24 +86,29 @@ StatusCatalog LoadCatalog()
     return result;
 }
 
-int Priority(const StatusEffect& effect)
+int Priority(const StatusEffect& effect, const Unit& unit)
 {
-    if (effect.kind == 0 || effect.kind == 2 || effect.kind == 13 || effect.kind == 14) return 0;
-    if (effect.kind == 1 || effect.kind == 11 || effect.kind == 16 || effect.kind == 17) return 1;
-    if (effect.kind == 12 || effect.kind == 15) return 2;
-    if (effect.kind == 9 || effect.kind == 10) return 3;
-    return 4;
+    switch (effect.kind) {
+    case 0: case 2: case 13: case 14: case 28: return 0;
+    case 12: return unit.hp > 0 && unit.poisonTick >= unit.hp ? 1 : 6;
+    case 16: return 2;
+    case 1: return 3;
+    case 11: return 4;
+    case 17: return 5;
+    case 15: case 26: case 27: case 29: case 30: case 31: return 7;
+    default: return effect.value < 0 ? 8 : 9;
+    }
 }
 
 } // namespace
 
 std::wstring_view StatusName(const StatusEffect& effect)
 {
-    constexpr std::array<std::wstring_view, 26> names{
+    constexpr std::array<std::wstring_view, 32> names{
         L"冻结", L"封技", L"气绝", L"攻击", L"防御", L"魔防", L"回避", L"速度", L"移动",
         L"全伤护盾", L"魔法屏障", L"封魔", L"中毒", L"昏睡", L"石化", L"酒醉", L"混乱", L"遗忘",
         L"防御提高", L"防御降低", L"攻击提高", L"攻击降低", L"敏捷提高", L"敏捷降低",
-        L"命中", L"抗睡"};
+        L"命中", L"抗睡", L"黑暗", L"挑衅", L"跳过行动", L"定身", L"天性持续伤害", L"延迟引爆"};
     if (effect.kind < 0 || effect.kind >= static_cast<int>(names.size())) return L"未知状态";
     return names[static_cast<std::size_t>(effect.kind)];
 }
@@ -111,16 +116,16 @@ std::wstring_view StatusName(const StatusEffect& effect)
 std::wstring StatusDescription(const StatusEffect& effect)
 {
     std::wstring result(StatusName(effect));
-    if ((effect.kind >= 3 && effect.kind <= 8) || effect.kind >= 18) {
+    if ((effect.kind >= 3 && effect.kind <= 8) || (effect.kind >= 18 && effect.kind <= 26)) {
         result += L" ";
         if (effect.value > 0) result += L"+";
         result += std::to_wstring(effect.value);
-        if (effect.kind == 6 || effect.kind == 24 || effect.kind == 25) result += L" 点";
+        if (effect.kind == 6 || effect.kind == 24 || effect.kind == 25 || effect.kind == 26) result += L" 点";
         else if (effect.kind == 8) result += L" 格";
         else result += L"%";
     }
     if (effect.kind == 9) result += L"　1 次";
-    else if (effect.turns > 0) result += L"　" + std::to_wstring(effect.turns) + L" 行动";
+    else if (effect.turns > 0) result += L"　" + std::to_wstring(effect.turns) + (effect.kind == 12 ? L" 跳" : L" 行动");
     else result += L"　持续";
     return result;
 }
@@ -151,10 +156,11 @@ std::wstring StatusOrigin(const StatusEffect& effect, const Snapshot& snapshot)
 std::vector<const StatusEffect*> OrderedStatuses(const Unit& unit)
 {
     std::vector<const StatusEffect*> result;
-    result.reserve(unit.effects.size());
+    result.reserve(unit.effects.size() + unit.statusExtras.size());
+    for (const auto& effect : unit.statusExtras) result.push_back(&effect);
     for (const auto& effect : unit.effects) result.push_back(&effect);
-    std::stable_sort(result.begin(), result.end(), [](const auto* left, const auto* right) {
-        return Priority(*left) < Priority(*right);
+    std::stable_sort(result.begin(), result.end(), [&unit](const auto* left, const auto* right) {
+        return Priority(*left, unit) < Priority(*right, unit);
     });
     return result;
 }

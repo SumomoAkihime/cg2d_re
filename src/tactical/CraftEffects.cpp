@@ -814,13 +814,13 @@ struct Painter {
     {
         const float gather = Ease(Unit((t - 0.4f) * 3.2f));
         const float pulse = Unit(t * 6) * Unit((1 - t) * 5);
-        for (int n = 1; n <= 4; ++n) {
-            const float angle = n * 0.25f * kTurn + (f.reducedMotion ? 0 : Ease(t) * 3.2f);
+        for (int n = 1; n <= kResonanceSchoolCount; ++n) {
+            const float angle = n * (kTurn / kResonanceSchoolCount) + (f.reducedMotion ? 0 : Ease(t) * 3.2f);
             const auto dir = Direction(angle);
             const bool chosen = f.variant.element == n;
             const auto hue = Color(kElementHue[n]).fade(ink.a * pulse * (chosen ? 1 : 1 - gather));
             const auto p = center + Point{dir.x, dir.y * 0.54f} * (radius * (1 - gather));
-            const float size = radius * (0.31f + (chosen ? 0.16f * gather : 0));
+            const float size = radius * (0.23f + (chosen ? 0.24f * gather : 0));
             const auto top = p + Point{0, -size}, bottom = p + Point{0, size};
             for (float sign : {-1.0f, 1.0f}) {
                 const auto facet = p + Point{sign * size * 0.67f, -0.1f * size};
@@ -984,7 +984,7 @@ struct Painter {
         const float t = static_cast<float>(f.time - cue.begin) / static_cast<float>(cue.end - cue.begin);
         const float radius = cue.size * f.zoom;
         auto hue = cue.color;
-        if (f.variant.element >= 1 && f.variant.element <= 4)
+        if (f.variant.element >= 1 && f.variant.element <= kResonanceSchoolCount)
             hue = (hue & 0xff000000u) | (kElementHue[f.variant.element] & 0x00ffffffu);
         else if (f.variant.form >= 1 && f.variant.form <= 2)
             hue = (hue & 0xff000000u) | (kFormHue[f.variant.form] & 0x00ffffffu);

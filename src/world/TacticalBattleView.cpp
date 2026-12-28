@@ -21,6 +21,7 @@
 #include "cg/render/Canvas.hpp"
 #include "cg/render/Font.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
+#include "cg/render/PngImage.hpp"
 #include "cg/render/TextPendingQueue.hpp"
 #include "cg/resource/AnimationRuntime.hpp"
 #include "cg/resource/GraphicInfo.hpp"
@@ -46,6 +47,28 @@
 #include <utility>
 
 namespace cg::tactical {
+
+struct StatusRoll {
+    std::uint64_t at = 0, elapsed = 0, keys = 0;
+    bool paused = false;
+};
+
+struct StonePoses {
+    struct Frame {
+        StatusRoll statusRoll{};
+        int graphic = 0, owner = -1, master = -1, petSlot = -1;
+        std::wstring name;
+        std::string petTag;
+        int direction = 0, pose = 0, elapsed = 0;
+        bool loop = false, windup = false, active = false;
+        std::uint64_t changedAt = 0, resumeAt = 0;
+        float coverage = 0.0f, initial = 0.0f;
+        int image = 0;
+        std::shared_ptr<render::PixelImage> gray;
+    };
+    std::array<Frame, kBattleSlots> frames {};
+};
+
 namespace {
 
 using namespace cg::yobi;
@@ -115,6 +138,7 @@ struct PresentationPreferences {
     bool automaticCamera = true;
     bool reducedMotion = false;
     float speed = 1.0f;
+    bool lowEffects = false;
 };
 
 const PresentationPreferences& PresentationOptions()
@@ -131,7 +155,7 @@ const PresentationPreferences& PresentationOptions()
             const bool reduced = config["ReducedMotion"].as<bool>(false);
             const float speed = config["Speed"].as<float>(1.0f);
             if (!std::isfinite(speed) || speed < 0.5f || speed > 2.0f) return result;
-            result = {automatic, reduced, speed};
+            result = {automatic, reduced, speed, config["LowEffects"].as<bool>(false)};
         } catch (const YAML::Exception&) {
             // 整组回退默认值；不发布半组无效偏好，不写回用户配置。
         }
@@ -478,20 +502,40 @@ std::optional<PoseSprite> ResolvePoseSprite(int graphic, int direction, int pose
 }
 
 void DrawPoseSprite(const Viewport& board, ViewPoint at, float zoom, std::uint8_t layer,
-    const PoseSprite& sprite, bool middle = false)
+    const PoseSprite& sprite, bool middle = false, StonePoses::Frame* stone = nullptr)
 {
     const auto start = at + (sprite.offset - ViewPoint{0.0f, middle ? 24.0f : 0.0f}) * zoom;
-    if (board.Intersects(start.x, start.y, sprite.width * zoom, sprite.height * zoom)) {
-        static_cast<void>(render::DrawZoomedGraphic(start.x, start.y, zoom, layer, sprite.image, sprite.descriptor));
+    if (!board.Intersects(start.x, start.y, sprite.width * zoom, sprite.height * zoom)) return;
+    if (stone && stone->coverage > 0.0f) {
+        // 只复制当前单位的帧；不改原图、独立色表以及其他同图号的角色。
+        if (!stone->gray || stone->image != sprite.image) {
+            stone->gray.reset(render::CreateGrayscaleGraphic(sprite.image, sprite.descriptor), render::ReleasePixelImage);
+            stone->image = sprite.image;
+        }
+        if (stone->gray) {
+            const int x = static_cast<int>(start.x), y = static_cast<int>(start.y);
+            const int w = std::max(1, static_cast<int>(sprite.width * zoom));
+            const int h = std::max(1, static_cast<int>(sprite.height * zoom));
+            const int rows = static_cast<int>(std::lround(h * stone->coverage));
+            const auto tint = (sprite.descriptor.color & 0xff000000u) | 0x00ffffffu;
+            if (rows >= h && render::DrawPixelImage(stone->gray.get(), x, y, w, h, tint, layer) >= 0) return;
+            if (rows > 0 && rows < h) {
+                static_cast<void>(render::DrawZoomedGraphic(start.x, start.y, zoom, layer, sprite.image, sprite.descriptor));
+                const render::PngRectangle clip{x, y + h - rows, x + w, y + h};
+                static_cast<void>(render::DrawPixelImage(stone->gray.get(), x, y, w, h, tint, layer, &clip));
+                return;
+            }
+        }
     }
+    static_cast<void>(render::DrawZoomedGraphic(start.x, start.y, zoom, layer, sprite.image, sprite.descriptor));
 }
 
 void DrawPose(const Viewport& board, ViewPoint at, float zoom, std::uint8_t layer,
     int graphic, int direction, int pose, int elapsed, bool loop, bool windup = false,
-    std::uint32_t color = 0xffffffffu, bool middle = false)
+    std::uint32_t color = 0xffffffffu, bool middle = false, StonePoses::Frame* stone = nullptr)
 {
     const auto sprite = ResolvePoseSprite(graphic, direction, pose, elapsed, loop, windup, color);
-    if (sprite) DrawPoseSprite(board, at, zoom, layer, *sprite, middle);
+    if (sprite) DrawPoseSprite(board, at, zoom, layer, *sprite, middle, stone);
 }
 
 void PlaySoraSound(session::ClientSession& session, const ViewState& view, const Viewport& board, int sound, ViewPoint point)
@@ -3113,9 +3157,11 @@ void ApplyVisual(ViewState& view, Snapshot snapshot, std::uint64_t now)
         if (!view.ground || next.mapType != view.ground->mapType || next.mapId != view.ground->mapId
             || next.originX != view.ground->originX || next.originY != view.ground->originY
             || next.arena != view.ground->arena || next.theme != view.ground->theme
+            || next.bossScene != view.ground->bossScene
             || next.passAllies != view.ground->passAllies || view.visual.lease != snapshot.lease) {
             view.ground = next;
             view.terrainReport = -1;
+            view.bossTerrain = false;
             view.nextTerrainRead = 0;
         }
     }
@@ -3141,8 +3187,12 @@ void ApplyVisual(ViewState& view, Snapshot snapshot, std::uint64_t now)
     if (snapshot.action) {
         for (const int unit : snapshot.action->summoned) changed.set(unit);
     }
+    if (view.visual.lease != snapshot.lease) view.stonePoses.reset();
     for (std::size_t id = 0; id < changed.size(); ++id) {
-        if (changed.test(id)) view.directions[id] = -1;
+        if (changed.test(id)) {
+            view.directions[id] = -1;
+            if (view.stonePoses) view.stonePoses->frames[id] = {};
+        }
     }
     for (const auto& unit : snapshot.units) {
         if (unit.hp > 0 && unit.facing >= 0) {
@@ -3517,6 +3567,8 @@ void AdvancePlayback(session::ClientSession& session, ViewState& view, const Vie
         && !play.craftTrack->allies.empty();
     const bool groupMedicine = action.item && action.item->type == ItemKind::Recovery && action.item->diameter > 1;
     int finalResult = play.contacts.empty() && !prayer && !groupMedicine ? -1 : play.impact;
+    for (const auto& note : action.statusNotices)
+        finalResult = std::max(finalResult, ResultTime(play, note.unit));
     if (play.craftTrack && action.craftDrain > 0) finalResult = std::max(finalResult, play.craftTrack->supportAt);
     for (const auto& contact : play.contacts) finalResult = std::max(finalResult, contact.impact);
     finalResult = std::max({finalResult, play.recoveryAt, play.statusRecoveryAt, play.turnCpRecoveryAt});
@@ -4821,6 +4873,8 @@ void PrepareFloorUnderlay(TerrainSample& sample)
     }
 }
 
+#include "TacticalStandScenery.inc"
+
 // 只补战场画面，绝不写回探索缓存。替代场地不保留旧墙、出口和可交互物件。
 void PrepareBattleGround(ViewState& view)
 {
@@ -4851,6 +4905,12 @@ void PrepareBattleGround(ViewState& view)
     if (!usable(base)) base = 0;
     const bool arena = ground.arena != 0;
     if (arena) sample = {};
+    view.bossTerrain = arena && PrepareBossScenery(view);
+    if (view.bossTerrain) {
+        const auto* stage = FindIceWindScenery(ground.bossScene);
+        base = stage ? stage->base : ground.bossScene == 1100401 ? 7665 :
+            ground.bossScene == 1550701 ? 5028 : FindCurseScenery(ground.bossScene) ? 2363 : 3604;
+    }
     // 战场外沿用暗化地面延展背景，绝不从模板推导世界地图或复制交互对象。
     if (base && (arena || ground.mapType == 1)) {
         constexpr int size = TerrainSample::size;
@@ -4933,6 +4993,26 @@ void DrawFloor(const ViewState& view, const Viewport& board, const Viewport& ful
                 static_cast<void>(render::DrawZoomedGraphic(anchor.x, anchor.y, view.zoom,
                     4, static_cast<int>(info->seqNo), style, true));
             }
+        }
+    }
+    // 时空之门原图由 4×4 幅连续背景组成。缺任一块时保留整张备用地板。
+    if (view.bossTerrain && view.ground && view.ground->bossScene == 2000401) {
+        std::array<int, 16> images{};
+        for (int i = 0; i < 16; ++i) {
+            const auto* info = TerrainGraphic(static_cast<std::uint16_t>(10318 + i));
+            if (!info || info->w != 300 || info->h != 300) {
+                QueueCanvas(fullClient, 3, floor);
+                return;
+            }
+            images[i] = static_cast<int>(info->seqNo);
+        }
+        const auto p = ScreenPoint(view, board, TilePoint(8.0f, 8.0f));
+        const auto style = GraphicStyle(0xffffffffu);
+        for (int i = 0; i < 16; ++i) {
+            const float x = p.x + (i % 4 - 2) * 300.0f * view.zoom;
+            const float y = p.y + (i / 4 - 2) * 300.0f * view.zoom;
+            if (fullClient.Intersects(x, y, 300.0f * view.zoom, 300.0f * view.zoom))
+                static_cast<void>(render::DrawZoomedGraphic(x, y, view.zoom, 5, images[i], style, true));
         }
     }
     QueueCanvas(fullClient, 3, floor);
@@ -5279,7 +5359,7 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         fills[3].color = 0x9bdf4a3fu;
         fills[7].color = 0x78efbd46u;
     }
-    const bool resonance = interactive && highlight.resonanceElement >= 1 && highlight.resonanceElement <= 4;
+    const bool resonance = interactive && highlight.resonanceElement >= 1 && highlight.resonanceElement <= kResonanceSchoolCount;
     const auto aimHue = resonance ? craft::kElementHue[highlight.resonanceElement]
         : highlight.friendly ? 0xffb5e5ffu : 0xffffdf71u;
     if (resonance) fills[3].color = (aimHue & 0x00ffffffu) | 0x75000000u;
@@ -5369,13 +5449,13 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         const bool blocked = view.visual.blocked.test(cell);
         for (std::size_t edge = 0; edge < d.size(); ++edge) {
             const int adjacent = neighbors[edge];
-            if (blocked && !covered.test(cell) && BoardCell(adjacent) && !view.visual.blocked.test(adjacent)) {
+            if (blocked && (!view.bossTerrain || interactive) && !covered.test(cell) && BoardCell(adjacent) && !view.visual.blocked.test(adjacent)) {
                 const bool relevant = interactive && (highlight.hoverCell == cell
                     || highlight.movement.test(adjacent) || highlight.range.test(adjacent));
                 AddLine(lines, d[edge], d[(edge + 1) % d.size()],
                     relevant ? 0xd0ebae71u : 0x755f5141u, relevant ? 2 : 1);
             }
-            if (edge < 2 || neighbors[edge] < 0) {
+            if ((!view.bossTerrain && edge < 2) || neighbors[edge] < 0) {
                 AddLine(lines, d[edge], d[(edge + 1) % d.size()],
                     neighbors[edge] < 0 ? 0x90756844u : 0x33322d25u);
             }
@@ -5435,7 +5515,7 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
                 AddLine(lines, marker[i], marker[(i + 1) % marker.size()], hue, 2);
             }
         }
-        if (blocked && (!covered.test(cell) || (view.ground && view.ground->arena)))
+        if (blocked && !view.bossTerrain && (!covered.test(cell) || (view.ground && view.ground->arena)))
             AddDiamond(fills[8], p, halfW, halfH);
         if (footprintOwners[cell] >= 0) AddDiamond(fills[0], p, halfW - 1.0f, halfH - 1.0f);
         if (linkAim && highlight.linkCommon.test(cell) && !highlight.area.test(cell))
@@ -5524,6 +5604,15 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
                 }
             }
         }
+        if (shown.statusV2 && controls && controls->selection && controls->selection->kind == Kind::Skill
+            && (controls->selection->tech == kPurifyTech || IsPurifySpell(controls->selection->tech))) {
+            for (const auto& unit : shown.units) {
+                if (unit.enemy || !BoardCell(unit.cell) || !CanCleanse(unit)) continue;
+                const auto point = ScreenPoint(view, board, UnitPoint(unit.cell, unit.size));
+                BoardText(board, point + ViewPoint{-25.0f, -64.0f * view.zoom},
+                    std::format(L"可净化 ×{}",unit.cleanseCount), highlight.craftSupport.test(unit.id) ? 4 : 0);
+            }
+        }
         if (highlight.craftSupport.any()) {
             for (const auto& unit : shown.units) {
                 if (!highlight.craftSupport.test(unit.id) || !BoardCell(unit.cell)) continue;
@@ -5597,6 +5686,8 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
     QueueCanvas(board, 6, lines);
 }
 
+std::wstring StatusFeedback(const StatusNotice& note);
+
 struct ActorPose {
     const Unit* unit = nullptr;
     ViewPoint point;
@@ -5617,6 +5708,7 @@ struct ActorPose {
     bool contactBlocked = false;
     bool damageFeedback = false;
     bool lifeCost = false;
+    bool statusCritical = false;
     bool mp = false;
     int castGraphic = 0;
     int castElapsed = 0;
@@ -5626,7 +5718,99 @@ struct ActorPose {
     std::uint8_t opacity = 255;
     bool loop = true;
     bool windup = false;
+    StonePoses::Frame* stone = nullptr;
 };
+
+bool SameStoneActor(const StonePoses::Frame& frame, const Unit& unit)
+{
+    return frame.graphic == unit.graphic && frame.owner == unit.owner && frame.master == unit.master
+        && frame.name == unit.name && frame.petSlot == unit.petSlot && frame.petTag == unit.petTag;
+}
+
+void HoldStonePose(ActorPose& actor, const StonePoses::Frame& frame)
+{
+    actor.direction = frame.direction;
+    actor.pose = frame.pose;
+    actor.elapsed = frame.elapsed;
+    actor.loop = frame.loop;
+    actor.windup = frame.windup;
+    actor.castGraphic = 0;
+}
+
+void UpdateStonePoses(ViewState& view, const Snapshot& shown, std::span<ActorPose> actors, std::uint64_t now)
+{
+    if (!view.stonePoses) view.stonePoses = std::make_shared<StonePoses>();
+    auto& frames = view.stonePoses->frames;
+    std::bitset<kBattleSlots> present;
+    for (auto& actor : actors) {
+        const int id = actor.unit->id;
+        const auto* unit = FindUnit(shown, id);
+        if (!unit || unit->hp <= 0 || unit->escaped || actor.flightPosition || actor.pose == CharacterAnimation_Down)
+            continue;
+        present.set(id);
+        auto& frame = frames[id];
+        const auto affected = [&](int kind) {
+            return unit->unifiedStatus && std::ranges::any_of(unit->effects,
+                [kind](const StatusEffect& effect) { return effect.kind == kind && effect.turns != 0; });
+        };
+        const bool stone = affected(14);
+        if (!SameStoneActor(frame, *unit)) {
+            frame = {};
+            frame.graphic = unit->graphic;
+            frame.owner = unit->owner;
+            frame.master = unit->master;
+            frame.name = unit->name;
+            frame.petSlot = unit->petSlot;
+            frame.petTag = unit->petTag;
+            frame.direction = actor.direction;
+            frame.pose = CharacterAnimation_Stand;
+            frame.loop = true;
+        }
+        if (frame.active != stone) {
+            frame.active = stone;
+            frame.changedAt = now;
+            frame.initial = frame.coverage;
+            frame.resumeAt = stone ? 0 : now + 200;
+        }
+        if (stone || now < frame.resumeAt) {
+            const float progress = std::min(1.0f, static_cast<float>(now - frame.changedAt) / (stone ? 250.0f : 200.0f));
+            frame.coverage = frame.initial + ((stone ? 1.0f : 0.0f) - frame.initial) * progress;
+            // 取上一个有效帧，避免把同一击产生的受伤动作固定下来。击退仍使用真实移动轨迹。
+            HoldStonePose(actor, frame);
+            actor.stone = &frame;
+            if (actor.contactSeen && view.playback && view.playback->after.action
+                && !UnitPush(*view.playback->after.action, id))
+                actor.point = CellPoint(unit->cell) + UnitCenterOffset(unit->size);
+            continue;
+        }
+        if (frame.resumeAt != 0) {
+            frame.gray.reset();
+            frame.coverage = 0.0f;
+            if (actor.pose == CharacterAnimation_Stand && !actor.windup) {
+                actor.elapsed = static_cast<int>((now - frame.resumeAt) % 1000000u);
+            } else {
+                frame.resumeAt = 0;
+            }
+        }
+        // 昏睡只替换站立待机。受伤、击退、复活和倒地仍按原时间线播放。
+        if (actor.pose == CharacterAnimation_Stand && !actor.windup && affected(13)) {
+            actor.elapsed = 0;
+            actor.loop = false;
+            const auto phase = static_cast<float>(now % 2200u) * (2.0f * std::numbers::pi_v<float> / 2200.0f);
+            actor.scale *= 0.994f + 0.006f * std::sin(phase);
+        }
+        if (actor.pose != CharacterAnimation_Damage && actor.opacity && actor.scale > 0.0f) {
+            frame.direction = actor.direction;
+            frame.pose = actor.pose;
+            frame.elapsed = actor.elapsed;
+            frame.loop = actor.loop;
+            frame.windup = actor.windup;
+        }
+    }
+    for (std::size_t id = 0; id < frames.size(); ++id) {
+        if (!present.test(id)) frames[id] = {};
+    }
+}
 
 void SampleCraftPose(ActorPose& actor, const craft::Playback& track, int time);
 
@@ -5809,7 +5993,10 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
             pose.impact = elapsed - resultAt;
             pose.amount = pose.mp ? result->mp - unit.mp :
                 DisplayHpChange(action, unit.id, unit.hp, result ? ActionHp(play, *result) : 0);
-            if (!pose.mp && pose.amount < 0) {
+            if (!pose.mp && pose.amount < 0 && std::ranges::any_of(action.statusNotices, [&](const auto& notice) {
+            return notice.unit == unit.id && notice.kind == 1;
+        })) pose.amount = 0; // 毒跳仅显示紫字，不做直伤受击。
+        if (!pose.mp && pose.amount < 0) {
                 if (action.command != kMonWindCommand && !(play.craftTrack && play.craftTrack->tech))
                     hit = std::max(hit, resultAt);
                 if (action.command == kDeathCommand || action.command == kMonWindCommand) pose.amount = 0;
@@ -6210,6 +6397,22 @@ void RecordPlaybackSummary(session::ClientSession& session, const ViewState& vie
             : L"转向 " + ActionUnitName(view.visual, action.target);
         world::AppendChatMessage_44B050(session, from + L"倒地，" + result, 4, 3);
     }
+    for (const auto& note : action.statusNotices) {
+        if (note.kind == 11) continue;
+        auto label = StatusFeedback(note);
+        if (label.empty()) continue;
+        const auto* prior = FindUnit(view.visual, note.unit);
+        const auto* next = FindUnit(view.playback->after, note.unit);
+        if (note.kind == 2 && prior && next) {
+            const auto current = OrderedStatuses(*next);
+            for (const auto* old : OrderedStatuses(*prior)) {
+                if (std::ranges::none_of(current,[&](const StatusEffect* e) {
+                    return e->kind == old->kind && (e->value < 0) == (old->value < 0);
+                })) label += L" " + std::wstring(StatusName(*old));
+            }
+        }
+        world::AppendChatMessage_44B050(session, ActionUnitName(view.visual,note.unit) + L" · " + label,4,3);
+    }
     if (action.rollPct) {
         world::AppendChatMessage_44B050(session, std::format(L"回力标 · 整次投掷倍率 {}%", action.rollPct), 4, 3);
     }
@@ -6260,10 +6463,10 @@ ViewPoint EffectWorldPoint(const ViewState& view, const ViewEffect& effect, int 
 }
 
 void DrawImpactText(const Viewport& board, ViewPoint at, const ActorPose& actor,
-    std::vector<ControlBounds>& occupied, bool retainResult)
+    std::vector<ControlBounds>& occupied, bool retainResult, std::int8_t feedbackColor = 4)
 {
     std::wstring label;
-    std::int8_t color = 4;
+    std::int8_t color = feedbackColor;
     if (!actor.acidFeedback.empty() && actor.acidFeedbackElapsed >= 0 && (actor.acidFeedbackElapsed < kMagicHitHold || retainResult))
         label = actor.acidFeedback;
     else if (actor.failedMagicElapsed >= 0 && (actor.failedMagicElapsed < kMagicHitHold || retainResult)) label = L"未生效";
@@ -6276,12 +6479,14 @@ void DrawImpactText(const Viewport& board, ViewPoint at, const ActorPose& actor,
             else if (actor.mp) label.insert(0, L"MP ");
             else if (actor.amount > 0) label.insert(0, L"回复 ");
             if (actor.hitCount > 1 && actor.amount < 0) label.insert(0, std::to_wstring(actor.hitCount) + L"击合计 ");
-            color = actor.amount > 0 ? 4 : 1;
+            if (actor.statusCritical && actor.amount < 0) label.insert(0,L"暴击 ");
+            color = actor.amount > 0 || actor.statusCritical ? 4 : 1;
         } else if (actor.contactSeen && (actor.damageFeedback || actor.contactBlocked))
             label = actor.contactBlocked ? L"无效" : actor.contactHit ? L"0" : L"未命中";
     }
     if (label.empty()) return;
-    const int font = render::ResolvePresentationFont(platform::gWindowHeight >= 900 ? 34 : board.Height() < 420 ? 24 : 28);
+    const int font = render::ResolvePresentationFont(actor.statusCritical || !actor.acidFeedback.empty() ? 20 :
+        platform::gWindowHeight >= 900 ? 34 : board.Height() < 420 ? 24 : 28);
     const auto& metrics = render::GetFontMetrics(font);
     const int width = render::TextMeasure(label, font);
     const int height = std::max(metrics.sHeight, metrics.doubleHeight);
@@ -6305,56 +6510,78 @@ void DrawImpactText(const Viewport& board, ViewPoint at, const ActorPose& actor,
         0, static_cast<std::int8_t>(font), color, label, 0, &clip));
 }
 
+#include "TacticalStatusVisuals.inc"
+
+// 每个出战者独立走时，跟随战位的角色身份一起清空。倒计时变化不打断轮播。
 void DrawStatusSummary(const Viewport& board, ViewPoint at, const Unit& unit,
-    std::uint64_t now, int statusOffset)
+    std::uint64_t now, int statusOffset, StatusRoll& roll, bool paused)
 {
     const auto statuses = OrderedStatuses(unit);
-    const int visible = static_cast<int>((std::min)(statuses.size(), std::size_t{6}));
-    if (visible == 0) return;
-    constexpr int columns = 3;
-    const int font = render::ResolvePresentationFont(16);
+    const int count = static_cast<int>(statuses.size());
+    if (!count) { roll = {}; return; }
+    const int visible = std::min(2, count);
+    const int firstKind = statuses.front()->kind;
+    const int pinned = count > 2 && (firstKind == 0 || firstKind == 2 || firstKind == 13
+        || firstKind == 14 || firstKind == 28) ? 1 : 0;
+    const int cycle = count - pinned;
+    std::uint64_t keys = 0;
+    int added = -1;
+    for (int i = 0; i < count; ++i) {
+        const auto& e = *statuses[i];
+        const auto bit = std::uint64_t{1} << (e.kind + (e.value < 0 ? 32 : 0));
+        keys |= bit;
+        if (i >= pinned && !(roll.keys & bit) && added < 0) added = i - pinned;
+    }
+    if (count <= 2 || !roll.keys) roll.elapsed = 0;
+    else if (added >= 0) roll.elapsed = static_cast<std::uint64_t>(added) * 1780;
+    else if (!paused && !roll.paused && now >= roll.at) roll.elapsed += now - roll.at;
+    roll.keys = keys;
+    roll.at = now;
+    roll.paused = paused;
+    const int icon = platform::gWindowHeight >= 1000 ? 24 : 18;
+    const int font = render::ResolvePresentationFont(12);
     const auto& metrics = render::GetFontMetrics(font);
     const int counterHeight = std::max({1, static_cast<int>(metrics.fontHeight), metrics.sHeight, metrics.doubleHeight});
-    const int pitchX = (std::max)(kStatusIconSize + 8, render::TextMeasure(L"99+", font) + 8);
-    const int pitchY = (std::max)(kStatusIconSize + 8, kStatusIconSize - 10 + counterHeight + 4);
-    const int rows = (visible + columns - 1) / columns;
-    const int width = (std::min)(visible, columns) * pitchX;
-    const int height = rows * pitchY + (statuses.size() > 6 ? counterHeight + 4 : 0);
+    const int pitch = icon + 3;
+    const int width = visible * pitch;
+    const int height = icon - 6 + counterHeight + 1;
     const int left = std::clamp(static_cast<int>(at.x) - width / 2, board.left + 4,
-        (std::max)(board.left + 4, board.right - width - 4));
+        std::max(board.left + 4, board.right - width - (count > 2 ? 28 : 4)));
     const int top = std::clamp(static_cast<int>(at.y) + statusOffset, board.top + 4,
-        (std::max)(board.top + 4, board.bottom - height - 4));
-    const render::PngRectangle clip{board.left, board.top, board.right, board.bottom};
-    for (int index = 0; index < visible; ++index) {
-        const auto& effect = *statuses[static_cast<std::size_t>(index)];
-        const int row = index / columns;
-        const int rowColumns = (std::min)(columns, visible - row * columns);
-        const int x = left + (width - rowColumns * pitchX) / 2 + (index % columns) * pitchX + 4;
-        const int y = top + row * pitchY;
-        const ViewPoint point{static_cast<float>(x), static_cast<float>(y)};
-        if (!DrawStatusIcon(effect, x, y, kStatusIconSize, 11, &clip)) {
-            if (effect.kind >= 12 && effect.kind <= 17)
-                DrawPose(board, point + ViewPoint{16, 16}, 1.0f, 11,
-                    kAilmentGraphics[static_cast<std::size_t>(effect.kind - 12)], YobiDirection_UpLeft,
-                    CharacterAnimation_Stand, static_cast<int>(now % 1000000u), true);
-            else BoardText(board, point, StatusName(effect).substr(0, 1), 4);
+        std::max(board.top + 4, board.bottom - height - 4));
+    const int offset = static_cast<int>((roll.elapsed / 1780) % cycle);
+    const int phase = static_cast<int>(roll.elapsed % 1780);
+    const int slide = PresentationOptions().reducedMotion || phase <= 1600 ? 0 : (phase - 1600) * pitch / 180;
+    for (int i = 0; i < visible + (slide > 0); ++i) {
+        const bool fixed = i < pinned;
+        const auto& effect = *statuses[fixed ? 0 : pinned + (offset + i - pinned) % cycle];
+        const int x = left + i * pitch + 1 - (fixed ? 0 : slide);
+        const int edge = left + (fixed ? 0 : pinned * pitch);
+        const int end = left + width;
+        const render::PngRectangle clip{edge, board.top, end, board.bottom};
+        if (!DrawStatusIcon(effect, x, top, icon, 11, &clip)) {
+            const auto glyph = StatusName(effect).substr(0, 1);
+            const int l = std::max(edge, x), r = std::min(end, x + icon);
+            if (r > l) render::DrawRectangle(static_cast<std::int16_t>(l), static_cast<std::int16_t>(top),
+                static_cast<std::int16_t>(r - l), static_cast<std::int16_t>(icon), 11, 0xDE26354Cu);
+            static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(x + 1),
+                static_cast<std::int16_t>(top), 0, static_cast<std::int8_t>(font), 4, glyph, 0, &clip));
         }
-        std::wstring counter;
-        if (effect.kind == 9) counter = L"1";
-        else if (effect.turns < 0) counter = L"∞";
-        else counter = effect.turns > 99 ? std::wstring(L"99+") : std::to_wstring(effect.turns);
-        const int counterWidth = render::TextMeasure(counter, font);
-        const int counterX = x + kStatusIconSize - counterWidth;
-        const int counterY = y + kStatusIconSize - 10;
-        render::DrawRectangle(static_cast<std::int16_t>(counterX - 2), static_cast<std::int16_t>(counterY - 1),
-            static_cast<std::int16_t>(counterWidth + 4), static_cast<std::int16_t>(counterHeight + 2), 12, 0xE0222630u);
+        const std::wstring counter = effect.kind == 9 ? L"1" : effect.turns < 0 ? L"∞"
+            : effect.turns > 99 ? L"99+" : std::to_wstring(effect.turns);
+        const int counterX = x + icon - render::TextMeasure(counter, font);
+        const int counterY = top + icon - 6;
+        const int l = std::max(edge, counterX - 1), r = std::min(end, x + icon + 1);
+        if (r <= l) continue;
+        render::DrawRectangle(static_cast<std::int16_t>(l), static_cast<std::int16_t>(counterY - 1),
+            static_cast<std::int16_t>(r - l), static_cast<std::int16_t>(counterHeight + 2), 12, 0xEB222630u);
         static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(counterX),
             static_cast<std::int16_t>(counterY), 0, static_cast<std::int8_t>(font), 0, counter, 0, &clip));
     }
-    if (statuses.size() > static_cast<std::size_t>(visible))
-        static_cast<void>(render::DrawText2_456670(static_cast<std::int16_t>(left + 4),
-            static_cast<std::int16_t>(top + rows * pitchY), 0, static_cast<std::int8_t>(font), 4,
-            L"+" + std::to_wstring(statuses.size() - visible), 0, &clip));
+    if (count > 2) BoardText(board, {static_cast<float>(left + width), static_cast<float>(top + 1)},
+        L"+" + std::to_wstring(count - 2), 4);
+    if (unit.hp > 0 && unit.poisonTick >= unit.hp)
+        BoardText(board, {static_cast<float>(left - 16), static_cast<float>(top)}, L"毒", 1);
 }
 
 struct BattleNameTag {
@@ -6362,9 +6589,10 @@ struct BattleNameTag {
     const Unit* unit;
     const Unit* visible;
     bool marked;
+    bool pauseRoll;
 };
 
-void DrawBattleNames(const Viewport& board, std::vector<BattleNameTag>& labels, std::uint64_t now)
+void DrawBattleNames(StonePoses& display, const Viewport& board, std::vector<BattleNameTag>& labels, std::uint64_t now)
 {
     // 远景下相邻格的纵向间距小于字高。沿脚点从上到下排，只有相撞的标签才换行。
     std::ranges::sort(labels, [](const BattleNameTag& a, const BattleNameTag& b) {
@@ -6401,7 +6629,8 @@ void DrawBattleNames(const Viewport& board, std::vector<BattleNameTag>& labels, 
         BoardText(board, nameAt, unit.name,
             static_cast<std::int8_t>(unit.nameColor >= 0 ? unit.nameColor : (unit.enemy ? 7 : 0)),
             kBattleUnitNameFont);
-        if (entry.visible->unifiedStatus) DrawStatusSummary(board, at, *entry.visible, now, name.bottom + 2);
+        if (entry.visible->unifiedStatus) DrawStatusSummary(board, at, *entry.visible, now, name.bottom + 2,
+            display.frames[unit.id].statusRoll, entry.pauseRoll);
         else if (!entry.visible->arcaneEffects.empty()) {
             constexpr std::wstring_view names[] {L"冻结", L"封技", L"气绝", L"STR", L"DEF", L"ADF",
                 L"AGL", L"SPD", L"MOV", L"全伤盾", L"魔法屏障", L"封魔"};
@@ -6599,7 +6828,7 @@ void DrawGamepadTargetMarker(session::ClientSession& session, const Viewport& bo
     QueueCanvas(board, behindHud ? 16 : 211, marker);
 }
 
-void DrawActors(session::ClientSession& session, const ViewState& view, const Viewport& board,
+void DrawActors(session::ClientSession& session, ViewState& view, const Viewport& board,
     const Viewport& fullClient, const Snapshot& shown, std::uint64_t now)
 {
     const auto* controls = session.Tactical().controls.get();
@@ -6642,6 +6871,7 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
             break;
         }
     }
+    UpdateStonePoses(view, shown, actors, now);
     const auto displayedUnit = [&](const Unit& unit) -> const Unit* {
         if (view.playback && view.playback->focusReady && view.playback->elapsed >= ResultTime(*view.playback, unit.id)) {
             return FindUnit(view.playback->after, unit.id);
@@ -6696,7 +6926,7 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
         const auto at = ScreenPoint(view, board, actor.point);
         const bool selected = id == gamepadTarget;
         const bool checkOcclusion = hasVisibleObjects
-            && (id == shown.active || actor.unit->owner == shown.owner || linkedToAction || selected);
+            && (view.bossTerrain || id == shown.active || actor.unit->owner == shown.owner || linkedToAction || selected);
         if ((checkOcclusion || selected) && actor.opacity > 0 && actor.scale > 0.0f && !actor.flightPosition) {
             const auto sprite = ResolvePoseSprite(actor.unit->graphic, actor.direction, actor.pose, actor.elapsed,
                 actor.loop, actor.windup);
@@ -6745,10 +6975,18 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
                 return cast.target == id && BossWarningTarget(shown, cast) == visible;
             });
             if (marked) AddRing(rings, at, 22.0f * view.zoom, 11.0f * view.zoom, 0xffff6656u, true);
-            labels.push_back({at, actor.unit, visible, marked});
+            const bool pauseRoll = controls && (id == controls->gamepadEnemy || id == controls->inspectedAlly
+                || (BoardCell(controls->inspectCell) && Footprint(*visible).test(controls->inspectCell))
+                || (controls->statusUnit == id && controls->statusDetail.right > controls->statusDetail.left));
+            if (pauseRoll && visible->tauntSource >= 0) {
+                if (const auto* provocateur = FindUnit(shown, visible->tauntSource); provocateur && provocateur->hp > 0)
+                    AddArrow(rings,at,ScreenPoint(view,board,CellPoint(provocateur->cell)+UnitCenterOffset(provocateur->size)),
+                        0xdafa7659u,true);
+            }
+            labels.push_back({at, actor.unit, visible, marked, pauseRoll});
         }
     }
-    DrawBattleNames(board, labels, now);
+    DrawBattleNames(*view.stonePoses, board, labels, now);
     QueueCanvas(board, 7, rings);
     float earthquakeOffset = 0.0f;
     if (!PresentationOptions().reducedMotion && view.playback && (view.playback->selfDestruct
@@ -6866,7 +7104,7 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
                 DrawPose(actor.flightPosition ? window : board,
                     actor.flightPosition.value_or(at + ViewPoint{0.0f, earthquakeOffset}),
                     actor.flightPosition ? actor.flightZoom : view.zoom * actor.scale, actor.flightPosition ? 14 : 10,
-                    graphic, actor.direction, pose, elapsed, loop, windup, tint);
+                    graphic, actor.direction, pose, elapsed, loop, windup, tint, false, actor.stone);
             };
             const auto* play = view.playback ? &*view.playback : nullptr;
             const ViewAppearance* appearance = nullptr;
@@ -6874,7 +7112,7 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
                 const auto found = std::ranges::find(play->appearances, actor.unit->id, &ViewAppearance::unit);
                 if (found != play->appearances.end() && play->elapsed >= found->start) appearance = &*found;
             }
-            if (appearance) {
+            if (appearance && !actor.stone) {
                 const int elapsed = play->elapsed - appearance->start;
                 const int pose = appearance->down ? CharacterAnimation_Down : CharacterAnimation_Stand;
                 const int time = appearance->down ? kAppearanceFade : elapsed;
@@ -6911,6 +7149,8 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
                 if (state->lanceCharges > 0) BoardText(board, at + ViewPoint{-16.0f * view.zoom, -18.0f * view.zoom},
                     std::to_wstring(state->lanceCharges), 4);
             }
+            DrawAilmentAura(board, at, *state, view.zoom * actor.scale, now, actor, controls &&
+                (controls->highlight.targetUnit == state->id || gamepadTarget == state->id));
             int ailmentMarker = 0;
             for (std::size_t bit = 0; bit < kAilmentGraphics.size() && !state->unifiedStatus; ++bit) {
                 const auto mask = 1u << bit;
@@ -6984,6 +7224,14 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
         const auto seen = numberPlay && actor.unit->id >= 0 && actor.unit->id < kBattleSlots
             ? numberPlay->resultSeenAt[actor.unit->id] : 0;
         const bool retainResult = seen != 0 && now - seen < (numberPlay->accelerated ? 350u : 500u);
+        std::vector<int> criticalLosses;
+        bool explained = false;
+        if (numberPlay && numberPlay->after.action) for (const auto& note : numberPlay->after.action->statusNotices) {
+            if (note.unit != actor.unit->id) continue;
+            if (note.kind == 11 && note.amount > 0) criticalLosses.push_back(note.amount);
+            if ((note.kind >= 4 && note.kind <= 10) || note.kind == 12) explained = true;
+        }
+        std::size_t criticalIndex = 0;
         bool staged = false;
         if (numberPlay && numberPlay->craftTrack && numberPlay->craftTrack->tech
             && !(numberPlay->statusRecoveryAt >= 0 && actor.unit->id == numberPlay->after.action->unit)) {
@@ -7007,6 +7255,11 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
                 auto number = actor;
                 number.impact = numberPlay->elapsed - contact.impact;
                 number.amount = stamp.change;
+                if (number.amount < 0 && criticalIndex < criticalLosses.size()
+                    && (number.amount == -criticalLosses[criticalIndex] || stamp.hpAfter == 0)) {
+                    number.statusCritical = true;
+                    number.amount = -criticalLosses[criticalIndex++];
+                }
                 number.mp = false;
                 number.contactSeen = number.damageFeedback = true;
                 number.contactHit = contact.hit;
@@ -7015,7 +7268,27 @@ void DrawActors(session::ClientSession& session, const ViewState& view, const Vi
                 DrawImpactText(board, at, number, impactBounds, retainResult);
             }
         }
-        if (!staged) DrawImpactText(board, at, actor, impactBounds, retainResult);
+        if (!staged && !criticalLosses.empty() && actor.amount < 0 && !actor.mp && !actor.lifeCost && numberPlay) {
+            // 分段暴击只显示服务端实际损血，普通段留在原结果中，溢出伤害不另算一段。
+            auto plain = actor;
+            std::int64_t remaining = static_cast<std::int64_t>(actor.amount);
+            if (numberPlay->after.action) remaining += numberPlay->after.action->overkill[actor.unit->id];
+            for (const int loss : criticalLosses) {
+                auto strike = actor;
+                strike.statusCritical = true;
+                strike.hitCount = 1;
+                strike.amount = -loss;
+                remaining += loss;
+                DrawImpactText(board, at, strike, impactBounds, retainResult);
+            }
+            if (remaining < 0) {
+                plain.amount = static_cast<int>(remaining);
+                plain.hitCount = std::max(1,actor.hitCount-static_cast<int>(criticalLosses.size()));
+                DrawImpactText(board, at, plain, impactBounds, retainResult);
+            }
+        } else if (!staged && (!explained || actor.amount != 0))
+            DrawImpactText(board, at, actor, impactBounds, retainResult);
+        if (numberPlay) DrawStatusFeedback(board, at, actor, *numberPlay, impactBounds, retainResult, view.zoom);
         if (atAward && atAward->unit == actor.unit->id) {
             auto label = std::wstring(AtBonusLabel(atAward->kind));
             if (atAward->kind != AtBonusKind::Critical) {
@@ -7174,6 +7447,15 @@ Snapshot RenderSnapshot(const ViewState& view)
         if (after != nullptr && !after->escaped && play.elapsed >= ResultTime(play, unit.id)) {
             unit.arcaneEffects = after->arcaneEffects;
             unit.effects = after->effects;
+            unit.statusExtras = after->statusExtras;
+            unit.darkness = after->darkness;
+            unit.cleanseCount = after->cleanseCount;
+            unit.poisonTick = after->poisonTick;
+            unit.darkValue = after->darkValue;
+            unit.skipTurns = after->skipTurns;
+            unit.statusWards = after->statusWards;
+            unit.mechanicWard = after->mechanicWard;
+            unit.statusBoss = after->statusBoss;
             unit.unifiedStatus = after->unifiedStatus;
             unit.oathGuard = after->oathGuard;
             unit.lanceCharges = after->lanceCharges;
@@ -7181,6 +7463,10 @@ Snapshot RenderSnapshot(const ViewState& view)
             unit.formTurns = after->formTurns;
             unit.insightTurns = after->insightTurns;
             unit.affinityMask = after->affinityMask;
+            unit.elementRates = after->elementRates;
+            unit.showRates = after->showRates;
+            unit.attackSchool = after->attackSchool;
+            unit.enchantTurns = after->enchantTurns;
             unit.hp = play.statusRecoveryAt >= 0 && play.elapsed >= play.statusRecoveryAt && unit.id == snapshot.action->unit
                 ? snapshot.action->statusRecovery->after : ActionHp(play, *after);
             unit.mp = after->mp;
@@ -7190,6 +7476,7 @@ Snapshot RenderSnapshot(const ViewState& view)
             unit.attributeDance = after->attributeDance;
             unit.reversal = after->reversal;
             unit.taunt = after->taunt;
+            unit.tauntSource = after->tauntSource;
             unit.revivable = after->revivable;
             if (play.craftTrack && play.craftTrack->target == unit.id && BoardCell(play.craftTrack->revivalCell)
                 && unit.hp > 0) {
@@ -7518,7 +7805,11 @@ ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit
     const auto& view = session.Tactical().view;
     if (!view || !BoardCell(unit.cell) || unit.escaped) return {};
     const auto board = BattleViewport();
-    const auto actor = PoseActor(*view, unit, view->tick);
+    auto actor = PoseActor(*view, unit, view->tick);
+    if (view->stonePoses && unit.hp > 0) {
+        const auto& frame = view->stonePoses->frames[unit.id];
+        if ((frame.active || frame.coverage > 0.0f) && SameStoneActor(frame, unit)) HoldStonePose(actor, frame);
+    }
     const auto foot = ScreenPoint(*view, board, actor.point);
     const float zoom = view->zoom * actor.scale;
     const float halfWidth = std::max(23.0f, kHalfTileWidth * unit.size * view->zoom);

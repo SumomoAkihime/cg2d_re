@@ -595,7 +595,7 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
         case tactical::kNeutralOrbTech:
             return L"原地发射无属性魔弹，威力 160，造成 100% 魔法伤害。按魔攻、魔防与魔法防护结算。消耗 CP，无需魔晶或 MP，受封技限制。";
         case tactical::kResonanceTech:
-            return L"原地蓄力，锁定主目标。威力 240，按主目标选择最有利的一系，并列依次取地、水、火、风。全圈使用同一系，各自计算相克。选中时显示预计系别。";
+            return L"原地蓄力，威力 240。选中时预览，释放时取主目标七系中有效率最高的一系。并列依次取地、水、火、风、时、空、幻。全圈同系，各自按有效率结算。";
         case tactical::kDualFormTech:
             return row.choice.key == 1
                 ? L"自身攻击 +15%、防御 −10%，持续接下来 3 次行动。切换时替换守姿，不触发返璞归真；不能重复进入攻姿。"
@@ -612,7 +612,8 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
             return L"选择已公开固定落区的准备敌人。落区内存活友军（含自己）防御、魔防各 +20%，持续各自 1 次行动。不打断敌人，之后进入落区不补发。";
         default: break;
         }
-        const auto description = LocalTacticalSkillDescription(skill->tech, skill->name);
+        const auto description = LocalTacticalSkillDescription(skill->tech, skill->name,
+            source.Tactical().latest && source.Tactical().latest->statusV2);
         if (!description.empty()) return std::wstring(description);
         if (const auto* tech = PlayerTechnique(source, *skill); tech && !tech->description.empty()) return tech->description;
         return L"此技能未提供本地效果说明。对象、范围、消耗与 AT 以上方当前数据为准。";

@@ -129,7 +129,7 @@ inline void SkillRow(const WindowInstance& w, int row, int image, std::wstring_v
         WindowNumber_Draw(w.x + gradeX + 19, labelY - 2, std::format(L"{:2}", level), 1, 0, 0, 223);
     }
     labels.part(w.x + costX, labelY, slots ? 177 : 172, 2, 13, 12);
-    if (value == L"???")
+    if (value == L"???" || value == L"浮动")
         professionGuide::Text(w, costX + 21, top + (RowHeight - FontHeight) / 2, value, color, Right, Font);
     else
         WindowNumber_Draw(w.x + costX + 19, labelY - 2, value, 1, 0, 0, 223);

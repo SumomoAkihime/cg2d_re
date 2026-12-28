@@ -2,6 +2,7 @@
 #include "cg/session/ClientSession.hpp"
 #include "cg/render/GraphicPendingQueue.hpp"
 #include "../WindowRuntimeInternal.hpp"
+#include "../FieldCareCost.hpp"
 #include "../TacticalBattleWindows.hpp"
 #include "../TacticalProfessionGuide.hpp"
 #include "../FieldSkillPanel.hpp"
@@ -1066,7 +1067,11 @@ static void WindowSkill_HandleTechniqueRow(
     WindowNumber_Draw(x + 155, y + 3, buffer, 0, 0, 0, static_cast<std::uint8_t>(graphicLayer));
     record = &session.WorldScene().playerSkills.skills[skillState.index];
     const std::int32_t kind = record->canRebirth;
-    if (kind != 1 && kind != 2) {
+    if (!battle && HasVariableCareCost(session.Connection().TacticalEndpoint(), *record, technique)) {
+        static_cast<void>(render::DrawText_456780(
+            static_cast<std::int16_t>(x + 189), static_cast<std::int16_t>(y + 3),
+            static_cast<std::uint8_t>(textLayer), 12, nameColor, L"浮动", 0, 0));
+    } else if (kind != 1 && kind != 2) {
         const std::int32_t cost = record->techniques3C[technique].value7C * record->fpReduce / 100;
         cg::text::FormatTo(buffer, L"{:3}", cost);
         WindowNumber_Draw(x + 186, y + 3, buffer, 0, 0, 0, static_cast<std::uint8_t>(graphicLayer));
@@ -2659,7 +2664,13 @@ static std::int32_t WindowSkill_SelectSkillType(WindowInstance& callbackWindow, 
     if ((state & MouseFlag_Hover) != 0) {
         uiFrame.hoverText = record->techniques3C[technique].value8C != 0 ? L"使用此一等级的技能。" /* 原常量参考：0x00586518。 */ : L"无法使用此一等级的技能。" /* 原常量参考：0x005864FC。 */;
         if (record->canRebirth >= 3 && record->canRebirth <= 4) {
-            const std::int32_t cost = record->techniques3C[technique].value7C * record->fpReduce / 100;
+            const bool tactical = session.Connection().TacticalEndpoint();
+            if (record->techniques3C[technique].value8C != 0 && HasVariableCareCost(tactical, *record, technique)) {
+                uiFrame.hoverText = record->skillId == 223
+                    ? L"每恢复100点生命消耗1 MP，不足100点向上取整。治愈师半价，失败消耗1 MP。"
+                    : L"白、黄、紫、红伤分别消耗2、4、6、8 MP。治愈师半价，失败消耗1 MP。";
+            }
+            const std::int32_t cost = FieldSkillMinimumMp(tactical, *record, technique);
             if ((callbackWindow.ownerSession->WorldScene().player->fp < cost)) {
                 uiFrame.hoverText = kWindow12NoFp5864F0;
             }
@@ -2680,8 +2691,7 @@ static std::int32_t WindowSkill_SelectSkillType(WindowInstance& callbackWindow, 
                 };
                 const auto insufficientFp = [&] {
                     const auto* const current = &callbackWindow.ownerSession->WorldScene().playerSkills.skills[skillState.index];
-                    const std::int32_t cost =
-                        current->techniques3C[technique].value7C * current->fpReduce / 100;
+                    const std::int32_t cost = FieldSkillMinimumMp(session.Connection().TacticalEndpoint(), *current, technique);
                     return (callbackWindow.ownerSession->WorldScene().player->fp < cost);
                 };
                 const auto fail = [&callbackWindow] {
@@ -2811,7 +2821,8 @@ static std::int32_t WindowSkill_SelectSkillType(WindowInstance& callbackWindow, 
         const auto& row = record->techniques3C[technique];
         const int kind = std::clamp(record->canRebirth, 0, 5);
         const auto image = kSkillTechniqueImages54F3C4[kind * 3 + visualState];
-        const auto cost = kind == 1 || kind == 2 ? kWindow12Unknown554590
+        const auto cost = HasVariableCareCost(session.Connection().TacticalEndpoint(), *record, technique) ? L"浮动"
+            : kind == 1 || kind == 2 ? kWindow12Unknown554590
             : std::format(L"{:3}", row.value7C * record->fpReduce / 100);
         fieldSkill::SkillRow(callbackWindow, index - 17, image, row.name, row.value8C ? 0 : 7, row.value90, cost, false);
         return consumed;

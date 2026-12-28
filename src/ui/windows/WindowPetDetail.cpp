@@ -276,7 +276,7 @@ static void DrawPetReserve(WindowInstance& window)
         pending ? L"同步中…" : L"战棋候补", 0);
 }
 
-void WindowPetDetail_DrawRelation(WindowInstance& window)
+static void DrawPetRelation(WindowInstance& window)
 {
     auto& session = *window.ownerSession;
     const int slot = SelectedCarriedPetSlot(session);
@@ -284,7 +284,7 @@ void WindowPetDetail_DrawRelation(WindowInstance& window)
     (void)tactical::RequestStatusResistances(session);
     const auto name = session.TacticalProtocol().statusResistances.petRelations[static_cast<std::size_t>(slot)];
     if (name.empty()) return;
-    // 两个窗口的翻宠箭头与右侧操作按钮之间共用空白，不占用天性或忠诚栏。
+    // 关系只显示在宠物状态页，位于翻宠箭头与右侧操作按钮之间。
     const auto y = static_cast<std::int16_t>(window.y + 256);
     render::DrawText2_456670(static_cast<std::int16_t>(window.x + 95), y, 3, 12, 100, L"关系", 0);
     render::DrawText2_456670(static_cast<std::int16_t>(window.x + 127), y, 3, 12, 0, name, 0);
@@ -335,7 +335,7 @@ static void DrawPetTrait(WindowInstance& window)
 static std::int32_t DrawPetDetail(WindowInstance& window, std::int32_t value)
 {
     if (!(window.state & 0x8000u) && !window.scriptHidden) {
-        WindowPetDetail_DrawRelation(window);
+        DrawPetRelation(window);
         DrawPetReserve(window);
         DrawPetTrait(window);
     }

@@ -23,7 +23,7 @@ struct Highlight {
     std::bitset<kBoardCells> guaranteed, possible; // 确定选中与随机候选，均不预判闪避。
     int shotsMin = 0, shotsMax = 0;
     bool earlyWarning = false;
-    int resonanceElement = 0; // 当前操作角色收到的预测系别，1 地、2 水、3 火、4 风。
+    int resonanceElement = 0; // 当前操作角色收到的预测系别，1 地、2 水、3 火、4 风、5 时、6 空、7 幻。
     std::vector<int> path;
     int hoverCell = -1;
     int areaCenter = -1;

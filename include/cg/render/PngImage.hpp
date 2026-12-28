@@ -22,6 +22,8 @@ struct PixelImage;
 PixelImage* CreatePixelImage(std::int32_t width, std::int32_t height);
 bool UpdatePixelImage(PixelImage* image, const std::uint32_t* pixels, std::int32_t width, std::int32_t height);
 void ReleasePixelImage(PixelImage* image);
+// 按当前独立调色板和镜像截取单帧，保留透明通道；调用方用 ReleasePixelImage 释放。
+PixelImage* CreateGrayscaleGraphic(std::int32_t imageNo, const GraphicDescriptor16& descriptor);
 
 // R04：源区域及目标裁剪统一为 left/top/right/bottom；不暴露 SDK 对象。
 using PngRectangle = std::array<std::int32_t, 4>;

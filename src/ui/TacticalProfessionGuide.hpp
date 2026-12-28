@@ -162,6 +162,7 @@ inline std::wstring Target(const tactical::ProfessionGuideEntry& entry)
 
 inline std::wstring Scope(const tactical::ProfessionGuideEntry& entry)
 {
+    if (entry.tech == tactical::kPurifyTech && !entry.span) return L"单体";
     if (tactical::IsNewCraft(entry.tech)) {
         const auto& profile = tactical::NewCraft(entry.tech);
         switch (profile.pattern) {

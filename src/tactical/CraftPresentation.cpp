@@ -343,6 +343,13 @@ const Recipe& FindJob(int tech, bool followup)
                 const int end = id == 97113 ? 1370 : impact + (quake ? 570 : 480);
                 auto& recipe = result[i];
                 recipe = Fallback(id, end, impact);
+                if (id == kPurifyTech) {
+                    // 净化回执统一播放清光，只保留施术动作和起手音，避免重复表现。
+                    recipe.motion[1].pose = Pose::Cast;
+                    recipe.cues.clear();
+                    recipe.sounds.push_back({impact / 3, 210, Anchor::Origin, Trigger::Always});
+                    continue;
+                }
                 recipe.motion[1].pose = magic || cloud || id == 97108 ? Pose::Cast : missile ? Pose::Shoot : Pose::Strike;
                 const auto hue = id == 97106 || id == 97117 ? 0xffff8655u : id == 97107 || id == 97138 ? 0xffc69affu
                     : cloud ? 0xff9ee6b4u : magic ? 0xff83dfffu : quake ? 0xffefb667u : row ? 0xffffe4a1u : 0xff9beee4u;

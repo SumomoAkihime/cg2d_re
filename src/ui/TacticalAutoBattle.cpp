@@ -1,4 +1,5 @@
 #include "cg/tactical/TacticalAutoBattle.hpp"
+#include "cg/tactical/TacticalPreferences.hpp"
 #include "cg/tactical/PetTraits.hpp"
 
 #include "cg/platform/KeyState.hpp"
@@ -16,6 +17,7 @@
 
 #include <windows.h>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -23,6 +25,40 @@
 #include <utility>
 
 namespace cg::tactical {
+
+std::filesystem::path PreferencePath(session::ClientSession& source, const wchar_t* fileName)
+{
+    using Path = std::filesystem::path;
+    const auto& path = source.UiFrame().native.savedSettingsPath;
+    if (path.empty()) return {};
+    // 布局以相对 data 目录开头。当前进程的工作目录固定，按布局缓存绝对路径。
+    static std::map<std::wstring,Path> resolved;
+    if (const auto old=resolved.find(path);old!=resolved.end()) return old->second / fileName;
+    const auto dir = Path(path).parent_path().parent_path();
+    if (dir.empty()) return {};
+    std::error_code ec;
+    const auto absolute=std::filesystem::absolute(dir,ec);
+    if (ec) return {};
+    return resolved.emplace(path,absolute).first->second / fileName;
+}
+
+bool WritePreference(const std::filesystem::path& path, const std::function<void(std::ostream&)>& write)
+{
+    if (path.empty()) return false;
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(),ec);
+    if (ec) return false;
+    auto temp = path;
+    temp += L"." + std::to_wstring(::GetCurrentProcessId()) + L".tmp";
+    std::ofstream out(temp, std::ios::trunc);
+    if (!out) return false;
+    write(out);
+    out.close();
+    if (out && ::MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
+    std::filesystem::remove(temp,ec);
+    return false;
+}
+
 namespace {
 using Client = session::ClientSession;
 using Path = std::filesystem::path;
@@ -39,30 +75,30 @@ struct Rule {
     int tech = -1, slot = -1, sub = -1;
 };
 struct Protection {
-    bool boss = true, level = false, fallen = true, repeat = false;
+    bool boss = true, level = false, fallen = true, repeat = true;
     int floor = 20;
+};
+// 每次明确启用时给本机各角色写入同一批次，避免多开时拼接不同队伍的旧设置。
+struct SavedStart {
+    std::int64_t batch = 0;
+    int pages = 0;
+    bool controller = false;
+    std::string leader = "-";
+    std::vector<std::string> units;
 };
 struct Profile {
     Protection guard;
+    SavedStart start;
+    std::optional<ControlIdentity> checked; // 只在此登录首次接管时读启用意愿，同场切页不重启。
     std::map<std::string,Rule> rules;
     int x = 92, y = 76;
-    bool valid = true;
+    bool valid = true, closing = false;
 };
 std::map<Path,Profile> profiles;
 
 Path Settings(Client& source)
 {
-    const auto& path = source.UiFrame().native.savedSettingsPath;
-    if (path.empty()) return {};
-    // 布局以相对 data 目录开头。当前进程的工作目录固定，按布局缓存绝对路径。
-    static std::map<std::wstring,Path> resolved;
-    if (const auto old=resolved.find(path);old!=resolved.end()) return old->second;
-    const auto dir = Path(path).parent_path().parent_path();
-    if (dir.empty()) return {};
-    std::error_code ec;
-    const auto absolute=std::filesystem::absolute(dir,ec);
-    if (ec) return {};
-    return resolved.emplace(path,absolute / L"TacticalAutoBattle.txt").first->second;
+    return PreferencePath(source,L"TacticalAutoBattle.txt");
 }
 
 // 配置只保存可打印的 ASCII（UTF-8 子集），不写登录信息或瞬时战斗位。
@@ -79,8 +115,27 @@ Profile Load(const Path& path)
     std::string tag;
     int count = 0;
     if (!(in >> tag >> p.x >> p.y >> g.boss >> g.level >> g.fallen >> g.repeat >> g.floor >> count)
-        || tag != "CG_TACTICAL_AUTO_1" || count < 0 || count > 512 || g.floor < 5 || g.floor > 50)
+        || count < 0 || count > 512 || g.floor < 5 || g.floor > 50)
         return {.valid=false};
+    if (tag == "CG_TACTICAL_AUTO_1") {
+        // 旧版无启动记录，升级后仍保持手动；下次主动启用时才默认记住。
+        g.repeat = true;
+    } else if (tag == "CG_TACTICAL_AUTO_2") {
+        auto& saved = p.start;
+        int units = 0;
+        if (!(in >> saved.batch >> saved.pages >> saved.controller >> saved.leader >> units)
+            || saved.batch < 0 || saved.pages < 0 || saved.pages > kBattleSlots / 2
+            || units < 0 || units > kBattleSlots / 2
+            || saved.leader.size()>1024
+            || (saved.batch == 0 && (saved.pages || saved.controller || saved.leader!="-" || units))
+            || (saved.batch && (!saved.pages || !units || saved.leader=="-" || (saved.controller && !g.repeat))))
+            return {.valid=false};
+        for (int i=0; i<units; ++i) {
+            std::string key;
+            if (!(in >> key) || key.size()>1024) return {.valid=false};
+            saved.units.push_back(std::move(key));
+        }
+    } else return {.valid=false};
     for (int i=0; i<count; ++i) {
         Rule r;
         std::string key;
@@ -90,7 +145,9 @@ Profile Load(const Path& path)
             || r.chase<0 || r.chase>kAutoChase || r.hits<1 || r.hits>10 || r.heal<10 || r.heal>95
             || !p.rules.emplace(key,r).second) return {.valid=false};
     }
-    if (in >> tag) return {.valid=false};
+    if ((in >> tag) || !in.eof() || in.bad()) return {.valid=false};
+    for (const auto& key:p.start.units)
+        if (!p.rules.contains(key)) return {.valid=false};
     return p;
 }
 Profile& Config(const Path& path)
@@ -101,26 +158,23 @@ Profile& Config(const Path& path)
 }
 bool Save(const Path& path)
 {
-    const auto& p = Config(path);
+    auto& p = Config(path);
     if (!p.valid || path.empty() || p.rules.size()>512) return false;
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(),ec);
-    if (ec) return false;
-    auto temp = path;
-    temp += L"." + std::to_wstring(::GetCurrentProcessId()) + L".tmp";
     const auto& g = p.guard;
-    std::ofstream out(temp, std::ios::trunc);
-    if (!out) return false;
-    out << "CG_TACTICAL_AUTO_1 " << p.x << ' ' << p.y << ' ' << g.boss << ' ' << g.level
-        << ' ' << g.fallen << ' ' << g.repeat << ' ' << g.floor << ' ' << p.rules.size() << '\n';
-    for (const auto& [key,r] : p.rules)
-        out << key << ' ' << r.enabled << ' ' << r.defend << ' ' << r.style << ' ' << r.target << ' '
-            << r.mp << ' ' << r.chase << ' ' << r.hits << ' ' << r.heal << ' ' << r.tech << ' '
-            << r.slot << ' ' << r.sub << '\n';
-    out.close();
-    if (out && ::MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) return true;
-    std::filesystem::remove(temp,ec);
-    return false;
+    const bool written = WritePreference(path, [&](std::ostream& out) {
+        out << "CG_TACTICAL_AUTO_2 " << p.x << ' ' << p.y << ' ' << g.boss << ' ' << g.level
+            << ' ' << g.fallen << ' ' << g.repeat << ' ' << g.floor << ' ' << p.rules.size() << '\n';
+        const auto& saved = p.start;
+        out << saved.batch << ' ' << saved.pages << ' ' << saved.controller << ' ' << saved.leader
+            << ' ' << saved.units.size() << '\n';
+        for (const auto& key:saved.units) out << key << '\n';
+        for (const auto& [key,r] : p.rules)
+            out << key << ' ' << r.enabled << ' ' << r.defend << ' ' << r.style << ' ' << r.target << ' '
+                << r.mp << ' ' << r.chase << ' ' << r.hits << ' ' << r.heal << ' ' << r.tech << ' '
+                << r.slot << ' ' << r.sub << '\n';
+    });
+    if (written) p.closing=false;
+    return written;
 }
 
 struct Member {
@@ -134,6 +188,7 @@ struct Entry {
     std::wstring label;
     Rule* rule;
     const Unit* unit;
+    bool statusV2;
 };
 std::string LegacyUnitKey(const Snapshot& state,const Unit& actor)
 {
@@ -207,7 +262,7 @@ std::vector<Entry> BuildAutoBattleRoster(const std::vector<Member>& members)
                     title = master->name + L"·" + title;
                 title += std::to_wstring(unit.petSlot + 1);
             }
-            rows.push_back({s.owner,unit.id,key,title+L"·"+unit.name,&it->second,&unit});
+            rows.push_back({s.owner,unit.id,key,title+L"·"+unit.name,&it->second,&unit,s.statusV2});
         }
     }
     return rows;
@@ -267,6 +322,20 @@ void Pause(const wchar_t* reason)
     run.next=false;
     run.reason=reason;
 }
+// 即使本角色上次是受控分页，接管或编辑后也不能再加入旧批次。
+void ForgetStart(const Path& path)
+{
+    auto& p=Config(path);
+    if (!p.start.batch && !p.closing) return;
+    p.start={};
+    p.closing=true;
+    if (!Save(path)) run.reason=L"关闭未保存，重登可能恢复，请重试保存配置";
+}
+void TakeOver(Client& page,const wchar_t* reason)
+{
+    Pause(reason);
+    ForgetStart(Settings(page));
+}
 bool Included(const ControlIdentity& id)
 {
     return std::ranges::any_of(run.members,[&](const Member& m){return m.id==id;});
@@ -276,7 +345,7 @@ bool Permitted(const ControlIdentity& source,const std::string& key)
     return std::ranges::find(run.allowed,std::pair{source.sessionId,key})!=run.allowed.end();
 }
 bool IsHeal(int command) { return command==45 || command==60; }
-bool SafeSkill(const Skill& s,int style)
+bool SafeSkill(const Skill& s,int style,bool statusV2)
 {
     if (style==0 || s.usesCp || s.cpKnown || s.cp>0 || s.cpOwner>=0 || TargetsFallenAlly(s)
         || s.aim==Aim::Automatic || IsJobCraftTech(s.tech) || IsResourceAttack(s.command)
@@ -284,7 +353,8 @@ bool SafeSkill(const Skill& s,int style)
         || s.command==kSelfDestructCommand || s.command==kSacrificeCommand || s.command==kStealCommand
         || s.command==kSummonCommand || s.command==kUltimateAttackCommand || IsCopyTech(s.tech)
         || IsDanceTech(s.tech)) return false;
-    if (style==4) return IsHeal(s.command) && s.recipients==Recipients::Ally;
+    if (style==4) return s.recipients==Recipients::Ally && (IsHeal(s.command)
+        || (statusV2 && IsPurifySpell(s.tech) && (s.aim==Aim::Ally || s.aim==Aim::Ground)));
     if (s.recipients!=Recipients::Enemy || (s.aim!=Aim::Enemy && s.aim!=Aim::Ground)) return false;
     const bool area=s.area.shape!=Shape::Single || s.radius>0 || s.aim==Aim::Ground;
     return area==(style==3);
@@ -297,11 +367,11 @@ int Percent(const Unit& u)
 {
     return u.maxHp>0 ? static_cast<int>(100LL*u.hp/u.maxHp) : 100;
 }
-bool HealingPending(const Snapshot& state,const Unit& unit)
+bool RecoveryPending(const Snapshot& state,const Unit& unit,bool cleanse)
 {
     for (const auto& cast:state.casts) {
         const auto* caster=FindUnit(state,cast.unit);
-        if (!caster || caster->enemy || !IsHeal(cast.command)) continue;
+        if (!caster || caster->enemy || !(cleanse ? IsPurifySpell(cast.tech) : IsHeal(cast.command))) continue;
         if (cast.target==unit.id || cast.area.shape==Shape::All) return true;
         if (cast.cell>=0 && (TacticalAreaCells(cast.area,caster->cell,cast.cell,kBoardWidth,
             cast.direction,cast.radius)&Footprint(unit)).any()) return true;
@@ -389,6 +459,8 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
     const int limit=rule.chase==kAutoChase ? kBoardCells-1 : rule.chase;
     const auto tryAction=[&](const Skill* skill) {
         const bool heal=skill && rule.style==4, area=skill && rule.style==3;
+        const bool cleanse=heal && state.statusV2 && IsPurifySpell(skill->tech);
+        if (cleanse && rescue) return; // 低血量自救只能依靠实际回复。
         const ActionChoice choice=skill ? ActionChoice{Kind::Skill,skill->tech} : ActionChoice{Kind::Attack};
         VisitActionTargets(display,choice,[&](int target,const Highlight& h) {
             int origin=h.originCell,steps=Steps(h,actor,origin);
@@ -400,13 +472,18 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
                 origin=state.traitAttackOrigins[i];
             }
             if (steps>limit || !safe(origin)) return;
-            int count=0, hp=101, focus=0, distance=kBoardCells;
+            int count=0, hp=101, focus=0, distance=kBoardCells, removable=0;
             bool self=false;
             for (const auto& u:state.units) {
                 if (u.enemy==heal || !EligibleRecipient(u,false)) continue;
                 if (!skill ? u.id!=target : (h.affected&Footprint(u)).none()) continue;
-                if (heal && (u.maxHp<=0 || u.hp>=u.maxHp || (Percent(u)>rule.heal && !(rescue && u.id==actor.id))
-                    || HealingPending(state,u))) continue;
+                if (heal) {
+                    if (cleanse) {
+                        if (!CanCleanse(u)) continue;
+                    } else if (u.maxHp<=0 || u.hp>=u.maxHp || (Percent(u)>rule.heal && !(rescue && u.id==actor.id))) continue;
+                    if (RecoveryPending(state,u,cleanse)) continue;
+                    if (cleanse) removable+=u.cleanseCount;
+                }
                 ++count;
                 self |= u.id==actor.id;
                 hp=std::min(hp,Percent(u));
@@ -415,9 +492,9 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
             }
             if (count<(area?rule.hits:1) || (rescue && !self)) return;
             const std::array<int,7> rank{
-                heal ? -hp : area ? count : rule.style==2 ? -steps : 0,
-                heal ? count : rule.target==1 ? focus : 0,
-                !heal && rule.target==2 ? -hp : 0,
+                cleanse ? count : heal ? -hp : area ? count : rule.style==2 ? -steps : 0,
+                cleanse ? removable : heal ? count : rule.target==1 ? focus : 0,
+                cleanse || (!heal && rule.target==2) ? -hp : 0,
                 -steps, -Congestion(state,actor,origin), -distance, -target};
             if (best && rank<=score) return;
             score=rank;
@@ -430,7 +507,7 @@ std::optional<Plan> Decide(Client& display,const Snapshot& state,const Unit& act
     };
     if (rule.tech>=0 && (!rescue || rule.style==4)) {
         const auto skill=std::ranges::find(actor.skills,rule.tech,&Skill::tech);
-        if (skill!=actor.skills.end() && Bound(rule,*skill) && SafeSkill(*skill,rule.style)
+        if (skill!=actor.skills.end() && Bound(rule,*skill) && SafeSkill(*skill,rule.style,state.statusV2)
             && AffordableSkill(state,actor,rule,*skill)) tryAction(&*skill);
     }
     if (best || rescue) return best;
@@ -490,10 +567,17 @@ bool MatchNext(const std::vector<Member>& members)
         const auto& now=members[i].id;
         if (old.sessionId!=now.sessionId || old.connectionId!=now.connectionId
             || old.bindingEpoch!=now.bindingEpoch || old.serverInstance!=now.serverInstance
-            || members[i].path!=run.members[i].path || old.lease==now.lease) return false;
+            || members[i].path!=run.members[i].path || old.owner!=now.owner || old.lease==now.lease) return false;
     }
     return FormationOf(BuildAutoBattleRoster(members))==run.formation;
 }
+void Start(Client& page,const std::vector<Member>& members,const std::vector<Entry>& rows,bool restoring);
+
+bool SameLogin(const ControlIdentity& a,const ControlIdentity& b)
+{
+    return a.sessionId==b.sessionId && a.connectionId==b.connectionId && a.bindingEpoch==b.bindingEpoch;
+}
+
 void Bind(Client& page,const ControlIdentity& id,const ControlContext& control)
 {
     if (run.display==id && run.epoch==control.modeEpoch) return;
@@ -503,11 +587,16 @@ void Bind(Client& page,const ControlIdentity& id,const ControlContext& control)
     }
     const auto& state=*page.Tactical().latest;
     const auto members=Members(page,control);
-    const bool sameController=run.display && run.display->sessionId==id.sessionId
-        && run.display->connectionId==id.connectionId && run.display->bindingEpoch==id.bindingEpoch
-        && run.epoch==control.modeEpoch;
+    const bool sameController=run.display && SameLogin(*run.display,id) && run.epoch==control.modeEpoch;
+    auto& profile=Config(Settings(page));
+    const auto& last=profile.checked;
+    // 同一次登录沿用原有正常结算与阵容检查。只在新登录首次入场尝试读盘恢复。
+    const bool restore=profile.start.controller && (!last || (!SameLogin(*last,id)
+        && (last->serverInstance!=id.serverInstance || last->lease!=id.lease)));
+    const auto expected=restore ? static_cast<std::size_t>(profile.start.pages) :
+        run.next && sameController ? run.members.size() : 0u;
     // 多页可能分帧收到开场。等待原成员到齐，不能只用先到的主控页启动。
-    if (run.next && sameController && members.size()<run.members.size()) {
+    if (members.size()<expected) {
         const auto now=platform::ReadTickCount64();
         if (!run.waitingSince) run.waitingSince=now;
         if (now-run.waitingSince<1500) return;
@@ -517,6 +606,7 @@ void Bind(Client& page,const ControlIdentity& id,const ControlContext& control)
     run.waitingSince=0;
     run.finished.clear();
     if (run.enabled || run.next) Pause(L"主控或参战成员变化，请重新确认");
+    profile.checked=id;
     run.display=id;
     run.epoch=control.modeEpoch;
     run.selectedOwner=id.owner;
@@ -527,13 +617,7 @@ void Bind(Client& page,const ControlIdentity& id,const ControlContext& control)
     run.overview=control.centralized;
     run.protections=false;
     run.pending.reset();
-    if (resume) {
-        run.members=members;
-        run.leader=state.leader;
-        run.enabled=true;
-        run.paused=false;
-        run.reason=L"连续练级 · 核对当前回合";
-    }
+    if (resume || restore) Start(page,members,BuildAutoBattleRoster(members),true);
 }
 bool AutoActor(Client& page)
 {
@@ -549,6 +633,14 @@ bool AutoActor(Client& page)
 void AutoBattleSwitched() noexcept
 {
     if (run.enabled || run.next) Pause(L"切换分页或主控，已暂停");
+    // 后台页可能尚未经过 Bind。切到已经开打的分页不能算作刚登录开场。
+    for (auto& entry:session::GetClientHost().Sessions()) {
+        if (!entry.initialized || !entry.session.Tactical().latest) continue;
+        const auto id=GetControlIdentity(entry.session);
+        const auto path=Settings(entry.session);
+        if (id && !path.empty()) Config(path).checked=id;
+    }
+    run.waitingSince=0;
     run.dragging=false;
 }
 void AutoBattleRejected(Client& source) noexcept
@@ -577,7 +669,7 @@ void AutoBattleEnded(Client& page,bool normal) noexcept
 bool TakeOverAutoBattleWithGamepad(Client& page)
 {
     if (!Front(page) || !run.enabled || run.display!=GetControlIdentity(page)) return false;
-    Pause(L"手柄已接管全队");
+    TakeOver(page,L"手柄已接管全队");
     run.open=false;
     return true;
 }
@@ -587,7 +679,7 @@ void AutoBattleManual(Client& page,bool external)
     // 手动选招时收起设置窗，避免盖住战技、魔法或物品窗口。
     if (!external && run.display==GetControlIdentity(page)) run.open=false;
     if (!run.enabled) return;
-    if (external || AutoActor(page)) Pause(external ? L"外部指令接管" : L"已手动接管");
+    if (external || AutoActor(page)) TakeOver(page,external ? L"外部指令接管" : L"已手动接管");
 }
 
 void UpdateAutoBattle(Client& page,bool typing)
@@ -628,7 +720,7 @@ void UpdateAutoBattle(Client& page,bool typing)
                 && std::ranges::any_of(run.members,[&](const Member& m){return m.id.owner==u.id;});
         })) {Pause(L"本机角色倒地或离场");return;}
     if (!typing && (platform::ReadSessionKeyState(page,VK_ESCAPE)&4u)) {
-        Pause(L"已手动接管");return;
+        TakeOver(page,L"已手动接管");return;
     }
     auto* source=CommandSession(page);
     if (!source || !control.synchronized || typing || !InputClockRunning(source->Tactical())) {
@@ -653,7 +745,7 @@ void UpdateAutoBattle(Client& page,bool typing)
         && controls.selection->kind==PetTraitCommand(unit->petTrait);
     if (controls.skills || controls.optionMenu || (controls.selection && !extraSelection)
         || controls.menuKeyboardFocus || controls.gamepadQuickAim) {
-        Pause(L"手动选招");return;
+        TakeOver(page,L"手动选招");return;
     }
     if ((page.UiFrame().mouse.state && (platform::ReadSessionMouseEdgeButtons(page)&(platform::LegacyMouseEdge_LDown|platform::LegacyMouseEdge_RDown)))
         || (platform::ReadSessionKeyState(page,VK_RETURN)&4u)
@@ -661,7 +753,7 @@ void UpdateAutoBattle(Client& page,bool typing)
         || (platform::ReadSessionKeyState(page,VK_F5)&4u)
         || std::ranges::any_of(std::array{VK_LEFT,VK_RIGHT,VK_UP,VK_DOWN,VK_PRIOR,VK_NEXT},
             [&](int k){return (platform::ReadSessionKeyState(page,k)&4u)!=0;})) {
-        Pause(L"已手动接管"); return;
+        TakeOver(page,L"已手动接管"); return;
     }
     const Turn turn{*identity,state.wave,state.sequence,unit->id};
     if (run.sent==turn) {Pause(L"本次已发令，等待确认");return;}
@@ -734,7 +826,7 @@ std::vector<const Skill*> Options(const Entry& row)
 {
     std::vector<const Skill*> list{nullptr};
     for (const auto& s:row.unit->skills)
-        if (SafeSkill(s,row.rule->style)) list.push_back(&s);
+        if (SafeSkill(s,row.rule->style,row.statusV2)) list.push_back(&s);
     return list;
 }
 void SelectSkill(Rule& r,const Skill* s)
@@ -754,14 +846,67 @@ bool Persist(const std::vector<Member>& members)
     for (const auto& m:members) if (!Save(m.path)) ok=false;
     return ok;
 }
-void Start(Client& page,const std::vector<Member>& members,const std::vector<Entry>& rows)
+std::string LeaderKey(const Snapshot& state,int owner)
+{
+    if (state.leader==owner) return "self";
+    const auto* leader=FindUnit(state,state.leader);
+    if (!leader) return {};
+    std::string key="leader_";
+    for (wchar_t ch:leader->name) key+=std::format("{:04x}",static_cast<unsigned>(ch));
+    return key;
+}
+
+std::vector<std::string> RosterKeys(const std::vector<Entry>& rows,int owner)
+{
+    std::vector<std::string> keys;
+    for (const auto& row:rows) if (row.owner==owner) keys.push_back(row.key);
+    std::ranges::sort(keys);
+    return keys;
+}
+
+bool RememberStart(const Snapshot& state,const std::vector<Member>& members,const std::vector<Entry>& rows,bool repeat)
+{
+    // 批次仅用来识别同一次本机保存。先写队员，主控最后写，部分成功不能组成新授权。
+    const auto batch=std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::system_clock::now().time_since_epoch()).count();
+    const auto saveMember=[&](const Member& m) {
+        auto& p=Config(m.path);
+        SavedStart saved;
+        if (repeat) {
+            saved={batch,static_cast<int>(members.size()),m.id.owner==state.owner,
+                LeaderKey(state,m.id.owner),RosterKeys(rows,m.id.owner)};
+            if (saved.leader.empty() || saved.units.empty()) return false;
+        }
+        auto previous=std::exchange(p.start,std::move(saved));
+        if (Save(m.path)) return true;
+        p.start=std::move(previous);
+        return false;
+    };
+    for (const auto& m:members)
+        if (m.id.owner!=state.owner && !saveMember(m)) return false;
+    const auto controller=std::ranges::find_if(members,[&](const Member& m){return m.id.owner==state.owner;});
+    return controller!=members.end() && saveMember(*controller);
+}
+
+void Start(Client& page,const std::vector<Member>& members,const std::vector<Entry>& rows,bool restoring)
 {
     const auto control=ResolveControl(page);
     if (members.empty() || !control.isController || !run.display || run.display!=GetControlIdentity(page)
         || members!=Members(page,control)) {Pause(L"等待各分页完成角色同步");return;}
+    const auto& state=*page.Tactical().latest;
+    const auto& profile=Config(Settings(page));
     run.allowed.clear();
     for (const auto& m:members) {
-        if (!Config(m.path).valid) {Pause(L"配置读取失败，未覆盖原文件");return;}
+        const auto& config=Config(m.path);
+        if (!config.valid) {Pause(L"配置读取失败，未覆盖原文件");return;}
+        if (restoring) {
+            const auto& saved=config.start;
+            if (!profile.start.controller || !saved.batch || saved.batch!=profile.start.batch
+                || saved.pages!=static_cast<int>(members.size()) || saved.controller!=(m.id==*run.display)
+                || saved.leader!=LeaderKey(state,m.id.owner) || saved.units!=RosterKeys(rows,m.id.owner)) {
+                Pause(L"主控、队长或阵容已变化，请重新开启");return;
+            }
+        }
         for (const auto& row:rows) {
             if (row.owner!=m.id.owner || !row.rule->enabled) continue;
             if (std::ranges::count_if(rows,[&](const Entry& other){
@@ -771,12 +916,15 @@ void Start(Client& page,const std::vector<Member>& members,const std::vector<Ent
         }
     }
     if (run.allowed.empty()) {Pause(L"请至少勾选一个行动角色");return;}
-    const auto& state=*page.Tactical().latest;
-    const auto& guard=Config(Settings(page)).guard;
-    if (const auto* why=Protect(state,guard)) {Pause(why);return;}
-    if (!Persist(members)) {Pause(L"配置保存失败，未启用");return;}
+    if (const auto* why=Protect(state,profile.guard)) {Pause(why);return;}
+    if (profile.guard.repeat && !FindUnit(state,state.leader)) {
+        Pause(L"缺少队长信息，请勾选仅本场自动");return;
+    }
+    if (!restoring && !RememberStart(state,members,rows,profile.guard.repeat)) {
+        Pause(L"配置保存失败，未启用");return;
+    }
     // 返回主菜单后键盘高亮可以保留。玩家明确点击启用时，不能把旧焦点当成新选招。
-    if (auto* controls=page.Tactical().controls.get(); controls && !controls->selection
+    if (auto* controls=page.Tactical().controls.get(); !restoring && controls && !controls->selection
         && !controls->skills && !controls->optionMenu) controls->menuKeyboardFocus=false;
     run.members=members;
     run.formation=FormationOf(rows);
@@ -785,7 +933,7 @@ void Start(Client& page,const std::vector<Member>& members,const std::vector<Ent
     run.enabled=true;
     run.next=run.paused=false;
     run.pending.reset();
-    run.reason=L"已启用，等待行动";
+    run.reason=restoring ? L"已恢复自动战斗，等待行动" : L"已启用，等待行动";
 }
 
 int GroupOf(const Entry& e)
@@ -892,12 +1040,12 @@ Hit Panel(Client& page,Profile& p,const std::vector<Member>& members,const std::
             check(18,94,149,L"首领战暂停",g.boss,Button::Boss);
             check(175,94,156,L"我方倒地暂停",g.fallen,Button::Fallen);
             check(18,121,304,L"一级怪保护（等级未知也暂停）",g.level,Button::Level);
-            check(18,148,149,L"连续练级",g.repeat,Button::Repeat);
+            check(18,148,149,L"仅本场自动",!g.repeat,Button::Repeat);
             number(177,148,L"自保线",g.floor,Button::Floor,L"%");
             if (draw) {
                 Text(x+21,y+180,301,L"低于自保线且无法自救时全队暂停。");
                 Text(x+21,y+201,301,L"换页、掉线、换主控或指令被拒绝时暂停。");
-                Text(x+21,y+222,301,L"按 Esc 接管。收起本窗不会停止自动战斗。",4);
+                Text(x+21,y+222,301,L"默认记住开启状态，按 Esc 接管并关闭。",4);
             }
         } else if (row) {
             const auto& r=*row->rule;
@@ -918,12 +1066,14 @@ Hit Panel(Client& page,Profile& p,const std::vector<Member>& members,const std::
             number(177,149,L"追击",r.chase,Button::Chase,L"格");
             button(18,176,141,r.defend?L"备选 · 防御":L"备选 · 普攻",Button::Fallback);
             if (r.style==3) number(177,176,L"命中",r.hits,Button::Limit,L"名");
-            else if (r.style==4) number(177,176,L"治疗线",r.heal,Button::Limit,L"%");
+            else if (r.style==4 && row->statusV2 && IsPurifySpell(r.tech)) {
+                if (draw) Text(x+182,y+180,146,L"有异常即净化",4);
+            } else if (r.style==4) number(177,176,L"治疗线",r.heal,Button::Limit,L"%");
             else if (draw) Text(x+182,y+180,146,L"射程内优先不动",4);
             if (draw) {
                 Text(x+21,y+207,302,std::format(L"本机 {} 页 · 已勾选 {} 个单位 · {}",
                     members.size(),std::ranges::count_if(rows,[](const Entry& e){return e.rule->enabled;}),
-                    p.guard.repeat?L"连续练级":L"仅本场"),4);
+                    p.guard.repeat?L"记住自动":L"仅本场"),4);
                 Text(x+21,y+227,302,L"左右切角色和随从，点击打法、目标可切换。");
             }
         }
@@ -952,7 +1102,7 @@ Hit Panel(Client& page,Profile& p,const std::vector<Member>& members,const std::
 void Click(Client& page,Profile& profile,const std::vector<Member>& members,const std::vector<Entry>& rows,Hit hit)
 {
     if (hit.button==Button::Close) {run.open=false;return;}
-    if (hit.button==Button::Stop) {Pause(L"已手动接管全队");return;}
+    if (hit.button==Button::Stop) {TakeOver(page,L"已手动接管全队");return;}
     if (hit.button==Button::None) return;
     if (hit.button==Button::Guard) {run.overview=false;run.protections=!run.protections;return;}
     if (hit.button==Button::Overview) {run.overview=!run.overview;run.protections=false;return;}
@@ -963,8 +1113,8 @@ void Click(Client& page,Profile& profile,const std::vector<Member>& members,cons
     }
     if (members.empty()) {Pause(L"未取得角色目录或成员身份");return;}
     if (hit.button==Button::Start) {
-        if (run.enabled) Pause(L"已手动接管全队");
-        else Start(page,members,rows);
+        if (run.enabled) TakeOver(page,L"已手动接管全队");
+        else Start(page,members,rows,false);
         return;
     }
     if (hit.button==Button::Previous || hit.button==Button::Next) {
@@ -985,7 +1135,15 @@ void Click(Client& page,Profile& profile,const std::vector<Member>& members,cons
         else if (!run.enabled) run.reason=L"已按角色保存设置";
         return;
     }
-    if (run.enabled) Pause(L"配置已变更，请重新开启");
+    if (run.enabled || profile.start.batch || profile.closing) TakeOver(page,L"配置已变更，请重新开启");
+    // 各分页可能曾经分别组队。只撤销这次实际编辑的其它角色的旧记录。
+    const int edited=hit.button==Button::GroupToggle ? hit.value/3 : run.selectedOwner;
+    const bool protection=hit.button==Button::Boss || hit.button==Button::Level || hit.button==Button::Fallen
+        || hit.button==Button::Repeat || hit.button==Button::Floor;
+    for (const auto& m:members) {
+        if (&Config(m.path)==&profile || protection) continue;
+        if (hit.button==Button::All || hit.button==Button::Only || m.id.owner==edited) ForgetStart(m.path);
+    }
     auto& g=profile.guard;
     switch (hit.button) {
     case Button::GroupToggle: {
@@ -1068,7 +1226,7 @@ bool AutoBattlePointer(Client& page,bool blocked)
     if (!down || blocked || !platform::IsPointerInGameClient()) return false;
     if (kTab.Contains(x,y)) {run.open=!run.open;return true;}
     if (kStop.Contains(x,y)) {
-        if (run.enabled) Pause(L"已手动接管全队");
+        if (run.enabled) TakeOver(page,L"已手动接管全队");
         else run.open=true;
         return true;
     }

@@ -63,6 +63,12 @@ struct Roster {
     bool trainingView = false, dirty = false;
 };
 
+struct LinkConsentState {
+    int target = -1; // 本场最新请求，未收到回显时连续点选也不会覆盖另一项开关。
+    bool localParty = false;
+    std::uint64_t waitUntil = 0;
+};
+
 // Cap 和结算回执随连接及角色绑定维护。
 struct ProtocolState {
     enum class Recovery { Hp, Mp };
@@ -113,6 +119,7 @@ struct ProtocolState {
     std::uint64_t rosterRequestedAt = 0;
     std::optional<Roster> roster; // 仅当前窗口的草稿。提交后必须再读服务端确认表。
     bool acknowledgeExit = false;
+    LinkConsentState linkConsent;
     SnapshotParts parts;
     SnapshotParts arcaneParts;
     cg::arcane::State arcane;

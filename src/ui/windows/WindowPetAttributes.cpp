@@ -222,7 +222,6 @@ static std::int32_t DrawPetAttributes(WindowInstance& window, std::int32_t value
         if (auto* element = window.FindElementById(NativeElementKey(index)))
             element->visible = labels || (noLegacyResistance && index >= 31 && index <= 36) ? 0 : 1;
     }
-    WindowPetDetail_DrawRelation(window);
     if (!labels) return WindowRuntime_DrawDefault(window, value);
     auto& session = *window.ownerSession;
     render::ClearTextQueueTail_456D50(3);
