@@ -2039,7 +2039,9 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
              (capability >= kDawnSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
                 IsDawnScene(scene)) ||
              (capability >= kBaptismSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
-                IsBaptismScene(scene))))
+                IsBaptismScene(scene)) ||
+             (capability >= kHillsideSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsHillsideScene(scene))))
             map.bossScene = scene;
     }
     for (const auto& entry : Sequence(root, "blocked", kBoardCells)) {
@@ -3984,6 +3986,11 @@ void UpdateProtocol(session::ClientSession& session)
         if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kBaptismSceneCapability))
                 != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = kBaptismSceneCapability;
+    }
+    if (state.capability < kHillsideSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kHillsideSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kHillsideSceneCapability;
     }
     // 每个分页在接收并校验完整快照后独立执行，不等轮到本人或切到前台。
     RestoreLinkConsent(session);

@@ -176,6 +176,12 @@ inline constexpr int kStorySceneCapability = 64;
 inline constexpr int kCurseSceneCapability = 65;
 inline constexpr int kIceWindSceneCapability = 66;
 inline constexpr int kSixTowerCapability = 67;
+inline constexpr int kHillsideSceneCapability = 74;
+inline constexpr bool IsHillsideScene(int scene) {
+    return scene == 420101 || scene == 5200301 || scene == 5200901 || scene == 5201601 ||
+        scene == 5203101 || scene == 5203401 || scene == 5203701 || scene == 5204001 ||
+        scene == 5204201 || scene == 5204601 || scene == 5204701;
+}
 inline constexpr int kBaptismSceneCapability = 73;
 inline constexpr bool IsBaptismScene(int scene) {
     return scene == 5205201 || scene == 5205301 || scene == 5205901 || scene == 5206301 ||

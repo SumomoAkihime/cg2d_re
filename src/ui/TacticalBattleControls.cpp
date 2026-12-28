@@ -1771,6 +1771,8 @@ const wchar_t* DragonCastName(int tech)
     case 3902: return L"昏睡";
     case 4002: return L"石化";
     case 4202: return L"混乱";
+    case 4302: return L"遗忘";
+    case 96037: return L"吸血魔法";
     default: return nullptr;
     }
 }
@@ -1783,7 +1785,7 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
     const bool towerBarrage = scene == 2016601 || scene == 2016801 || scene == 2011201;
     const bool dragon = scene == 2011401 || scene == 2011601;
     const bool campaignScene = IsDragonScene(scene) || IsMedalScene(scene) || IsAmberScene(scene) ||
-        IsSingerScene(scene) || IsDawnScene(scene) || IsBaptismScene(scene);
+        IsSingerScene(scene) || IsDawnScene(scene) || IsBaptismScene(scene) || IsHillsideScene(scene);
     const Cast* next = nullptr;
     const Unit* marked = nullptr;
     for (const auto& cast : visual.casts) {
@@ -1813,7 +1815,33 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
     std::wstring text;
     std::wstring_view hint;
     if (!next) {
-        if (scene == 5207101) {
+        if (scene == 420101) {
+            text = L"夜祷墓园";
+            hint = L"亡魂只能召唤一次，打断可阻止援军";
+        } else if (scene == 5200301) {
+            text = L"深海潮道";
+            hint = L"水晶螃蟹从两翼接近，注意领主的弹幕";
+        } else if (scene == 5200901) {
+            text = L"圣山双巢";
+            hint = L"幼鸟会施放石化，近身留意重击";
+        } else if (scene == 5201601) {
+            text = L"旧海残礁";
+            hint = L"修特轮换冰风与吸血，低血时注意昏睡";
+        } else if (scene == 5203101 || scene == 5203401 || scene == 5203701 || scene == 5204001) {
+            text = L"地狱守门人";
+            hint = scene == 5203101 ? L"防备石化，低血时可能自疗" :
+                scene == 5203401 ? L"防备昏睡，低血时可能自疗" :
+                scene == 5203701 ? L"防备中毒与重击，低血时可能自疗" : L"防备混乱，低血时可能自疗";
+        } else if (scene == 5204201) {
+            text = L"冥界塔顶";
+            hint = L"两位首领正在互攻，远离交锋处，活到决斗结束";
+        } else if (scene == 5204601) {
+            text = L"死神的陷阱";
+            hint = L"仆从半血后会施放强力即死，留好打断";
+        } else if (scene == 5204701) {
+            text = L"死神的摇篮";
+            hint = L"瑞纳只剩四名时，茫可施放全场魔封";
+        } else if (scene == 5207101) {
             text = L"圣魔双殿";
             hint = L"先杀魔龙会触发魔封，先杀圣龙会触发死亡咆哮";
         } else if (scene == 5206601 || scene == 5206701 || scene == 5206801 || scene == 5206901) {

@@ -343,6 +343,7 @@ constexpr IceWindScenery kIceWindScenery[] {
 #include "TacticalSingerScenery.inc"
 #include "TacticalDawnScenery.inc"
 #include "TacticalBaptismScenery.inc"
+#include "TacticalHillsideScenery.inc"
 };
 constexpr const IceWindScenery* FindIceWindScenery(int scene) {
     for (const auto& entry : kIceWindScenery)
