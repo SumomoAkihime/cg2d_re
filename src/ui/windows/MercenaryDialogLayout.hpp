@@ -27,7 +27,8 @@ struct MercenaryDialogLayout {
     MercenaryCatalogueLayout Catalogue() const
     {
         return {{entries.data(), static_cast<std::size_t>(count)}, grade, page, pages,
-            previousRow >= 0, nextRow >= 0, filterRow >= 0, backRow >= 0};
+            previousRow >= 0, nextRow >= 0, filterRow >= 0, backRow >= 0 && kind != MercenaryPanelKind::roster,
+            kind == MercenaryPanelKind::roster && backRow >= 0};
     }
 };
 

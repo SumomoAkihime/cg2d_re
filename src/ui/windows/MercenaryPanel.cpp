@@ -371,7 +371,7 @@ void drawCatalogue(WindowInstance& window, MercenaryPanelKind kind, std::wstring
     } else {
         const auto occupied = std::ranges::count_if(catalogue.entries, [](const auto& entry) { return entry.graphic > 0; });
         text(window.x + 22, window.y + 44, window.width - 56,
-            L"已招募 " + std::to_wstring(occupied) + L"/4", kText, kSmallFont);
+            L"已招募 " + std::to_wstring(occupied) + L"/" + std::to_wstring(catalogue.entries.size()), kText, kSmallFont);
     }
     const int count = std::min(4, static_cast<int>(catalogue.entries.size()));
     const int selected = std::clamp(input.selectedRow, 0, std::max(0, count - 1));
@@ -389,6 +389,11 @@ void drawCatalogue(WindowInstance& window, MercenaryPanelKind kind, std::wstring
         stored ? L"召回" : owned ? L"管理" : L"招募", input.primaryHovered, false, input.primaryPressed, count > 0 && !retiring);
     arcaneButtonSkin::DrawTextButton(window.x + back.x, window.y + back.y, back.width, back.height,
         catalogue.back ? L"返回" : L"关闭", input.backHovered, false, input.backPressed);
+    if (catalogue.archive) {
+        const auto archive = MercenaryPanelArchiveRect(kind, window.width, window.height);
+        arcaneButtonSkin::DrawTextButton(window.x + archive.x, window.y + archive.y, archive.width, archive.height,
+            L"佣兵档案", input.archiveHovered, false, input.archivePressed);
+    }
     if (owned && catalogue.entries[selected].maxHp > 0) {
         const auto& entry = catalogue.entries[selected];
         const auto health = L"生命 " + std::to_wstring(std::max(0, entry.hp)) + L"/" + std::to_wstring(std::max(0, entry.maxHp));
@@ -403,7 +408,8 @@ void drawCatalogue(WindowInstance& window, MercenaryPanelKind kind, std::wstring
             L"选择佣兵，确认招募。", kText, kSmallFont);
     }
     if (input.gamepad) centered(window.x + 22, window.y + window.height - 23, window.width - 56,
-        kind == MercenaryPanelKind::roster ? L"← → 选择   A 确定   B 关闭" :
+        kind == MercenaryPanelKind::roster ? (catalogue.archive ? L"← → 选择   A 确定   Y 档案   B 关闭" :
+            L"← → 选择   A 确定   B 关闭") :
         catalogue.pages > 1 ? L"← → 选择   LB/RB 翻页   Y 品级   A 确定   B 返回" :
         L"← → 选择   Y 品级   A 确定   B 返回", kText, kSmallFont);
     nativeMenuSkin::DrawClose(window, 2, 225);
@@ -416,7 +422,7 @@ MercenaryPanelKind ClassifyMercenaryPanel(
     std::wstring_view title, const std::span<const std::wstring_view> rows)
 {
     title = trim(title);
-    if (title == L"佣兵队伍管理" && rows.size() == 4 &&
+    if (title == L"佣兵队伍管理" && (rows.size() == 2 || rows.size() == 4) &&
         std::all_of(rows.begin(), rows.end(), [](auto row) { return parseEntry(row).valid; })) {
         return MercenaryPanelKind::roster;
     }
@@ -436,10 +442,11 @@ MercenaryPanelRect MercenaryPanelRowRect(const MercenaryPanelKind kind,
     if (row < 0 || row >= rowCount || panelWidth < 480 || panelHeight < 320) return {};
     if (horizontal(kind, panelWidth)) {
         if (rowCount > 4 || panelHeight < 410) return {};
-        const int width = (panelWidth - 56 - 30) / 4;
+        const int cards = kind == MercenaryPanelKind::roster && rowCount == 2 ? 2 : 4;
+        const int width = (panelWidth - 56 - (cards - 1) * 10) / cards;
         return {22 + row * (width + 10), 80, width, panelHeight - 178};
     }
-    const bool roster = kind == MercenaryPanelKind::roster && rowCount == 4;
+    const bool roster = kind == MercenaryPanelKind::roster && (rowCount == 2 || rowCount == 4);
     const bool management = kind == MercenaryPanelKind::management && (rowCount == 6 || rowCount == 7);
     if (!roster && !management) return {};
     const int height = roster ? 49 : 29;
@@ -459,6 +466,12 @@ MercenaryPanelRect MercenaryPanelBackRect(MercenaryPanelKind kind, int panelWidt
 {
     if (kind == MercenaryPanelKind::none || panelWidth < 480 || panelHeight < 320) return {};
     return {kListX, panelHeight - 62, 110, 28};
+}
+
+MercenaryPanelRect MercenaryPanelArchiveRect(MercenaryPanelKind kind, int panelWidth, int panelHeight)
+{
+    if (kind != MercenaryPanelKind::roster || panelWidth < 600 || panelHeight < 410) return {};
+    return {146, panelHeight - 62, 132, 28};
 }
 
 MercenaryPanelRect MercenaryPanelCloseRect(int panelWidth)
@@ -511,7 +524,7 @@ void DrawMercenaryPanel(WindowInstance& window, const MercenaryPanelKind kind,
         render::DrawPngImage(L"effects/arcane-ui/astrolabe-rules.png", &source,
             window.x + box.detailX - 17, window.y + 32 + offset, 7, span, 0xFFC0A873u, 222);
     }
-    const int rowHeight = roster ? 49 : 29;
+    const int rowHeight = roster ? (rows.size() == 2 ? 90 : 49) : 29;
     outline(window.x + kListX, window.y + kListY, box.leftWidth,
         static_cast<int>(rows.size()) * rowHeight + 1, kListBorder);
     for (int row = 0; row < static_cast<int>(rows.size()); ++row) {
@@ -528,7 +541,8 @@ void DrawMercenaryPanel(WindowInstance& window, const MercenaryPanelKind kind,
             occupied += entry.valid && !entry.vacant;
             inParty += entry.valid && !entry.vacant && entry.inParty;
         }
-        summary = L"已招募 " + std::to_wstring(occupied) + L"/4  ·  在队 " + std::to_wstring(inParty);
+        summary = L"已招募 " + std::to_wstring(occupied) + L"/" + std::to_wstring(rows.size()) +
+            L"  ·  在队 " + std::to_wstring(inParty);
     } else {
         summary = L"共 " + std::to_wstring(rows.size()) + L" 项指令";
     }

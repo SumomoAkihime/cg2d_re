@@ -29,6 +29,7 @@ MercenaryPanelRect MercenaryPanelRowRect(
 
 MercenaryPanelRect MercenaryPanelPrimaryRect(MercenaryPanelKind kind, int panelWidth, int panelHeight);
 MercenaryPanelRect MercenaryPanelBackRect(MercenaryPanelKind kind, int panelWidth, int panelHeight);
+MercenaryPanelRect MercenaryPanelArchiveRect(MercenaryPanelKind kind, int panelWidth, int panelHeight);
 MercenaryPanelRect MercenaryPanelCloseRect(int panelWidth);
 MercenaryPanelRect MercenaryPanelFilterRect(MercenaryPanelKind kind, int panelWidth, int panelHeight);
 MercenaryPanelRect MercenaryPanelPreviousRect(MercenaryPanelKind kind, int panelWidth, int panelHeight);
@@ -43,6 +44,7 @@ struct MercenaryCatalogueLayout {
     std::span<const MercenaryVisualEntry> entries;
     int grade = 0, page = 1, pages = 1;
     bool previous = false, next = false, filter = false, back = false;
+    bool archive = false;
 };
 
 struct MercenaryPanelInteraction {
@@ -56,6 +58,7 @@ struct MercenaryPanelInteraction {
     bool filterHovered = false, filterPressed = false;
     bool previousHovered = false, previousPressed = false;
     bool nextHovered = false, nextPressed = false;
+    bool archiveHovered = false, archivePressed = false;
 };
 
 void DrawMercenaryPanel(

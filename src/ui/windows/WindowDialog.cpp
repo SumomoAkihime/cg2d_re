@@ -149,7 +149,8 @@ bool RouteMercenaryDialogGamepad(WindowInstance& window, int horizontal, int ver
     const int step = horizontalCards ? horizontal : vertical;
     if (back) (void)ReturnFromMercenaryDialog(window);
     else if (confirm) (void)SubmitMercenaryChoice(window, message.selectedInput, panel.count);
-    else if (filter) (void)SubmitMercenaryChoice(window, panel.filterRow, panel.choiceCount);
+    else if (filter) (void)SubmitMercenaryChoice(window,
+        panel.kind == MercenaryPanelKind::roster ? panel.backRow : panel.filterRow, panel.choiceCount);
     else if (pageStep)
         (void)SubmitMercenaryChoice(window, pageStep < 0 ? panel.previousRow : panel.nextRow, panel.choiceCount);
     else if (step)
@@ -573,6 +574,9 @@ static std::int32_t WindowDialog_Draw(WindowInstance& callbackWindow, const std:
         input.filterPressed = input.filterHovered && hold;
         input.previousPressed = input.previousHovered && hold;
         input.nextPressed = input.nextHovered && hold;
+        input.archiveHovered = mercenary.kind == MercenaryPanelKind::roster && mercenary.backRow >= 0 &&
+            hovered(MercenaryPanelArchiveRect(mercenary.kind, window->width, window->height));
+        input.archivePressed = input.archiveHovered && hold;
         const bool horizontalCards = mercenary.structured && mercenary.kind != MercenaryPanelKind::management;
         const auto catalogue = horizontalCards ? mercenary.Catalogue() : MercenaryCatalogueLayout{};
         DrawMercenaryPanel(callbackWindow, mercenary.kind, mercenary.title, mercenary.Rows(),
@@ -758,7 +762,9 @@ static std::int32_t WindowDialog_HandleTextSelection(WindowInstance& callbackWin
             for (const auto& [controlRow, rect] : {
                     std::pair{mercenary.filterRow, MercenaryPanelFilterRect(mercenary.kind, width, height)},
                     std::pair{mercenary.previousRow, MercenaryPanelPreviousRect(mercenary.kind, width, height)},
-                    std::pair{mercenary.nextRow, MercenaryPanelNextRect(mercenary.kind, width, height)}}) {
+                    std::pair{mercenary.nextRow, MercenaryPanelNextRect(mercenary.kind, width, height)},
+                    std::pair{mercenary.kind == MercenaryPanelKind::roster ? mercenary.backRow : -1,
+                        MercenaryPanelArchiveRect(mercenary.kind, width, height)}}) {
                 if (controlRow >= 0 && hit(rect)) {
                     (void)SubmitMercenaryChoice(callbackWindow,controlRow,mercenary.choiceCount);
                     return 1;

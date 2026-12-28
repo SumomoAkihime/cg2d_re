@@ -76,7 +76,10 @@ MercenaryDialogLayout ParseMercenaryCatalogue(std::wstring_view metadata, int ch
         if (!result.count || result.count > choiceCount) return {};
     }
     const std::array controls{result.previousRow, result.nextRow, result.filterRow, result.backRow};
-    if (result.kind != MercenaryPanelKind::catalogue) {
+    if (result.kind == MercenaryPanelKind::roster && result.count == 2) {
+        if (choiceCount != 3 || result.backRow != 2 || result.grade != 0 || result.page != 1 || result.pages != 1 ||
+            result.previousRow != -1 || result.nextRow != -1 || result.filterRow != -1) return {};
+    } else if (result.kind != MercenaryPanelKind::catalogue) {
         if ((result.kind == MercenaryPanelKind::roster && result.count != 4) ||
             choiceCount != result.count || result.grade != 0 || result.page != 1 || result.pages != 1 ||
             !std::ranges::all_of(controls, [](int row) { return row == -1; })) return {};
