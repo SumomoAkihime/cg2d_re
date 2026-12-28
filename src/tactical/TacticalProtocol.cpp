@@ -717,6 +717,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     }
     unit.name = text::FromUtf8Wide(String(node["name"]));
     if (node["nameColor"]) unit.nameColor = InRange(Integer(node, "nameColor"), -1, 255);
+    if (node["race"]) unit.race = InRange(Integer(node, "race"), 0, (std::numeric_limits<int>::max)());
     unit.graphic = Integer(node, "graphic");
     unit.copied = Boolean(node, "copied");
     unit.swapConsent = Boolean(node, "swapConsent");
@@ -729,7 +730,6 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.cp = Integer(node, "cp");
     unit.maxCp = Integer(node, "maxCp");
     if (node["level"]) unit.level = InRange(Integer(node, "level"), 1, (std::numeric_limits<int>::max)());
-    if (node["race"]) unit.race = InRange(Integer(node, "race"), 0, (std::numeric_limits<int>::max)());
     unit.hasInterrupt = Boolean(node, "hasInterrupt");
     unit.melee = Boolean(node, "melee");
     unit.boomerang = Boolean(node, "boomerang");

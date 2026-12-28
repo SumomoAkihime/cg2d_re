@@ -347,11 +347,12 @@ struct Unit {
     int actions = 1;
     int facing = -1;
     std::wstring name;
+    std::optional<int> race;
     int graphic = 0;
     int hp = 0, maxHp = 0;
     int mp = 0, maxMp = 0;
     int cp = 0, maxCp = 0;
-    std::optional<int> level, race; // Optional native identity; absent on older servers.
+    std::optional<int> level;
     bool hasInterrupt = false;
     int range = 0;
     bool enemy = false;
