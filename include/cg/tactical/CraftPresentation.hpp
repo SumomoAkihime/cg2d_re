@@ -53,6 +53,7 @@ struct Recipe {
 };
 
 // 地、水、火、风、时、空、幻按协议序号取同一套颜色，选区、元素符号及实际落点共用。
+inline constexpr int kResonanceSchoolCount = 7;
 inline constexpr std::array<std::uint32_t, kResonanceSchoolCount + 1> kElementHue {
     0xfff0f4ffu, 0xffecb455u, 0xff69c7ffu, 0xffff7052u, 0xff7de893u,
     0xffae88ffu, 0xff59f1dfu, 0xffff89cdu};

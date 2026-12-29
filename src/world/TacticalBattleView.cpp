@@ -3162,6 +3162,7 @@ void ApplyVisual(ViewState& view, Snapshot snapshot, std::uint64_t now)
             view.ground = next;
             view.terrainReport = -1;
             view.bossTerrain = false;
+            view.sceneryScene = 0;
             view.nextTerrainRead = 0;
         }
     }
@@ -4905,11 +4906,12 @@ void PrepareBattleGround(ViewState& view)
     if (!usable(base)) base = 0;
     const bool arena = ground.arena != 0;
     if (arena) sample = {};
+    view.sceneryScene = ResolveSceneryScene(view);
     view.bossTerrain = arena && PrepareBossScenery(view);
     if (view.bossTerrain) {
-        const auto* stage = FindIceWindScenery(ground.bossScene);
-        base = stage ? stage->base : ground.bossScene == 1100401 ? 7665 :
-            ground.bossScene == 1550701 ? 5028 : FindCurseScenery(ground.bossScene) ? 2363 : 3604;
+        const auto* stage = FindIceWindScenery(view.sceneryScene);
+        base = stage ? stage->base : view.sceneryScene == 1100401 ? 7665 :
+            view.sceneryScene == 1550701 ? 5028 : FindCurseScenery(view.sceneryScene) ? 2363 : 3604;
     }
     // 战场外沿用暗化地面延展背景，绝不从模板推导世界地图或复制交互对象。
     if (base && (arena || ground.mapType == 1)) {
@@ -4996,7 +4998,7 @@ void DrawFloor(const ViewState& view, const Viewport& board, const Viewport& ful
         }
     }
     // 时空之门原图由 4×4 幅连续背景组成。缺任一块时保留整张备用地板。
-    if (view.bossTerrain && view.ground && view.ground->bossScene == 2000401) {
+    if (view.bossTerrain && view.sceneryScene == 2000401) {
         std::array<int, 16> images{};
         for (int i = 0; i < 16; ++i) {
             const auto* info = TerrainGraphic(static_cast<std::uint16_t>(10318 + i));
@@ -5359,7 +5361,7 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
         fills[3].color = 0x9bdf4a3fu;
         fills[7].color = 0x78efbd46u;
     }
-    const bool resonance = interactive && highlight.resonanceElement >= 1 && highlight.resonanceElement <= kResonanceSchoolCount;
+    const bool resonance = interactive && highlight.resonanceElement >= 1 && highlight.resonanceElement <= craft::kResonanceSchoolCount;
     const auto aimHue = resonance ? craft::kElementHue[highlight.resonanceElement]
         : highlight.friendly ? 0xffb5e5ffu : 0xffffdf71u;
     if (resonance) fills[3].color = (aimHue & 0x00ffffffu) | 0x75000000u;
@@ -5994,9 +5996,9 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
             pose.amount = pose.mp ? result->mp - unit.mp :
                 DisplayHpChange(action, unit.id, unit.hp, result ? ActionHp(play, *result) : 0);
             if (!pose.mp && pose.amount < 0 && std::ranges::any_of(action.statusNotices, [&](const auto& notice) {
-            return notice.unit == unit.id && notice.kind == 1;
-        })) pose.amount = 0; // 毒跳仅显示紫字，不做直伤受击。
-        if (!pose.mp && pose.amount < 0) {
+                return notice.unit == unit.id && notice.kind == 1;
+            })) pose.amount = 0; // 毒跳仅显示紫字，不做直伤受击。
+            if (!pose.mp && pose.amount < 0) {
                 if (action.command != kMonWindCommand && !(play.craftTrack && play.craftTrack->tech))
                     hit = std::max(hit, resultAt);
                 if (action.command == kDeathCommand || action.command == kMonWindCommand) pose.amount = 0;
