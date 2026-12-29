@@ -7,7 +7,7 @@ constexpr ElementId Training = 6, LearnMember = 60, LearnPet = 70;
 constexpr int RowTop = 100, RowHeight = 44;
 
 static void Area(WindowInstance& window, ElementId id, int x, int y, int width, int height,
-    WindowElementCallback callback, bool visible = true)
+    WindowElementCallback callback, bool visible = true, bool enabled = true)
 {
     auto* element = window.FindElementById(id);
     if (!element) element = &WindowRuntime_AddElement(window, id);
@@ -17,11 +17,12 @@ static void Area(WindowInstance& window, ElementId id, int x, int y, int width, 
     element->width = width;
     element->height = height;
     element->visible = visible ? 1 : 0;
+    element->hitable = enabled;
     element->mouseCallback = callback;
 }
 
 constexpr int Ink = 0x8C, Muted = 0xFC, White = 0x80, Gold = 0xF4;
-constexpr int BodyFont = 12;
+constexpr int BodyFont = nativeMenuSkin::PanelCompactFont;
 
 static std::wstring Fit(std::wstring_view label, int width, int font)
 {
@@ -238,29 +239,44 @@ static std::int32_t Update(WindowInstance& window, std::int32_t)
     window.dragRects40[0].width = window.width - 67;
     window.dragRects40[0].height = 29;
     Area(window, Close, window.width - 44, 6, 17, 17, Click);
-    Area(window, Refresh, 400, 374, 78, 26, Click);
+    const bool editable = !state.rosterLoading && !state.rosterSaving;
+    Area(window, Refresh, 400, 374, 78, 26, Click, true, editable);
     const auto* roster = state.roster ? &*state.roster : nullptr;
     const bool training = roster && roster->trainingView;
     const bool available = roster && std::ranges::any_of(roster->members, [](const auto& m) {
         return m.mine && (m.linkLearned >= 0 || std::ranges::any_of(m.pets, [](const auto& pet) { return pet.linkLearned >= 0; }));
     });
-    Area(window, Training, 250, 374, 128, 26, Click, available);
-    Area(window, Save, 488, 374, 98, 26, Click, !training);
+    Area(window, Training, 250, 374, 128, 26, Click, available, editable);
+    int seats = 0;
+    if (roster) for (const auto& member : roster->members)
+        if (member.active) seats += 1 + member.quota;
+    Area(window, Save, 488, 374, 98, 26, Click, !training, editable && seats > 0 && seats <= 6);
     const bool solo = !training && roster && roster->leader && std::ranges::all_of(roster->members, [](const auto& m) { return m.mine; });
-    Area(window, Solo, 22, 374, 104, 26, Click, solo);
-    Area(window, Balanced, 134, 374, 104, 26, Click, solo);
+    Area(window, Solo, 22, 374, 104, 26, Click, solo, editable);
+    Area(window, Balanced, 134, 374, 104, 26, Click, solo, editable);
     for (int i = 0; i < 5; ++i) {
         const int y = RowTop + i * RowHeight;
-        const bool row = roster && i < static_cast<int>(roster->members.size());
-        const bool pet = roster && i < static_cast<int>(roster->members[roster->selected].pets.size());
-        Area(window, Select + i, 21, y, training ? 176 : 140, 40, Click, row);
-        Area(window, Active + i, 162, y + 10, 44, 20, Click, row && !training);
-        Area(window, Fewer + i, 213, y + 10, 23, 20, Click, row && !training);
-        Area(window, More + i, 274, y + 10, 23, 20, Click, row && !training);
-        Area(window, Pet + i, 315, y, 272, 40, Click, pet && !training);
+        const auto* member = roster && i < static_cast<int>(roster->members.size()) ? &roster->members[i] : nullptr;
+        const auto* selected = roster ? &roster->members[roster->selected] : nullptr;
+        const auto* pet = selected && i < static_cast<int>(selected->pets.size()) ? &selected->pets[i] : nullptr;
+        const auto canLearn = [](int learned, int rank) {
+            return learned >= 0 && (learned == 0 ? 2 : learned + 1) <= tactical::LinkRankLimit(rank);
+        };
+        Area(window, Select + i, 21, y, training ? 176 : 140, 40, Click, member != nullptr,
+            editable && member && (!training || member->mine));
+        Area(window, Active + i, 162, y + 10, 44, 20, Click, member && !training,
+            editable && member && member->mine && member->mercenary);
+        Area(window, Fewer + i, 213, y + 10, 23, 20, Click, member && !training,
+            editable && member && roster->leader && member->quota > 0);
+        Area(window, More + i, 274, y + 10, 23, 20, Click, member && !training,
+            editable && member && roster->leader && member->active && member->quota < member->capacity);
+        Area(window, Pet + i, 315, y, 272, 40, Click, pet && !training,
+            editable && pet && selected->mine && (pet->ready || pet->rank));
         Area(window, LearnMember + i, 199, y + 7, 94, 26, Click,
-            training && row && roster->members[i].mine && roster->members[i].linkLearned >= 0);
-        Area(window, LearnPet + i, 485, y + 7, 94, 26, Click, training && pet);
+            training && member && member->mine && member->linkLearned >= 0,
+            editable && member && member->mine && canLearn(member->linkLearned, member->linkRank));
+        Area(window, LearnPet + i, 485, y + 7, 94, 26, Click, training && pet && pet->linkLearned >= 0,
+            editable && pet && selected->mine && canLearn(pet->linkLearned, pet->linkRank));
     }
     return 1;
 }
@@ -348,6 +364,22 @@ static void SoloPreview(WindowInstance& window, const tactical::RosterMember& me
         L"已达到携宠上限", Muted);
 }
 
+static void FormationSummary(WindowInstance& window, const tactical::Roster& roster)
+{
+    const int top = RowTop + static_cast<int>(roster.members.size()) * RowHeight + 5;
+    const int height = 318 - top;
+    if (height < 48) return;
+    int people = 0, pets = 0;
+    for (const auto& member : roster.members) {
+        if (member.active) { ++people; pets += member.quota; }
+    }
+    nativeMenuSkin::Panel(window.x + 22, window.y + top, 285, height, 0xFFC5A477u, 0xFFFFF0D3u, 222);
+    Text(window, 32, top + 3, 264, 22, std::format(L"当前编队  {} 人 {} 宠", people, pets), Ink, 10);
+    Text(window, 32, top + 26, 264, 19, L"人物与宠物共占六席。", Muted);
+    if (height >= 70)
+        Text(window, 32, top + 46, 264, 19, L"选中人物后，可在右侧调整宠物。", Muted);
+}
+
 static void TrainingCard(WindowInstance& window, ElementId button, int x, int y, int width, std::wstring_view name,
     int learned, int rank, bool selected, bool editable)
 {
@@ -397,7 +429,7 @@ static std::int32_t Draw(WindowInstance& window, std::int32_t value)
     render::ClearTextQueueTail_456D50(4);
     nativeMenuSkin::DrawIvoryFrame(window);
     nativeMenuSkin::DrawClose(window, Close);
-    Text(window, 20, 6, 565, 23, L"战棋编队", Ink, 1, true);
+    nativeMenuSkin::DrawPanelTitle(window, L"战棋编队");
     Button(window, Refresh, L"刷新", editable);
     if (!state.roster) {
         Text(window, 20, 185, 565, 28, state.rosterLoading ? L"正在读取队伍和随身宠物…" :
@@ -439,6 +471,7 @@ static std::int32_t Draw(WindowInstance& window, std::int32_t value)
             std::format(L"调教 {}  ·  已达上限", selected.training), Muted, 12, true);
     else Text(window, 418, 76, 168, 24, selected.name, Muted, 12, true);
     if (roster.members.size() == 1 && selected.mine) SoloPreview(window, selected);
+    else FormationSummary(window, roster);
     if (selected.pets.empty()) {
         Icon(window, 435, 166, 8, 32);
         Text(window, 315, 205, 272, 28, selected.mine ? L"未携带宠物" : L"由这位队友自行安排宠物", Muted, 10, true);

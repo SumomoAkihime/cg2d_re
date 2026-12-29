@@ -861,12 +861,192 @@ updateSelector:
     return 1;
 }
 
+static void WindowInventory_DrawBagItems(WindowInstance& callbackWindow, const ElementId elementId)
+{
+    const WindowInstance* const currentWindow = &callbackWindow;
+    auto* const occupancy = reinterpret_cast<const unsigned char*>(
+        callbackWindow.ownerSession->UiFrame().native.inventory.slotUseCounts.data());
+    std::wstring buffer;
+    render::GraphicDescriptor16 descriptor {};
+    render::GraphicDescriptor16 dimmed {};
+    const std::uint32_t color = 0xFFFFFFFFu;
+    const std::uint32_t dimmedColor = 0x80FFFFFFu;
+    descriptor.color = color;
+    dimmed.color = dimmedColor;
+    descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
+    dimmed.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
+    render::ClearTextQueueTail_456D50(3);
+    static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
+    for (std::int32_t position = 0; position < 20; ++position) {
+        const auto& item = callbackWindow.ownerSession->WorldScene().playerItems[position + 8];
+        if (item.used == 0) {
+            continue;
+        }
+        const WindowInstance* const window = currentWindow;
+        auto* const elementPtr = window->FindElementById(elementId);
+        if (elementPtr) {
+            const WindowElement& element = (*elementPtr);
+            const std::int32_t x = element.x + 50 * (position % 5) + window->x + 39;
+            const std::int32_t y = element.y + 50 * (position / 5) + window->y + 73;
+            if (occupancy[position + 8] != 0) {
+                cg::render::DrawGraphicHover(
+                    static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
+                    static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
+                    223, 249, 0);
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
+            } else {
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
+            }
+            if (item.itemType == 240) {
+                const auto* crystal = arcane::InventoryCrystal(*callbackWindow.ownerSession, position + 8);
+                if (crystal && (!crystal->durability || !crystal->enabled)) {
+                    render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
+                        3,12,7,crystal->enabled ? L"破损" : L"暂停",0);
+                } else if (arcane::FindQuestVariant(item.itemId)) {
+                    render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
+                        3,12,4,L"异",0);
+                }
+            }
+            const std::int32_t count = item.count;
+            if (count > 0) {
+                cg::text::FormatTo(buffer, L"{:3}", count);
+                static_cast<void>(render::DrawText_456780(
+                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x - 3)),
+                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 7)),
+                    3, 1, 1, buffer, 0, 0));
+            }
+        }
+    }
+}
+
+static void WindowInventory_DrawEquipmentItems(WindowInstance& callbackWindow, const ElementId elementId)
+{
+    auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
+    const std::int32_t index = static_cast<std::int32_t>(elementId) - 1;
+    world::PlayerItemRecord* items;
+    std::int32_t count;
+    if (!WindowItemSelector_GetItemList_4C72C0(*callbackWindow.ownerSession, &inventory.normalSelector, &items, &count)) return;
+    const auto* const occupancy = reinterpret_cast<const unsigned char*>(inventory.slotUseCounts.data());
+    render::GraphicDescriptor16 descriptor {};
+    render::GraphicDescriptor16 dimmed {};
+    const std::uint32_t color = 0xFFFFFFFFu;
+    const std::uint32_t dimmedColor = 0x80FFFFFFu;
+    descriptor.color = color;
+    dimmed.color = dimmedColor;
+    descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
+    dimmed.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
+    for (std::int32_t position = 0; position < count; ++position) {
+        const auto& record = items[position];
+        if (record.used == 0) {
+            continue;
+        }
+        const std::int32_t x = WindowItemSelector_ReadScreenX(&callbackWindow, &inventory.normalSelector, index, position, 0);
+        const std::int32_t y = WindowItemSelector_ReadScreenY(&callbackWindow, &inventory.normalSelector, index, position, 0);
+        if ((*reinterpret_cast<const unsigned char*>(&record.flags) & 0x80u) == 0) {
+            static_cast<void>(cg::render::DrawGraphic(
+                x + 105, y + 93, 223, 22739, 0, &descriptor));
+        }
+        if (occupancy[position] != 0) {
+            cg::render::DrawGraphicHover(
+                static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
+                static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
+                223, 249, 0);
+            static_cast<void>(cg::render::DrawGraphic(x, y, 223, record.imageNo, 0, &dimmed));
+        } else {
+            static_cast<void>(cg::render::DrawGraphic(x, y, 223, record.imageNo, 0, &descriptor));
+        }
+    }
+}
+
+static bool WindowInventory_IsMode1Blocked(const world::PlayerItemRecord& item)
+{
+    if (item.itemType == 47) return true;
+    const std::uint16_t flags = item.flags;
+    return (flags & 0x100u) != 0 || item.count > 0
+        || ((flags & 0x200u) != 0 && (flags & 0x400u) == 0);
+}
+
+static void WindowInventory_DrawSelectionItems(WindowInstance& callbackWindow, const ElementId elementId)
+{
+    const WindowInstance* const currentWindow = &callbackWindow;
+    auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
+    const auto* const occupancy = reinterpret_cast<const unsigned char*>(inventory.slotUseCounts.data());
+    std::wstring buffer;
+    render::GraphicDescriptor16 descriptor {};
+    render::GraphicDescriptor16 dimmed {};
+    const std::uint32_t color = 0xFFFFFFFFu;
+    const std::uint32_t dimmedColor = 0x80FFFFFFu;
+    descriptor.color = color;
+    dimmed.color = dimmedColor;
+    descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
+    dimmed.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
+    render::ClearTextQueueTail_456D50(3);
+    static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
+    const std::int8_t mode = std::bit_cast<std::int8_t>(inventory.selectionMode);
+    if (mode != 1 && mode != 2) {
+        return;
+    }
+    for (std::int32_t position = 0; position < 20; ++position) {
+        const auto& item = callbackWindow.ownerSession->WorldScene().playerItems[position + 8];
+        if (item.used == 0) {
+            continue;
+        }
+        const WindowInstance* const window = currentWindow;
+        auto* const elementPtr = window->FindElementById(elementId);
+        if (elementPtr) {
+            const WindowElement& element = (*elementPtr);
+            const std::int32_t x = element.x + 50 * (position % 5) + window->x + 39;
+            const std::int32_t y = element.y + 50 * (position / 5) + window->y + 73;
+            if (mode == 1 ? WindowInventory_IsMode1Blocked(item) : (*reinterpret_cast<const unsigned char*>(&item.flags) & 0x60u) != 0) {
+                static_cast<void>(cg::render::DrawGraphic(x, y, 223, 23040, 0, nullptr));
+            }
+            if (occupancy[position + 8] != 0) {
+                cg::render::DrawGraphicHover(
+                    static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
+                    static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
+                    223, 249, 0);
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
+            } else {
+                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
+            }
+            const std::int32_t count = item.count;
+            if (count > 0) {
+                cg::text::FormatTo(buffer, L"{:3}", count);
+                static_cast<void>(render::DrawText_456780(
+                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x - 3)),
+                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 7)),
+                    3, 1, 1, buffer, 0, 0));
+            }
+        }
+    }
+}
+
 // 原函数：0x00488B10。
 static std::int32_t WindowInventory_Draw(WindowInstance& callbackWindow, const std::int32_t)
 {
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
+    if (callbackWindow.windowMoveConsumesMouse) {
+        // 拖窗只屏蔽交互；静态物品与金额仍沿原坐标、调色和排队顺序绘制一次。
+        WindowInventory_RefreshMoney(callbackWindow, 0, MouseFlag_None);
+        WindowInventory_RefreshExtraValue(callbackWindow, 0, MouseFlag_None);
+        if (const auto* items = currentWindow->FindElementById(WindowInventoryElementId::HandleItems);
+            items && items->visible == 1 && items->hitable && !items->removed && !items->detaching && !items->parentId) {
+            if (items->mouseCallback == WindowInventory_HandleItems)
+                WindowInventory_DrawBagItems(callbackWindow, items->elementId);
+            else if (items->mouseCallback == WindowInventory_HandleItemSelection)
+                WindowInventory_DrawSelectionItems(callbackWindow, items->elementId);
+        }
+        if (const auto* equipment = currentWindow->FindElementById(WindowInventoryElementId::HandleEquipment);
+            equipment && equipment->visible == 1 && equipment->hitable
+                && !equipment->removed && !equipment->detaching && !equipment->parentId) {
+            if (equipment->mouseCallback == WindowInventory_HandleEquipment)
+                WindowInventory_DrawEquipmentItems(callbackWindow, equipment->elementId);
+            else if (equipment->mouseCallback == WindowInventory_DrawBlockedEquipment)
+                WindowInventory_DrawBlockedEquipment(callbackWindow, equipment->elementId, MouseFlag_None);
+        }
+    }
     const auto* arcaneButton = currentWindow->FindElementById(WindowInventoryElementId::Arcane);
     if (arcaneButton && arcaneButton->visible) {
         auto& session = *currentWindow->ownerSession;
@@ -1079,14 +1259,6 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
     WindowInstance* const currentWindow = &callbackWindow;
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
-    render::GraphicDescriptor16 descriptor {};
-    render::GraphicDescriptor16 dimmed {};
-    const std::uint32_t color = 0xFFFFFFFFu;
-    const std::uint32_t dimmedColor = 0x80FFFFFFu;
-    descriptor.color = color;
-    dimmed.color = dimmedColor;
-    descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    dimmed.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
     auto* const occupancy = reinterpret_cast<unsigned char*>(inventory.slotUseCounts.data());
     std::int32_t consumed = 0;
     std::uint8_t events = static_cast<std::uint8_t>(state);
@@ -1255,7 +1427,6 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
             }
         }
     }
-    std::wstring buffer;
     if (hovered >= 0) {
         const WindowInstance* const window = currentWindow;
         auto* const elementPtr = window->FindElementById(elementId);
@@ -1279,48 +1450,7 @@ std::int32_t WindowInventory_HandleItems(WindowInstance& callbackWindow, const E
             }
         }
     }
-    render::ClearTextQueueTail_456D50(3);
-    static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
-    for (std::int32_t position = 0; position < 20; ++position) {
-        const auto& item = callbackWindow.ownerSession->WorldScene().playerItems[position + 8];
-        if (item.used == 0) {
-            continue;
-        }
-        const WindowInstance* const window = currentWindow;
-        auto* const elementPtr = window->FindElementById(elementId);
-        if (elementPtr) {
-            const WindowElement& element = (*elementPtr);
-            const std::int32_t x = element.x + 50 * (position % 5) + window->x + 39;
-            const std::int32_t y = element.y + 50 * (position / 5) + window->y + 73;
-            if (occupancy[position + 8] != 0) {
-                cg::render::DrawGraphicHover(
-                    static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
-                    static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
-                    223, 249, 0);
-                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
-            } else {
-                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
-            }
-            if (item.itemType == 240) {
-                const auto* crystal = arcane::InventoryCrystal(*callbackWindow.ownerSession, position + 8);
-                if (crystal && (!crystal->durability || !crystal->enabled)) {
-                    render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
-                        3,12,7,crystal->enabled ? L"破损" : L"暂停",0);
-                } else if (arcane::FindQuestVariant(item.itemId)) {
-                    render::DrawText2_456670(static_cast<std::int16_t>(x - 21),static_cast<std::int16_t>(y - 21),
-                        3,12,4,L"异",0);
-                }
-            }
-            const std::int32_t count = item.count;
-            if (count > 0) {
-                cg::text::FormatTo(buffer, L"{:3}", count);
-                static_cast<void>(render::DrawText_456780(
-                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x - 3)),
-                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 7)),
-                    3, 1, 1, buffer, 0, 0));
-            }
-        }
-    }
+    WindowInventory_DrawBagItems(callbackWindow, elementId);
     return consumed;
 }
 
@@ -1351,14 +1481,6 @@ std::int32_t WindowInventory_HandleEquipment(WindowInstance& callbackWindow, con
         L"装备饰品的位置。",
         L"装备饰品的位置。",
     };
-    render::GraphicDescriptor16 descriptor {};
-    render::GraphicDescriptor16 dimmed {};
-    const std::uint32_t color = 0xFFFFFFFFu;
-    const std::uint32_t dimmedColor = 0x80FFFFFFu;
-    descriptor.color = color;
-    dimmed.color = dimmedColor;
-    descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    dimmed.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
     world::PlayerItemRecord* items;
     std::int32_t count;
     if (!WindowItemSelector_GetItemList_4C72C0(*callbackWindow.ownerSession, &inventory.normalSelector, &items, &count)) {
@@ -1528,27 +1650,7 @@ std::int32_t WindowInventory_HandleEquipment(WindowInstance& callbackWindow, con
             }
         }
     }
-    for (std::int32_t position = 0; position < count; ++position) {
-        const auto& record = items[position];
-        if (record.used == 0) {
-            continue;
-        }
-        const std::int32_t x = WindowItemSelector_ReadScreenX(&callbackWindow, &inventory.normalSelector, index, position, 0);
-        const std::int32_t y = WindowItemSelector_ReadScreenY(&callbackWindow, &inventory.normalSelector, index, position, 0);
-        if ((*reinterpret_cast<const unsigned char*>(&record.flags) & 0x80u) == 0) {
-            static_cast<void>(cg::render::DrawGraphic(
-                x + 105, y + 93, 223, 22739, 0, &descriptor));
-        }
-        if (occupancy[position] != 0) {
-            cg::render::DrawGraphicHover(
-                static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
-                static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
-                223, 249, 0);
-            static_cast<void>(cg::render::DrawGraphic(x, y, 223, record.imageNo, 0, &dimmed));
-        } else {
-            static_cast<void>(cg::render::DrawGraphic(x, y, 223, record.imageNo, 0, &descriptor));
-        }
-    }
+    WindowInventory_DrawEquipmentItems(callbackWindow, elementId);
     return consumed;
 }
 
@@ -1568,13 +1670,8 @@ std::int32_t WindowInventory_HandleItemSelection(WindowInstance& callbackWindow,
     if (!currentWindow) return 0;
     auto& inventory = callbackWindow.ownerSession->UiFrame().native.inventory;
     render::GraphicDescriptor16 descriptor {};
-    render::GraphicDescriptor16 dimmed {};
-    const std::uint32_t color = 0xFFFFFFFFu;
-    const std::uint32_t dimmedColor = 0x80FFFFFFu;
-    descriptor.color = color;
-    dimmed.color = dimmedColor;
+    descriptor.color = 0xFFFFFFFFu;
     descriptor.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
-    dimmed.mixFlags = cg::render::GraphicMixFlag_OriginalPalette;
     std::uint8_t events = static_cast<std::uint8_t>(state);
     std::int32_t hovered = -1;
     std::int32_t consumed = 0;
@@ -1585,14 +1682,6 @@ std::int32_t WindowInventory_HandleItemSelection(WindowInstance& callbackWindow,
             events |= MouseFlag_LDownEvent;
         }
     }
-    const auto isMode1Blocked = [](const world::PlayerItemRecord& item) {
-        if (item.itemType == 47) {
-            return true;
-        }
-        const std::uint16_t flags = item.flags;
-        return (flags & 0x100u) != 0 || item.count > 0
-            || ((flags & 0x200u) != 0 && (flags & 0x400u) == 0);
-    };
     if ((events & MouseFlag_Hover) != 0) {
         const std::int8_t mode = std::bit_cast<std::int8_t>(inventory.selectionMode);
         if (mode == 1 || mode == 2) {
@@ -1601,7 +1690,7 @@ std::int32_t WindowInventory_HandleItemSelection(WindowInstance& callbackWindow,
                 if (item.used == 0 || occupancy[position + 8] != 0) {
                     continue;
                 }
-                if (mode == 1 ? isMode1Blocked(item) : (*reinterpret_cast<const unsigned char*>(&item.flags) & 0x60u) != 0) {
+                if (mode == 1 ? WindowInventory_IsMode1Blocked(item) : (*reinterpret_cast<const unsigned char*>(&item.flags) & 0x60u) != 0) {
                     continue;
                 }
                 const WindowInstance* const window = currentWindow;
@@ -1682,45 +1771,7 @@ std::int32_t WindowInventory_HandleItemSelection(WindowInstance& callbackWindow,
                 223, callbackWindow.ownerSession->UiFrame().hoverFramePaletteIndex, 0);
         }
     }
-    render::ClearTextQueueTail_456D50(3);
-    static_cast<void>(render::DrawText_456780(0, 0, 3, 1, 0, L"", 0, 0));
-    const std::int8_t mode = std::bit_cast<std::int8_t>(inventory.selectionMode);
-    if (mode != 1 && mode != 2) {
-        return consumed;
-    }
-    for (std::int32_t position = 0; position < 20; ++position) {
-        const auto& item = callbackWindow.ownerSession->WorldScene().playerItems[position + 8];
-        if (item.used == 0) {
-            continue;
-        }
-        const WindowInstance* const window = currentWindow;
-        auto* const elementPtr = window->FindElementById(elementId);
-        if (elementPtr) {
-            const WindowElement& element = (*elementPtr);
-            const std::int32_t x = element.x + 50 * (position % 5) + window->x + 39;
-            const std::int32_t y = element.y + 50 * (position / 5) + window->y + 73;
-            if (mode == 1 ? isMode1Blocked(item) : (*reinterpret_cast<const unsigned char*>(&item.flags) & 0x60u) != 0) {
-                static_cast<void>(cg::render::DrawGraphic(x, y, 223, 23040, 0, nullptr));
-            }
-            if (occupancy[position + 8] != 0) {
-                cg::render::DrawGraphicHover(
-                    static_cast<std::uint16_t>(x - 24), static_cast<std::uint16_t>(y - 24),
-                    static_cast<std::uint16_t>(x + 24), static_cast<std::uint16_t>(y + 24),
-                    223, 249, 0);
-                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &dimmed));
-            } else {
-                static_cast<void>(cg::render::DrawItemIcon(item, x, y, 223, &descriptor));
-            }
-            const std::int32_t count = item.count;
-            if (count > 0) {
-                cg::text::FormatTo(buffer, L"{:3}", count);
-                static_cast<void>(render::DrawText_456780(
-                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(x - 3)),
-                    std::bit_cast<std::int16_t>(static_cast<std::uint16_t>(y + 7)),
-                    3, 1, 1, buffer, 0, 0));
-            }
-        }
-    }
+    WindowInventory_DrawSelectionItems(callbackWindow, elementId);
     return consumed;
 }
 
