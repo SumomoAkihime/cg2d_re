@@ -1045,10 +1045,6 @@ Node Unit(const tactical::Unit& unit)
     result["facing"] = Integer(unit.facing);
     result["enemy"] = Boolean(unit.enemy);
     result["mercenary"] = Boolean(unit.mercenary);
-    if (unit.mercenarySlot > 0) {
-        result["mercenary_slot"] = Integer(unit.mercenarySlot);
-        result["mercenary_job_family"] = Integer(unit.mercenaryJob);
-    }
     result["name"] = Wide(unit.name);
     result["graphic"] = Integer(unit.graphic);
     result["hp"] = Integer(unit.hp);
