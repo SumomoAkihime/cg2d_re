@@ -347,6 +347,7 @@ struct Unit {
     int actions = 1;
     int facing = -1;
     std::wstring name;
+    std::optional<int> race;
     int graphic = 0;
     int hp = 0, maxHp = 0;
     int mp = 0, maxMp = 0;
