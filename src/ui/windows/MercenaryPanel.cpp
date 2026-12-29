@@ -386,6 +386,7 @@ void drawVisualCard(const WindowInstance& window, MercenaryPanelKind kind,
         const auto state = entry.state == 1 ? L"在队" : entry.state == 2 ? L"离队" :
             entry.state == 3 ? L"可召回" : entry.state == 4 ? L"待遣返" : L"已招募";
         text(x + width - 56, labelTop + 31, 48, state, kText, kBodyFont);
+        if (hovered) window.ownerSession->UiFrame().hoverText += L" · " + std::wstring(state);
     }
 }
 
@@ -445,7 +446,8 @@ void drawCatalogue(WindowInstance& window, MercenaryPanelKind kind, std::wstring
     }
     if (kind == MercenaryPanelKind::catalogue || input.gamepad)
         centered(window.x + 22, window.y + window.height - 30, window.width - 56,
-        kind == MercenaryPanelKind::roster ? L"← → 选择   A 确定   B 关闭" :
+        kind == MercenaryPanelKind::roster ? (catalogue.archive ? L"← → 选择   A 确定   Y 档案   B 关闭" :
+            L"← → 选择   A 确定   B 关闭") :
         catalogue.pages > 1 ? L"← → 选择   LB/RB 翻页   Y 品级   A 确定   B 返回" :
         L"← → 选择   Y 品级   A 确定   B 返回", kText, kBodyFont);
     nativeMenuSkin::DrawClose(window, 2, 225);
