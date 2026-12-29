@@ -811,7 +811,7 @@ void PauseRejectedTacticalAutomation(session::ClientSession& source)
 
 ControlBounds MercenaryTacticsBounds() noexcept
 {
-    const auto rect = ResetCameraBounds();
+    const auto rect = CommandToggleBounds();
     const int offset = rect.bottom - rect.top + 5;
     return {rect.left, rect.top - offset, rect.right, rect.bottom - offset};
 }
@@ -1048,7 +1048,7 @@ void CloseTactics(ControlsState& controls, bool apply, bool stopAll = false)
             L"全部参战伙伴已改为手动" : data.field || data.armed ? L"战斗战术已保存" : L"战术已保存，按 Y 启用本场自动");
     }
     if (!apply) data.draftTeam = data.savedTeam;
-    if (!data.field) RememberTacticsWindow(data.window);
+    if (!data.field) ui::WindowRuntime_RememberPopupPosition(data.window);
     data.picker = -1;
     data.open = data.dragging = false;
     controls.pointerCaptured = true;
@@ -1071,7 +1071,8 @@ void ToggleTactics(session::ClientSession& session, ControlsState& controls)
     window.height = kTacticsHeight;
     window.x = (platform::gWindowWidth - kTacticsWidth) / 2;
     window.y = (platform::gWindowHeight - kTacticsHeight) / 2;
-    RestoreTacticsWindow(window);
+    window.popupPositionBound = false;
+    ui::WindowRuntime_UsePopupPosition(window, 0x4D544143u);
     const auto& state = *session.Tactical().latest;
     for (int i = 0; i < kBattleSlots; ++i) {
         auto& entry = data.members[i];
@@ -1379,8 +1380,8 @@ bool TacticsEditorInput(session::ClientSession& session, ControlsState& controls
         if (validMouse && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left)) {
             w.x = mx - data.dragX;
             w.y = my - data.dragY;
-            ClampTacticsWindow(w);
-        } else { data.dragging = false; RememberTacticsWindow(w); }
+            ui::WindowRuntime_ClampPopupPosition(w);
+        } else { data.dragging = false; ui::WindowRuntime_RememberPopupPosition(w); }
     } else if (validMouse && (edges & platform::LegacyMouseEdge_LDown) && !controls.pointerCaptured) {
         if (TacticsEditorClick(session, controls, data, w, mx, my)) controls.pointerCaptured = true;
     } else if (foreground) {
@@ -1424,7 +1425,7 @@ bool UpdateTacticsInput(session::ClientSession& session, ControlsState& controls
         return true;
     }
     if (!data.open) return false;
-    ClampTacticsWindow(data.window);
+    ui::WindowRuntime_ClampPopupPosition(data.window);
     return TacticsEditorInput(session, controls, data, data.window, validMouse);
 }
 
@@ -1693,7 +1694,7 @@ ControlsState& FieldEditor(ui::WindowInstance& window)
     ReadTeamOrDefaults(data, session);
     window.x = (platform::gWindowWidth - window.width) / 2;
     window.y = (platform::gWindowHeight - window.height) / 2;
-    RestoreTacticsWindow(window);
+    ui::WindowRuntime_UsePopupPosition(window, 0x4D544144u);
     return controls;
 }
 } // namespace
@@ -1711,7 +1712,7 @@ std::int32_t UpdateFieldTactics(ui::WindowInstance& window, std::int32_t)
         TacticsEditorInput(session, controls, data, window, pointer);
     }
     if (!data.open) {
-        RememberTacticsWindow(window);
+        ui::WindowRuntime_RememberPopupPosition(window);
         window.state |= 0x8000u;
     }
     return 1;
