@@ -419,10 +419,12 @@ static std::int32_t WindowBattleItems_Draw(WindowInstance& callbackWindow, const
         const bool remote = option && option->type == tactical::ItemKind::Recovery && option->range == 5;
         const auto* actor = state ? tactical::FindUnit(*state, state->active) : nullptr;
         const bool mercenary = actor && actor->mercenary;
+        const bool canPage = state && state->active == state->owner &&
+            state->bagPages.value_or(source->UiFrame().native.business.bagPageCount) > 1;
         const wchar_t* hint = battle.pendingBagPage ? L"正在同步背包页……"
             : remote && option->diameter == 3 ? L"群体施药 · 5 格 · 目标与上下左右"
             : session.Tactical().controls->gamepadOptionSlot >= 0
-                ? (mercenary ? L"A 使用 · B 返回" : L"A 使用 · LB/RB 翻页 · B 返回")
+                ? (canPage ? L"A 使用 · LB/RB 翻页 · B 返回" : L"A 使用 · B 返回")
             : remote ? L"远程施药 · 射程 5 格 · 双击使用"
             : available ? (mercenary ? L"佣兵背包 · 双击道具" : L"双击可用道具，再选择目标") : L"本页没有可用道具";
         static_cast<void>(render::DrawText_456780(static_cast<std::int16_t>(callbackWindow.x + 26),

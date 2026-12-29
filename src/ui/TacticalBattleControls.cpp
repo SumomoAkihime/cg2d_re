@@ -22,6 +22,7 @@
 #include "../world/PlayerState.hpp"
 #include "TacticalBattleWindows.hpp"
 #include "TacticalMenuInput.hpp"
+#include "ArcaneButtonSkin.hpp"
 #include "cg/tactical/TacticalSkillMenu.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/platform/LegacyMouse.hpp"
@@ -59,7 +60,8 @@ constexpr int kPartyRowGap = 5;
 constexpr int kPartyColumnGap = 6;
 constexpr int kPartyTopPadding = 4;
 constexpr int kPartyBottomPadding = 8;
-constexpr int kPartyMinimumFooter = kPartyTopPadding + 2 * kPartyCardHeight + kPartyRowGap + kPartyBottomPadding;
+constexpr int kPartyRowsHeight = 2 * kPartyCardHeight + kPartyRowGap;
+constexpr int kPartyMinimumFooter = kPartyTopPadding + kPartyRowsHeight + kPartyBottomPadding;
 
 struct TacticalLayout {
     int footer;
@@ -877,6 +879,9 @@ void OpenOptionMenu(session::ClientSession& session, ControlsState& controls, Ki
             0, std::max(0, width - window->width));
         window->y = std::clamp((bottom - window->height) / 2,
             0, std::max(0, bottom - window->height));
+        // Tactical option menus have their own placement, separate from legacy battle pages.
+        window->popupPositionBound = false;
+        ui::WindowRuntime_UsePopupPosition(*window, 0x54414354u);
     }
 }
 
@@ -972,15 +977,16 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
     const bool opening = !opened || !ui::detail::IsTacticalSkillWindow(*opened);
     if (opening) ui::detail::OpenTacticalSkills(session);
     if (auto* skills = VisibleNativeWindow(session, ui::WindowId_Skill)) {
-        const auto layout = ReadSkillMenuLayout(width, height);
-        // 初次打开或布局变化时居中，其余帧保留原生标题栏拖动的位置。
-        if (!opening && skills->width == layout.width && skills->height == layout.height) return;
+        const auto layout = ReadSkillMenuLayout(width, height, static_cast<int>(controls.skillRows.size()));
         skills->width = layout.width;
         skills->height = layout.height;
-        skills->x = std::clamp((width + timelineRight - layout.width) / 2,
-            0, std::max(0, width - layout.width));
-        skills->y = std::clamp((bottom - layout.height) / 2,
-            0, std::max(0, bottom - layout.height));
+        if (opening && !ui::WindowRuntime_HasPopupPosition(session, ui::WindowId_Skill, 0x54414354u)) {
+            skills->x = std::clamp((width + timelineRight - layout.width) / 2,
+                0, std::max(0, width - layout.width));
+            skills->y = std::clamp((bottom - layout.height) / 2,
+                0, std::max(0, bottom - layout.height));
+        }
+        ui::WindowRuntime_ClampPopupPosition(*skills);
     }
 }
 
@@ -1213,8 +1219,8 @@ std::array<PartyCardTarget, 2 * kPartyColumns> ReadPartyLayout(const Snapshot& s
     if (width <= 0) return cards;
     const int span = count * width + (count - 1) * kPartyColumnGap;
     const int left = std::min((platform::gWindowWidth - span) / 2, right - span);
-    const int petTop = TacticalPartyTop() + kPartyTopPadding;
-    const int ownerTop = petTop + kPartyCardHeight + kPartyRowGap;
+    const int ownerTop = TacticalPartyBottom() - kPartyCardHeight;
+    const int petTop = ownerTop - kPartyRowGap - kPartyCardHeight;
 
     for (int column = 0; column < count; ++column) {
         const int x = left + column * (width + kPartyColumnGap);
@@ -1344,6 +1350,9 @@ std::wstring PartyName(std::wstring name, int width)
     return name + L"…";
 }
 
+void DrawStatusFrame(const ControlBounds& bounds, std::uint8_t layer = 226,
+    std::uint32_t headerTint = 0xFFFFFFFFu, std::uint32_t panelTint = 0xFFFFFFFFu);
+
 void DrawPartyMember(const Unit& unit, const ControlBounds& bounds, int active, bool revive,
     bool hovered, const Cost& cost, bool multiPet)
 {
@@ -1368,15 +1377,26 @@ void DrawPartyMember(const Unit& unit, const ControlBounds& bounds, int active, 
     const auto edge = hovered ? 0xFF43BC88u : selected ? 0xFFEEC675u : 0xFF9D7947u;
     const auto body = unit.hp == 0 ? 0xFFE1D6C5u : 0xFFF8E5C3u;
     const auto header = selected ? 0xFF246372u : pet ? 0xFF496568u : 0xFF3F566Fu;
-    Box(x, y, width, kPartyCardHeight, edge, 199);
-    Box(x + 1, y + 1, width - 2, kPartyCardHeight - 2, body);
-    Box(x + 1, y + 1, width - 2, kPartyNameHeight, header, 201);
+    const bool detailed = width >= 158;
+    if (detailed) {
+        const auto tint = selected ? 0xFFFFFFFFu : pet ? 0xFFE0F4DEu : 0xFFD1D3FFu;
+        DrawStatusFrame(bounds, 199, tint, unit.hp == 0 ? 0xFFE3E5EDu : 0xFFFFFFFFu);
+        if (hovered || selected) {
+            Box(x + 3, y, width - 6, 2, edge, 201);
+            Box(x + 3, y + kPartyCardHeight - 2, width - 6, 2, edge, 201);
+        }
+    } else {
+        Box(x, y, width, kPartyCardHeight, edge, 199);
+        Box(x + 1, y + 1, width - 2, kPartyCardHeight - 2, body);
+        Box(x + 1, y + 1, width - 2, kPartyNameHeight, header, 201);
+    }
 
     const int stateWidth = render::TextMeasure(state, 12);
-    const int nameWidth = width - stateWidth - (state.empty() ? 10 : 15);
+    const int inset = detailed ? 17 : 5;
+    const int nameWidth = width - stateWidth - 2 * inset - (state.empty() ? 0 : 5);
     const int nameY = y + 1 + (kPartyNameHeight - 12) / 2;
-    Label(x + 5, nameY, nameWidth, PartyName(name, nameWidth));
-    Label(x + width - stateWidth - 5, nameY, stateWidth, state, selected || revivable ? 4 : 0);
+    Label(x + inset, nameY, nameWidth, PartyName(name, nameWidth));
+    Label(x + width - stateWidth - inset, nameY, stateWidth, state, selected || revivable ? 4 : 0);
 
     const int spend = PartySpend(unit, active, cost);
     constexpr int padding = 5, meterGap = 5;
@@ -1540,7 +1560,8 @@ std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, c
     return best;
 }
 
-void DrawStatusFrame(const ControlBounds& bounds)
+void DrawStatusFrame(const ControlBounds& bounds, std::uint8_t layer,
+    std::uint32_t headerTint, std::uint32_t panelTint)
 {
     const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
     constexpr auto path = L"effects/arcane-ui/battle-status-panel.png";
@@ -1552,13 +1573,13 @@ void DrawStatusFrame(const ControlBounds& bounds)
         for (int row = 0; row < 3; ++row) for (int col = 0; col < 3; ++col) {
             const render::PngRectangle src{sx[col], sy[row], sx[col+1], sy[row+1]};
             failed |= render::DrawPngImage(path, &src, bounds.left + dx[col], bounds.top + dy[row],
-                dx[col+1] - dx[col], dy[row+1] - dy[row], 0xFFFFFFFFu, 226) < 0;
+                dx[col+1] - dx[col], dy[row+1] - dy[row], row == 0 ? headerTint : panelTint, layer) < 0;
         }
         if (!failed) return;
     }
-    Box(bounds.left, bounds.top, width, height, 0xFF936B3Au, 226);
-    Box(bounds.left+1, bounds.top+1, width-2, height-2, 0xFFF9E7C2u, 227);
-    Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, 228);
+    Box(bounds.left, bounds.top, width, height, 0xFF936B3Au, layer);
+    Box(bounds.left+1, bounds.top+1, width-2, height-2, 0xFFF9E7C2u, static_cast<std::uint8_t>(layer + 1));
+    Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, static_cast<std::uint8_t>(layer + 2));
 }
 
 void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
@@ -2752,6 +2773,13 @@ static bool PetPreviewCurrent(session::ClientSession& session, const ControlsSta
         && source->Tactical().latest->revision == preview.revision;
 }
 
+bool PetOptionConfirmsPreview(const ControlsState& controls, const PetOption& pet) noexcept
+{
+    const auto& preview = controls.petPreview;
+    return preview && preview->choice.petOut == pet.out &&
+        (preview->choice.tech == pet.slot || (preview->choice.tech >= 256 && pet.slot == 255));
+}
+
 void ConfirmPetOption(session::ClientSession& session)
 {
     auto* controls = session.Tactical().controls.get();
@@ -2834,18 +2862,16 @@ void ToggleSkills(session::ClientSession& session, SkillMenu menu)
     const auto& battle = source->Tactical();
     const int subject = actor->id == actor->owner ? 0 : 1;
     if (menu == SkillMenu::Magic) {
-        controls.magicSchool = actor->mercenary || actor->master >= 0 ? -1 : battle.magicSchool[subject];
+        controls.magicSchool = actor->mercenary || actor->master >= 0 ? kAllMagicSchools : battle.magicSchool[subject];
         const auto hasSchool = [&](int school) {
             return std::ranges::any_of(actor->skills, [&](const Skill& skill) {
                 return IsMagicMenuSkill(skill) && static_cast<int>(skill.school) == school;
             });
         };
-        if (!hasSchool(controls.magicSchool)) {
-            for (int school = 0; school < 7; ++school)
-                if (hasSchool(school)) { controls.magicSchool = school; break; }
-        }
-        controls.skillScroll = actor->mercenary || actor->master >= 0 ? 0
-            : battle.magicSkillScroll[subject][controls.magicSchool];
+        if (controls.magicSchool != kAllMagicSchools && !hasSchool(controls.magicSchool))
+            controls.magicSchool = kAllMagicSchools;
+        controls.skillScroll = actor->mercenary || actor->master >= 0 || controls.magicSchool == kAllMagicSchools
+            ? 0 : battle.magicSkillScroll[subject][controls.magicSchool];
     } else if (actor->id == actor->owner || (actor->id != actor->owner && actor->master < 0))
         controls.skillScroll = subject == 0 ? battle.playerSkillScroll : battle.petSkillScroll;
     controls.skillFocus = controls.skillScroll;
@@ -3087,9 +3113,7 @@ void NavigateGamepadOptions(session::ClientSession& session, session::ClientSess
             return;
         }
     } else if (const auto* pet = PetForSlot(session, focused)) {
-        const auto& preview = controls.petPreview;
-        if (preview && preview->choice.petOut == pet->out &&
-            (preview->choice.tech == pet->slot || (preview->choice.tech >= 256 && pet->slot == 255)))
+        if (PetOptionConfirmsPreview(controls, *pet))
             ConfirmPetOption(session);
         else ChooseAction(session, {kind, pet->slot, pet->key, -1, pet->out});
         return;
@@ -3836,19 +3860,24 @@ int TacticalPartyTop() noexcept
     return std::max(1, platform::gWindowHeight - ReadTacticalLayout().footer);
 }
 
-ControlBounds CommandToggleBounds() noexcept
+int TacticalPartyBottom() noexcept
 {
-    const auto chat = ui::detail::WindowBottomBar_TacticalRect();
-    constexpr int gap = 4;
-    return {chat.x, chat.y - gap - chat.height, chat.x + chat.width, chat.y - gap};
+    return TacticalPartyTop() + kPartyTopPadding + kPartyRowsHeight;
 }
 
 ControlBounds ResetCameraBounds() noexcept
 {
-    const auto command = CommandToggleBounds();
-    constexpr int gap = 4;
-    const int height = ui::detail::WindowBottomBar_TacticalRect().height;
-    return {command.left, command.top - gap - height, command.right, command.top - gap};
+    const auto chat = ui::detail::WindowBottomBar_TacticalRect();
+    const int top = chat.y + chat.height - kPartyCardHeight;
+    return {chat.x, top, chat.x + chat.width, top + chat.height};
+}
+
+ControlBounds CommandToggleBounds() noexcept
+{
+    // Keep both persistent buttons aligned with the character row during targeting and playback.
+    const auto reset = ResetCameraBounds();
+    const int bottom = reset.top - kPartyRowGap;
+    return {reset.left, bottom - (reset.bottom - reset.top), reset.right, bottom};
 }
 
 static bool HudOverlaps(session::ClientSession& session, const ControlBounds& rect)
@@ -4377,6 +4406,12 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 hint=actingPet ? std::wstring(PetTrait(actingPet->petTrait).name) : std::wstring{};
                 hint+=controls->selection->kind==Kind::Move ? L" · 选择高亮落点" : L" · 选择追击目标";
                 hint += ValidCell(controls->gamepadAimCell) ? L" · A 确认 / B 放弃" : L" · 右键放弃";
+            } else if (controls->selection->kind == Kind::Link) {
+                const bool gamepad = controls->gamepadAimStarted && !controls->gamepadPointerMode;
+                if (controls->linkTarget >= 0)
+                    hint += gamepad ? L" · A 确认 / B 重选目标" : L" · 右键重选目标";
+                else if (gamepad && !OtherPanelInFront(session, false))
+                    hint += L" · LB/RB 切换目标 / A 选择 / B 返回";
             } else if (ValidCell(controls->gamepadAimCell) && !OtherPanelInFront(session, false)) {
                 hint += highlight.ground || controls->selection->kind == Kind::Move
                     ? L" · 方向选格 / A 确认 / B 返回"
@@ -4387,7 +4422,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 if (optionPet && PetTraitOption(optionPet->petTrait,controls->selection->kind,controls->selection->tech))
                     hint=std::wstring(PetTrait(optionPet->petTrait).name)+L" · 按住 Shift 确认启用，直接确认照常出手";
             }
-            if (!extra && target && target->enemy && target->elementRates && aimingActor) {
+            if (!extra && target && target->enemy && target->showRates && target->elementRates && aimingActor) {
                 int school = controls->selection->kind == Kind::Attack ? aimingActor->attackSchool : -1;
                 if (controls->selection->kind == Kind::Skill) {
                     if (const auto* selectedSkill = FindSkill(*aimingActor, controls->selection->tech))
@@ -4465,11 +4500,10 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 const int left = x + (width >= 224 ? i * 114 : 0);
                 auto& box = controls->linkConsent[i];
                 box = {left, warningTop, left + 110, warningTop + 19};
-                const bool hovered = box.Contains(mouseX, mouseY);
-                if (hovered) consentHint = allowed ? L"点击关闭连携授权" : L"开启后全队可邀请";
-                Box(left, warningTop, 110, 19, hovered ? 0xff865f3eu
-                    : allowed ? 0xf4256454u : 0xf447382cu);
-                Label(left + 5, warningTop + 2, 102, std::format(L"授权{}连携  {}", i ? L"宠物" : L"人物", allowed ? L"开" : L"关"), 4);
+                const auto label = std::format(L"授权{}连携 {}", i ? L"宠物" : L"人物", allowed ? L"开" : L"关");
+                if (box.Contains(mouseX, mouseY)) consentHint = allowed ? L"点击关闭连携授权" : L"开启后全队可用连携";
+                ui::detail::arcaneButtonSkin::DrawTextButton(left, warningTop, 110, 19,
+                    label, box.Contains(mouseX, mouseY), allowed, false);
                 if (width < 224 || i == 1) warningTop += 21;
             }
         }

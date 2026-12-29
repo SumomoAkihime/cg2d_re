@@ -108,7 +108,7 @@ WindowDragRect WindowBottomBar_TacticalRect() noexcept
     constexpr int width = 80;
     constexpr int height = 20;
     constexpr int margin = 8;
-    return {platform::gWindowWidth - width - margin, platform::gWindowHeight - height - margin, width, height};
+    return {platform::gWindowWidth - width - margin, tactical::TacticalPartyBottom() - height, width, height};
 }
 
 void WindowBottomBar_RenderTactical(WindowInstance& window)

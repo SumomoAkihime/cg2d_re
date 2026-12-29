@@ -280,6 +280,9 @@ struct Timing {
 
 enum class SkillMenu { Crafts, Magic };
 enum class MagicSchool { Unknown = -1, Earth, Water, Fire, Wind, Time, Space, Mirage };
+inline constexpr int kMagicSchoolCount = static_cast<int>(MagicSchool::Mirage) + 1;
+inline constexpr int kAllMagicSchools = kMagicSchoolCount;
+inline constexpr int kMagicFilterCount = kMagicSchoolCount + 1;
 
 struct Skill {
     int tech = 0;
@@ -403,9 +406,9 @@ struct Unit {
     std::array<std::uint64_t, 4> linkAt{};
     bool boomerang = false; // 普攻按整条横线选敌。
     int petCapacity = 0; // 本人或佣兵的调教上限，不能据此推断本轮的增派权限。
-    std::optional<std::array<int,7>> elementRates;
+    std::optional<std::array<int, 7>> elementRates; // 地水火风时空幻，当前实际受伤百分比。
     int attackSchool = 0, enchantTurns = 0;
-    bool showRates = false;
+    bool showRates = false; // 仅服务端确认的友方、洞察或专场可展开全部倍率。
 };
 
 std::bitset<kBoardCells> Footprint(int cell, int size);
@@ -904,8 +907,8 @@ struct BattleSession {
     std::optional<int> pendingBagPage;
     int playerSkillScroll = 0;
     int petSkillScroll = 0;
-    std::array<int, 2> magicSchool{-1, -1};
-    std::array<std::array<int, 7>, 2> magicSkillScroll{};
+    std::array<int, 2> magicSchool{kAllMagicSchools, kAllMagicSchools};
+    std::array<std::array<int, kMagicSchoolCount>, 2> magicSkillScroll{};
     std::wstring feedback;
     std::uint64_t traitNoticeLease = 0, traitNoticeRevision = 0, traitNoticeUntil = 0;
     std::wstring traitNotice;
