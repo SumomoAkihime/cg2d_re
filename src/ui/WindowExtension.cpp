@@ -40,6 +40,7 @@ void WindowRuntime_ReleaseBindings(WindowInstance& window) {
     window.properties = nullptr;
 }
 WindowExtension::~WindowExtension() {
+    WindowRuntime_RememberPopupPosition(window);
     if (window.ownerSession) {
         auto& dragOwner = window.ownerSession->UiFrame().extension.dragOwner;
         if (dragOwner == window.id) dragOwner = -1;
@@ -80,14 +81,16 @@ int WindowExtension::update(int, int hasFocused) {
         WindowRuntime_ResetElements(window);
         return 1;
     }
+    if (dragMove == 1) WindowRuntime_UsePopupPosition(window);
     WindowRuntime_UpdateElementOrder(window);
-    const int captured = WindowRuntime_ProcessElements(window);
+    const int captured = dragMoving ? 0 : WindowRuntime_ProcessElements(window);
     const bool acceptsInput = platform::IsSessionInputTarget(*window.ownerSession);
     if (acceptsInput && !(window.state & WIN_STATE_CLOSE) && (window.state & WIN_STATE_ACTIVE)
         && dragMove == 1 && (platform::ReadSessionMouseHeldButtons(*window.ownerSession) & platform::LegacyMouseButton_Left) && !WindowRuntime_PointerDragBlocksMouse(window)) {
         if (dragMoving && dragOwner == window.id) {
             window.x += window.ownerSession->UiFrame().mouse.state->mouseX - dragMoveLastX; window.y += window.ownerSession->UiFrame().mouse.state->mouseY - dragMoveLastY;
             dragMoveLastX = window.ownerSession->UiFrame().mouse.state->mouseX; dragMoveLastY = window.ownerSession->UiFrame().mouse.state->mouseY;
+            WindowRuntime_RememberPopupPosition(window);
         } else if (dragMoving) dragMoving = false;
         else if (hasFocused && !captured && dragOwner == -1
             && (!nativeFrame || window.ownerSession->UiFrame().mouse.state->mouseY - window.y < 27)

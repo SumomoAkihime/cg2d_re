@@ -259,6 +259,7 @@ public:
 };
 
 struct WindowInstance {
+    // Popup metadata is appended below the original native fields.
     std::uint32_t state; // 原+00；关闭请求置bit15。
     std::int32_t id; // 原成员偏移：+0x04。
     std::int32_t layer; // 原成员偏移：+0x08。
@@ -283,6 +284,9 @@ struct WindowInstance {
     std::int32_t refUpdate = -1;
     std::int32_t refDraw = -1;
     std::int32_t refEvent = -1;
+    std::uint32_t popupPositionVariant = 0;
+    bool popupPositionBound = false;
+    bool windowMoveConsumesMouse = false;
     bool scriptHidden = false; // 旧原生state不含统一visible位，脚本显隐独立门控。
     std::int8_t category = 0; // 窗口类别位码；原生窗口创建时赋值，类别判断直接读取实例。
     session::ClientSession* ownerSession = nullptr; // NSM01：原生/扩展窗口的稳定会话 owner，生命周期内不随菜单切换。

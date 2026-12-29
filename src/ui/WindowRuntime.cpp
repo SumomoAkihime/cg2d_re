@@ -67,6 +67,104 @@ static WindowDragRect WindowBounds(const WindowInstance& window)
     return {window.x, window.y, window.width, window.height};
 }
 
+static bool IsMovablePopup(const WindowInstance& window)
+{
+    if (window.id < WindowId_PlayerProfile || window.id >= static_cast<int>(kWindowCount)) return false;
+    switch (window.id) {
+    case WindowId_BattleCommand: case WindowId_BattleStateNotice: case WindowId_TimerNotice:
+    case WindowId_Chat: case WindowId_CompactChat: case WindowId_BigMap:
+        return false;
+    default: return true;
+    }
+}
+
+static std::filesystem::path PopupPositionsPath(session::ClientSession& session)
+{
+    const auto& path = session.UiFrame().native.savedSettingsPath;
+    return path.empty() ? std::filesystem::path{} : std::filesystem::path(path).parent_path() / L"PopupPositions";
+}
+
+static void SavePopupPositions(session::ClientSession& session)
+{
+    const auto path = PopupPositionsPath(session);
+    if (path.empty()) return;
+    std::error_code error;
+    static_cast<void>(std::filesystem::create_directories(path.parent_path(), error));
+    if (error) return;
+    auto* stream = _wfopen(path.c_str(), L"wb");
+    if (!stream) return;
+    constexpr std::uint32_t version = 1;
+    const auto& positions = session.UiFrame().native.popupPositions;
+    const auto count = static_cast<std::uint32_t>(positions.size());
+    std::fwrite(&version, sizeof(version), 1, stream);
+    std::fwrite(&count, sizeof(count), 1, stream);
+    for (const auto& [key, position] : positions) {
+        std::fwrite(&key, sizeof(key), 1, stream);
+        std::fwrite(position.data(), sizeof(position[0]), position.size(), stream);
+    }
+    std::fclose(stream);
+}
+
+static void LoadPopupPositions(session::ClientSession& session)
+{
+    auto& positions = session.UiFrame().native.popupPositions;
+    positions.clear();
+    const auto path = PopupPositionsPath(session);
+    if (path.empty()) return;
+    auto* stream = _wfopen(path.c_str(), L"rb");
+    if (!stream) return;
+    std::uint32_t version = 0, count = 0;
+    if (std::fread(&version, sizeof(version), 1, stream) == 1 && version == 1
+        && std::fread(&count, sizeof(count), 1, stream) == 1 && count <= 4096) {
+        for (std::uint32_t index = 0; index < count; ++index) {
+            std::uint64_t key = 0;
+            std::array<std::int32_t, 4> position{};
+            if (std::fread(&key, sizeof(key), 1, stream) != 1 ||
+                std::fread(position.data(), sizeof(position[0]), position.size(), stream) != position.size()) break;
+            if (position[2] > 0 && position[3] > 0 && position[2] <= 16384 && position[3] <= 16384)
+                positions[key] = position;
+        }
+    }
+    std::fclose(stream);
+}
+
+static void PrepareMovablePopup(WindowInstance& window)
+{
+    if (window.id == WindowId_BigMap) {
+        // The map owns title dragging and map panning; share only placement persistence.
+        WindowRuntime_UsePopupPosition(window);
+        return;
+    }
+    if (!IsMovablePopup(window)) return;
+    window.state &= ~std::uint32_t{3};
+    if (window.secondaryCount == 0) {
+        window.secondaryCount = 1;
+        window.dragRects40[0] = {8, 0, std::max(0, window.width - 54), 16};
+    }
+    if (!window.popupPositionBound) WindowRuntime_UsePopupPosition(window);
+    WindowRuntime_ClampPopupPosition(window);
+}
+
+static std::int32_t WindowRuntime_HitTestRect(
+    session::ClientSession& session,
+    std::int32_t left, std::int32_t top, std::int32_t width, std::int32_t height);
+
+static bool HeaderControlOwnsMouse(WindowInstance& window)
+{
+    for (const auto& [order, owned] : window.sortedMap) {
+        const auto* element = owned.get();
+        if (!element || element->visible != 1 || !element->hitable || element->parentId
+            || element->width <= 0 || element->height <= 0
+            || element->width > 96 || element->height > 40) continue;
+        const bool actionable = (element->mouseCallback && element->mouseCallback != &WindowElement_NoOp)
+            || element->refClick >= 0 || element->refPress >= 0 || element->refEvent >= 0
+            || element->type == WindowElementType_Input;
+        if (actionable && WindowRuntime_HitTestRect(*window.ownerSession,
+            window.x + element->x, window.y + element->y, element->width, element->height)) return true;
+    }
+    return false;
+}
+
 static bool WindowRectsOverlap(const WindowDragRect& first, const WindowDragRect& second)
 {
     return first.width > 0 && first.height > 0 && second.width > 0 && second.height > 0
@@ -207,9 +305,7 @@ static void WindowItemDrag_Handle(session::ClientSession& session, std::int32_t 
 static void WindowInput_FormatSkillSlotCount(session::ClientSession& session, std::wstring& destination); // 前10项技能索引的S16槽数，直接宽格式化。
 
 // 原函数：0x00472F00。
-static std::int32_t WindowRuntime_HitTestRect(
-    session::ClientSession& session,
-    std::int32_t left, std::int32_t top, std::int32_t width, std::int32_t height);
+
 
 // 原函数：0x00473560。
 static int WindowRuntime_DispatchElementMouseAt(WindowInstance& target, ElementId elementId, int ox, int oy, const UIClipRect* clip); // 共用原生事件分发，父容器只提供坐标与裁剪。
@@ -2951,6 +3047,11 @@ static void WindowRuntime_CaptureSettings(session::ClientSession& session)
 // 原函数：0x004C9130。
 std::int32_t WindowRuntime_SaveSettings(session::ClientSession& session)
 {
+    for (auto* window : WindowRuntime_Windows(session))
+        if (window) WindowRuntime_RememberPopupPosition(*window);
+    for (const auto& extension : session.UiFrame().extension.windows)
+        if (extension) WindowRuntime_RememberPopupPosition(extension->window);
+    SavePopupPositions(session);
     auto& savedData = session.UiFrame().native.savedData;
     const auto& path = session.UiFrame().native.savedSettingsPath;
     if (path.empty()) return 1;
@@ -3099,6 +3200,7 @@ static void WindowRuntime_ResetShortcutFlag(session::ClientSession& session)
 // 原函数：0x00475C10。
 static void WindowRuntime_RestorePositions(session::ClientSession& session)
 {
+    session.UiFrame().native.popupPositions.clear();
     for (std::size_t index = 0; index < kWindowCount; ++index) {
         WindowState& state = WindowRuntime_States(session)[index];
         WindowInstance* window = state.window;
@@ -3594,6 +3696,7 @@ void WindowRuntime_Initialize(session::ClientSession& session)
 {
     WindowChat_ResetState(session);
     static_cast<void>(WindowRuntime_LoadSettings(session));
+    LoadPopupPositions(session);
     WindowRuntime_ClearSavedWindowMarkers(session);
     static_cast<void>(world::detail::LoadProfileCategoryFile_534910(session));
 }
@@ -3628,7 +3731,8 @@ static void WindowRuntime_InitializeLogin(session::ClientSession& session)
             accountKey, request.selectedLoginServerGroup, request.selectedServerIndex,
             character.registNumber, platform::gWindowWidth, platform::gWindowHeight);
     static_cast<void>(WindowRuntime_LoadSettings(session));
-    WindowRuntime_ResetAlbumState(session);
+    LoadPopupPositions(session);
+    static_cast<void>(WindowRuntime_ResetAlbumState(session));
     WindowMessageBoard_ResetRecords(session);
     WindowChat_ResetScrollRequests(session);
     WindowMail_ResetComposeState(session);
@@ -4107,6 +4211,7 @@ std::int32_t WindowDrag_ResetMouse(session::ClientSession& session)
 // 原函数：0x00472D20。
 static std::int32_t WindowDrag_Update(WindowInstance& callbackWindow)
 {
+    callbackWindow.windowMoveConsumesMouse = false;
     if (!platform::IsSessionInputTarget(*callbackWindow.ownerSession)) return 0;
     auto& uiFrame = callbackWindow.ownerSession->UiFrame();
     auto& session = *callbackWindow.ownerSession;
@@ -4134,6 +4239,8 @@ static std::int32_t WindowDrag_Update(WindowInstance& callbackWindow)
                     window->state = state & ~std::uint32_t{0x800};
                 }
                 result = 2;
+                callbackWindow.windowMoveConsumesMouse = true;
+                if (callbackWindow.popupPositionBound) WindowRuntime_RememberPopupPosition(callbackWindow);
                 window = &callbackWindow;
             } else if ((static_cast<std::uint8_t>(platform::ReadSessionMouseEdgeButtons(*callbackWindow.ownerSession)) & platform::LegacyMouseEdge_LDown) != 0) {
                 std::int32_t count = window->secondaryCount;
@@ -4149,12 +4256,14 @@ static std::int32_t WindowDrag_Update(WindowInstance& callbackWindow)
                     const bool focusAvailable = uiFrame.windowHasFocus == 0;
                     const std::int32_t width = rect.width;
                     if (focusAvailable) {
-                        if (WindowRuntime_HitTestRect(*callbackWindow.ownerSession, left, top, width, height) != 0) {
+                        if (WindowRuntime_HitTestRect(*callbackWindow.ownerSession, left, top, width, height) != 0
+                            && !HeaderControlOwnsMouse(callbackWindow)) {
                             const std::int32_t mouseX = static_cast<std::int32_t>(callbackWindow.ownerSession->UiFrame().mouse.state->mouseX);
                             callbackWindow.dragMouseX1C = mouseX;
                             const std::int32_t mouseY = static_cast<std::int32_t>(callbackWindow.ownerSession->UiFrame().mouse.state->mouseY);
                             callbackWindow.dragMouseY20 = mouseY;
                             callbackWindow.state |= 0x800u;
+                            callbackWindow.windowMoveConsumesMouse = true;
                             result |= 2;
                         }
                         window = &callbackWindow;
@@ -4297,6 +4406,7 @@ static int WindowRuntime_DispatchElementMouseAt(WindowInstance& target, const El
     auto& session = *target.ownerSession;
     auto& pointer = session.UiFrame().native.pointer;
     if (WindowRuntime_PointerDragBlocksMouse(target)) return 0;
+    if (target.windowMoveConsumesMouse) return 0;
     WindowInstance* const window = &target;
     WindowElementCursor lease(target);
     WindowElement* const element = window->FindElementById(elementId);
@@ -4992,6 +5102,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
                 continue;
             }
             WindowPagePresentation pagePresentation(*window);
+            if (!extension) PrepareMovablePopup(*window);
             pointer.currentWindow = window;
             pointer.currentWindowState = extension ? &extension->state : &states[window->id];
             pointer.currentWindowId = window->id;
@@ -5028,6 +5139,7 @@ std::int32_t WindowRuntime_Update(session::ClientSession& session)
                 if (window->binding && !(window->state & 0x8000u)) window->binding->update();
                 // WEO01：update维护排序缓存，分页的前景顺序由创建时的seqNo表达。
                 WindowRuntime_UpdateElementOrder(*window);
+                PrepareMovablePopup(*window);
                 WindowElementCursor cursor(*window);
                 while (auto* element = cursor.next()) {
                     if (element->parentId) continue;
@@ -5392,6 +5504,7 @@ WindowInstance* WindowRuntime_Open(session::ClientSession& session, const std::i
     // 初始化会发布实际尺寸；仅符合原型中心规则的窗口按最终几何居中。
     static_cast<void>(CenterPopupWindowPosition(id,
         window->width, window->height, window->x, window->y));
+    PrepareMovablePopup(*window);
     WindowRuntime_UpdateElementOrder(*window);
     pointer.currentWindow = previous;
     WindowRuntime_QueueWindowOpen(*window);
@@ -5410,7 +5523,8 @@ cg::yobi::YobiAction* WindowRuntime_CreateAnimation(
     const WindowPrototype* const prototype = &WindowRuntime_Prototype(session, id);
     const std::int32_t width = prototype->width;
     const std::int32_t height = prototype->height;
-    if (id == 10 || id == 11 || id == 12 || id == 14 || id == 27) {
+    if ((id == 10 || id == 11 || id == 12 || id == 14 || id == 27)
+        && !WindowRuntime_HasPopupPosition(session, id)) {
         const std::int32_t offsetX = platform::RandomRange_46FAF0(-15, 15);
         states[id].x += offsetX;
         const std::int32_t offsetY = platform::RandomRange_46FAF0(-15, 15);
@@ -5443,6 +5557,8 @@ cg::yobi::YobiAction* WindowRuntime_CreateAnimation(
     // 展开矩形计入实际分页区；位置由Sub_475950与创建入口共用的规则确定。
     const std::int32_t openingHeight = height
         + ((id == WindowId_Inventory || id == WindowId_BattleItems || id == WindowId_Craft) ? 30 : 0);
+    if (WindowRuntime_HasPopupPosition(session, id))
+        WindowRuntime_ResolvePopupPosition(session, id, 0, width, openingHeight, x, y);
     return cg::yobi::CreateWindowOpeningAnimation_475950(session, x, y, width, openingHeight, id, flags, mode, completionSlot);
 }
 
@@ -5516,6 +5632,8 @@ void WindowRuntime_Free(WindowInstance* const window)
     auto& session = *window->ownerSession;
     auto& pointer = session.UiFrame().native.pointer;
     using namespace detail;
+    WindowRuntime_RememberPopupPosition(*window);
+    if (window->popupPositionBound) SavePopupPositions(session);
     window->state |= 0x8000u;
     NativeWindowClosed(*window);
     window->release(*window);
