@@ -26,6 +26,7 @@
 #include "cg/render/Palette.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/network/NetworkRuntime.hpp"
+#include "cg/platform/CommandOptions.hpp"
 #include "cg/platform/KeyState.hpp"
 #include "cg/platform/LegacyMouse.hpp"
 #include "cg/platform/MainLoop.hpp"
@@ -1774,6 +1775,7 @@ void ProcessScene_460FF0(network::CgConnection& connection)
         for (std::uint32_t slot = 0; slot < login::CharacterRecordCount; ++slot) {
             login::CharacterRecord& record =
                 connection.LoginRequests().characters[static_cast<std::size_t>(slot)];
+            const bool autoLoginWasPending = connection.LoginRequests().autoLoginPending;
             const std::int32_t action =
                 ProcessCharacterSlot_461B30(connection, slot, interactive);
 #ifndef _DEBUG
@@ -1795,7 +1797,9 @@ void ProcessScene_460FF0(network::CgConnection& connection)
                     connection.LoginRequests().selectedServerIndex;
                 const wchar_t* const serverAddress = login::gLoginServerRecords_D69798[
                     static_cast<std::size_t>(selectedServerIndex)].address.data();
-                if (std::wstring_view(serverAddress) == L"taomoli") {
+                const bool acceptedByAutoLogin = autoLoginWasPending &&
+                    !connection.LoginRequests().autoLoginPending && platform::AutoLoginAcceptsUsageNotice();
+                if (std::wstring_view(serverAddress) == L"taomoli" || acceptedByAutoLogin) {
                     EnterSelectedCharacter(connection);
                 } else {
                     connection.Owner().WorldScene().sceneState = kUsageNoticeState;

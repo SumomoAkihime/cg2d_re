@@ -143,6 +143,13 @@ static bool NextAutoLoginArgument(
     return false;
 }
 
+static bool gAcceptUsageNoticeForAutoLogin = false;
+
+bool AutoLoginAcceptsUsageNotice() noexcept
+{
+    return gAcceptUsageNoticeForAutoLogin;
+}
+
 bool ConsumeClientAutomationPipeName(std::wstring& name)
 {
     constexpr std::wstring_view prefix = L"--mcp-pipe=";
@@ -174,6 +181,10 @@ bool ConsumeClientAutomationPipeName(std::wstring& name)
         auto option = commandLine.substr(begin, cursor - begin);
         if (option.size() >= 2 && option.front() == L'"' && option.back() == L'"') {
             option = option.substr(1, option.size() - 2);
+        }
+        if (option == L"--accept-usage-notice") {
+            gAcceptUsageNoticeForAutoLogin = true;
+            continue;
         }
         if (option == L"--mcp-pipe") return false;
         if (!option.starts_with(prefix)) continue;
