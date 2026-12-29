@@ -1525,21 +1525,6 @@ void DrawStatusFrame(const ControlBounds& bounds, std::uint8_t layer,
     Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, static_cast<std::uint8_t>(layer + 2));
 }
 
-const Unit* PointerActionRecipient(session::ClientSession& session, const Snapshot& state,
-    const Unit* actor, const std::optional<ActionChoice>& choice, int x, int y, int fallbackCell)
-{
-    const auto selection = actor && choice ? std::optional{ReadSelection(state, *actor, *choice)} : std::nullopt;
-    std::bitset<kBattleSlots> candidates;
-    for (const auto& unit : state.units) {
-        if (unit.id < 0 || unit.id >= kBattleSlots || !EligibleRecipient(unit, selection && selection->revive)) continue;
-        if (selection && (selection->aim == Aim::Enemy || selection->aim == Aim::Ally)
-            && (((unit.enemy != actor->enemy) != (selection->aim == Aim::Enemy))
-                || !SelectableSkillRecipient(selection->command, *actor, unit))) continue;
-        candidates.set(unit.id);
-    }
-    return BattleUnitAtPoint(session, state, x, y, candidates, fallbackCell);
-}
-
 void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
     auto* controls = session.Tactical().controls.get();
@@ -3718,19 +3703,9 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         }
     }
     const bool gamepadAim = ValidCell(controls.gamepadAimCell) && !OtherPanelInFront(session, false);
-    const Unit* pointerTarget = nullptr;
-    if (!gamepadAim && !cardTarget && mouse && !pointerWasCaptured && choice.kind != Kind::Move
-        && selection.aim != Aim::Ground) {
-        const int x = mouse->mouseX.Peek();
-        const int y = mouse->mouseY.Peek();
-        if (platform::IsSessionInputTarget(session) && platform::IsClientWindowForeground()
-            && platform::IsPointerInGameClient() && !ControlsCover(session, x, y)) {
-            pointerTarget = PointerActionRecipient(session, state, unit, controls.selection, x, y, hoverCell);
-        }
-    }
     const int target = UpdateHighlight(controls.highlight, state, *unit, choice,
-        gamepadAim ? controls.gamepadAimCell : cardTarget ? cardTarget->cell : pointerTarget ? pointerTarget->cell : hoverCell,
-        gamepadAim ? controls.gamepadAimUnit : cardTarget ? cardTarget->id : pointerTarget ? pointerTarget->id : -1);
+        gamepadAim ? controls.gamepadAimCell : cardTarget ? cardTarget->cell : hoverCell,
+        gamepadAim ? controls.gamepadAimUnit : cardTarget ? cardTarget->id : -1);
     controls.gamepadAimValid = gamepadAim && target >= 0;
     if ((edges & platform::LegacyMouseEdge_LDown) != 0) {
         if (target >= 0) {
