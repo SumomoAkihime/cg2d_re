@@ -60,44 +60,6 @@ std::filesystem::path TacticsFolder(session::ClientSession& session)
     return PreferencePath(session, L"");
 }
 
-// Only the tactics editor opts into this placement file. Existing native
-// windows retain the upstream layout and WinSaveDate behavior.
-void ClampTacticsWindow(ui::WindowInstance& window)
-{
-    const int width = platform::gWindowWidth, height = platform::gWindowHeight;
-    if (width <= 0 || height <= 0) return;
-    const int maximumX = window.width <= width ? width - window.width : std::min(0, width - window.width + 27);
-    window.x = std::clamp(window.x, std::min(0, width - window.width), maximumX);
-    window.y = std::clamp(window.y, 0, std::max(0, height - std::min(window.height, 35)));
-    if (window.height <= height) window.y = std::min(window.y, height - window.height);
-}
-
-std::filesystem::path TacticsPositionFile(ui::WindowInstance& window)
-{
-    if (!window.ownerSession) return {};
-    return PreferencePath(*window.ownerSession, window.id == ui::WindowId_FieldTactics
-        ? L"BattleTacticsFieldPosition.txt" : L"BattleTacticsPosition.txt");
-}
-
-void RestoreTacticsWindow(ui::WindowInstance& window)
-{
-    const auto path = TacticsPositionFile(window);
-    if (!path.empty()) {
-        std::ifstream input(path);
-        int x = 0, y = 0;
-        if (input >> x >> y) { window.x = x; window.y = y; }
-    }
-    ClampTacticsWindow(window);
-}
-
-void RememberTacticsWindow(ui::WindowInstance& window)
-{
-    ClampTacticsWindow(window);
-    WritePreference(TacticsPositionFile(window), [&](std::ostream& out) {
-        out << window.x << ' ' << window.y << '\n';
-    });
-}
-
 std::map<std::filesystem::path, Snapshot> fieldTacticsRosters;
 
 bool LoadTeamTactics(MercenaryAutoState& data, session::ClientSession& session)
