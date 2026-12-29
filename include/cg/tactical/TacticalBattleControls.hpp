@@ -178,6 +178,7 @@ bool ControlsObscure(session::ClientSession& session, int left, int top, int rig
 bool ControlsCover(session::ClientSession& session, int x, int y);
 bool ControlsBlockWheel(session::ClientSession& session, int x, int y);
 ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit);
+ControlBounds BattleUnitSpriteBounds(session::ClientSession& session, const Unit& unit);
 const Unit* BattleUnitAtPoint(session::ClientSession& session, const Snapshot& state, int x, int y,
     const std::bitset<kBattleSlots>& candidates, int fallbackCell);
 const Highlight& CurrentHighlight(session::ClientSession& session);

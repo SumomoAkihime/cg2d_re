@@ -1045,6 +1045,10 @@ Node Unit(const tactical::Unit& unit)
     result["facing"] = Integer(unit.facing);
     result["enemy"] = Boolean(unit.enemy);
     result["mercenary"] = Boolean(unit.mercenary);
+    if (unit.mercenarySlot > 0) {
+        result["mercenary_slot"] = Integer(unit.mercenarySlot);
+        result["mercenary_job_family"] = Integer(unit.mercenaryJob);
+    }
     result["name"] = Wide(unit.name);
     result["graphic"] = Integer(unit.graphic);
     result["hp"] = Integer(unit.hp);
@@ -1949,8 +1953,34 @@ Node Ui(session::ClientSession& session)
         tacticalUi["zoom_locked"] = Boolean(view.lockedZoom.has_value());
         tacticalUi["targeting"] = Boolean(view.targeting);
         tacticalUi["party_top"] = Integer(tactical::TacticalPartyTop());
+        const auto screenRect = [](const tactical::ControlBounds& box) {
+            auto value = Object();
+            value["x"] = Integer(box.left);
+            value["y"] = Integer(box.top);
+            value["width"] = Integer(box.right - box.left);
+            value["height"] = Integer(box.bottom - box.top);
+            return value;
+        };
+        auto sprites = Array();
+        for (const auto& unit : view.visual.units) {
+            const auto bounds = tactical::BattleUnitSpriteBounds(session, unit);
+            if (bounds.right <= bounds.left || bounds.bottom <= bounds.top) continue;
+            auto sprite = screenRect(bounds);
+            sprite["id"] = Integer(unit.id);
+            sprite["enemy"] = Boolean(unit.enemy);
+            sprites.push_back(sprite);
+        }
+        tacticalUi["unit_sprites"] = sprites;
+        tacticalUi["status_card"] = Null();
         if (battle.controls) {
             const auto& controls = *battle.controls;
+            if (controls.statusPlacement.right > controls.statusPlacement.left &&
+                controls.statusPlacement.bottom > controls.statusPlacement.top) {
+                auto card = screenRect(controls.statusPlacement);
+                card["unit"] = Integer(controls.statusUnit);
+                card["subject"] = screenRect(controls.statusSubject);
+                tacticalUi["status_card"] = card;
+            }
             auto menus = Object();
             menus["ready"] = Boolean(tactical::CommandFrameReady(session));
             menus["commands"] = Boolean(controls.commands);

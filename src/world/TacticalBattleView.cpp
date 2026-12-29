@@ -7873,6 +7873,13 @@ const Unit* BattleUnitAtPoint(session::ClientSession& session, const Snapshot& s
     return nullptr;
 }
 
+ControlBounds BattleUnitSpriteBounds(session::ClientSession& session, const Unit& unit)
+{
+    const auto& view = session.Tactical().view;
+    if (!view || !BoardCell(unit.cell) || unit.escaped) return {};
+    return ActorSpriteScreenBounds(*view, BattleViewport(), PoseActor(*view, unit, view->tick));
+}
+
 ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit)
 {
     const auto& view = session.Tactical().view;
@@ -7884,15 +7891,13 @@ ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit
         if ((frame.active || frame.coverage > 0.0f) && SameStoneActor(frame, unit)) HoldStonePose(actor, frame);
     }
     const auto foot = ScreenPoint(*view, board, actor.point);
-    const float zoom = view->zoom * actor.scale;
     const float halfWidth = std::max(23.0f, kHalfTileWidth * unit.size * view->zoom);
     const float halfHeight = std::max(17.0f, kHalfTileHeight * unit.size * view->zoom);
     float l = foot.x - halfWidth, r = foot.x + halfWidth, t = foot.y - halfHeight, b = foot.y + halfHeight;
-    if (const auto sprite = ResolvePoseSprite(unit.graphic, actor.direction, actor.pose, actor.elapsed,
-        actor.loop, actor.windup, 0xffffffffu, false)) {
-        const auto origin = foot + sprite->offset * zoom;
-        l = std::min(l, origin.x); r = std::max(r, origin.x + sprite->width * zoom);
-        t = std::min(t, origin.y); b = std::max(b, origin.y + sprite->height * zoom);
+    const auto sprite = ActorSpriteScreenBounds(*view, board, actor);
+    if (sprite.left < sprite.right && sprite.top < sprite.bottom) {
+        l = std::min(l, static_cast<float>(sprite.left)); r = std::max(r, static_cast<float>(sprite.right));
+        t = std::min(t, static_cast<float>(sprite.top)); b = std::max(b, static_cast<float>(sprite.bottom));
     }
     if (unit.hp > 0) {
         const auto name = MeasureBattleName(unit);
