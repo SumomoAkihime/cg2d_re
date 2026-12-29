@@ -15,6 +15,7 @@
 #include "../world/PlayerState.hpp"
 #include "TacticalBattleWindows.hpp"
 #include "TacticalMenuInput.hpp"
+#include "ArcaneButtonSkin.hpp"
 #include "cg/tactical/TacticalSkillMenu.hpp"
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/platform/LegacyMouse.hpp"
@@ -1522,6 +1523,21 @@ void DrawStatusFrame(const ControlBounds& bounds, std::uint8_t layer,
     Box(bounds.left, bounds.top, width, height, 0xFF936B3Au, layer);
     Box(bounds.left+1, bounds.top+1, width-2, height-2, 0xFFF9E7C2u, static_cast<std::uint8_t>(layer + 1));
     Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, static_cast<std::uint8_t>(layer + 2));
+}
+
+const Unit* PointerActionRecipient(session::ClientSession& session, const Snapshot& state,
+    const Unit* actor, const std::optional<ActionChoice>& choice, int x, int y, int fallbackCell)
+{
+    const auto selection = actor && choice ? std::optional{ReadSelection(state, *actor, *choice)} : std::nullopt;
+    std::bitset<kBattleSlots> candidates;
+    for (const auto& unit : state.units) {
+        if (unit.id < 0 || unit.id >= kBattleSlots || !EligibleRecipient(unit, selection && selection->revive)) continue;
+        if (selection && (selection->aim == Aim::Enemy || selection->aim == Aim::Ally)
+            && (((unit.enemy != actor->enemy) != (selection->aim == Aim::Enemy))
+                || !SelectableSkillRecipient(selection->command, *actor, unit))) continue;
+        candidates.set(unit.id);
+    }
+    return BattleUnitAtPoint(session, state, x, y, candidates, fallbackCell);
 }
 
 void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
@@ -3709,7 +3725,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         const int y = mouse->mouseY.Peek();
         if (platform::IsSessionInputTarget(session) && platform::IsClientWindowForeground()
             && platform::IsPointerInGameClient() && !ControlsCover(session, x, y)) {
-            pointerTarget = PointerBattleRecipient(session, state, unit, controls.selection, x, y, hoverCell);
+            pointerTarget = PointerActionRecipient(session, state, unit, controls.selection, x, y, hoverCell);
         }
     }
     const int target = UpdateHighlight(controls.highlight, state, *unit, choice,
