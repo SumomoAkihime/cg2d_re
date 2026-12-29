@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <ctime>
 #include <memory>
+#include <map>
 #include <string>
 #include <type_traits>
 #include <vector>
@@ -1426,6 +1427,8 @@ struct NativeWindowRuntimeState {
     detail::WindowPagePresentation* pagePresentation = nullptr; // 仅借用所属会话当前窗口调度栈记录。
     detail::WindowPrototype dialogPrototype {}; // 原36/37共用的可变原型，只在首次借用时从宿主布局基线初始化。
     bool dialogPrototypeInitialized = false;
+    // Per-character popup positions; the original WinSaveDate binary format stays unchanged.
+    std::map<std::uint64_t, std::array<std::int32_t, 4>> popupPositions;
     WindowLayoutSettings settings {};
     SettingsPanelRuntimeState settingsPanel {};
     BattleCommandWindowState battleCommand {};

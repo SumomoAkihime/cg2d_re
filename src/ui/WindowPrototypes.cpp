@@ -9,6 +9,7 @@
 #include "../world/BattleState.hpp"
 #include "WindowExtension.hpp"
 #include <algorithm>
+#include <filesystem>
 #include <array>
 #include <cstdlib>
 
@@ -19,6 +20,69 @@ std::int32_t ReleaseFieldTactics(ui::WindowInstance&, std::int32_t);
 }
 
 namespace cg::ui {
+
+namespace {
+std::uint64_t PopupPositionKey(const std::int32_t id, const std::uint32_t variant)
+{
+    const int normalizedId = id == WindowId_Dialog ? WindowId_DialogCreate : id;
+    return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(normalizedId)) << 32) | variant;
+}
+
+void ClampPopupCoordinates(const std::int32_t width, const std::int32_t height,
+    std::int32_t& x, std::int32_t& y)
+{
+    const int canvasWidth = platform::gWindowWidth, canvasHeight = platform::gWindowHeight;
+    if (canvasWidth <= 0 || canvasHeight <= 0) return;
+    // Preserve the whole popup when it fits; otherwise keep its title and close button reachable.
+    const int maximumX = width <= canvasWidth ? canvasWidth - width : std::min(0, canvasWidth - width + 27);
+    x = std::clamp(x, std::min(0, canvasWidth - width), maximumX);
+    y = std::clamp(y, 0, std::max(0, canvasHeight - std::min(height, 35)));
+    if (height <= canvasHeight) y = std::min(y, canvasHeight - height);
+}
+}
+
+bool WindowRuntime_HasPopupPosition(session::ClientSession& session, const std::int32_t id,
+    const std::uint32_t variant)
+{
+    return session.UiFrame().native.popupPositions.contains(PopupPositionKey(id, variant));
+}
+
+bool WindowRuntime_ResolvePopupPosition(session::ClientSession& session, const std::int32_t id,
+    const std::uint32_t variant, const std::int32_t width, const std::int32_t height,
+    std::int32_t& x, std::int32_t& y)
+{
+    const auto& positions = session.UiFrame().native.popupPositions;
+    const auto found = positions.find(PopupPositionKey(id, variant));
+    if (found != positions.end()) { x = found->second[0]; y = found->second[1]; }
+    ClampPopupCoordinates(width, height, x, y);
+    return found != positions.end();
+}
+
+void WindowRuntime_ClampPopupPosition(WindowInstance& window)
+{
+    ClampPopupCoordinates(window.width, window.height, window.x, window.y);
+}
+
+void WindowRuntime_RememberPopupPosition(WindowInstance& window)
+{
+    if (!window.popupPositionBound || !window.ownerSession) return;
+    WindowRuntime_ClampPopupPosition(window);
+    window.ownerSession->UiFrame().native.popupPositions[PopupPositionKey(window.id, window.popupPositionVariant)] =
+        {window.x, window.y, window.width, window.height};
+}
+
+bool WindowRuntime_UsePopupPosition(WindowInstance& window, const std::uint32_t variant)
+{
+    if (window.popupPositionBound && window.popupPositionVariant == variant) {
+        WindowRuntime_ClampPopupPosition(window);
+        return WindowRuntime_HasPopupPosition(*window.ownerSession, window.id, variant);
+    }
+    WindowRuntime_RememberPopupPosition(window);
+    window.popupPositionVariant = variant;
+    window.popupPositionBound = true;
+    return WindowRuntime_ResolvePopupPosition(*window.ownerSession, window.id, variant,
+        window.width, window.height, window.x, window.y);
+}
 
 // R02：原640×480窗口矩形；在任何原型坐标被适配前一次性取样。
 struct WindowLayoutBounds {
@@ -163,6 +227,19 @@ void RelayoutAfterResolutionChange(session::ClientSession& session,
 
     auto& native = session.UiFrame().native;
     auto& states = native.states;
+
+    // 保留切换前的角色布局，后续保存归入新尺寸目录。
+    if (!native.savedSettingsPath.empty()) {
+        detail::WindowRuntime_SaveSettings(session);
+        const std::filesystem::path previous(native.savedSettingsPath);
+        native.savedSettingsPath = (previous.parent_path().parent_path() /
+            (std::to_wstring(newWidth) + L"x" + std::to_wstring(newHeight)) / previous.filename()).wstring();
+    }
+
+    for (auto& [key, position] : native.popupPositions) {
+        ReflowPosition(position[0], position[1], position[2], position[3],
+            oldWidth, oldHeight, newWidth, newHeight);
+    }
 
     const auto& original = GetOriginalWindowBounds();
     for (std::size_t id = 0; id < detail::kWindowCount; ++id) {
