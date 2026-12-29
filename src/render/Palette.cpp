@@ -290,6 +290,17 @@ int ReadPalette(std::int32_t index, PaletteEntry* output)
     return 1;
 }
 
+static std::int32_t PresentationPaletteIndex(session::ClientSession& session) noexcept
+{
+    constexpr std::int32_t deathTrapFloor = 52046;
+    constexpr std::int32_t blackPalette = 19;
+    constexpr std::int32_t underworldPalette = 4;
+    const auto& scene = session.WorldScene();
+    if (scene.map.floor == deathTrapFloor && scene.paletteIndex == blackPalette && session.Tactical().Active())
+        return underworldPalette;
+    return scene.paletteIndex;
+}
+
 // PCR01：原450B70完整16条；S16门槛/39上界，steps先局部判非正再发布，原返回保持。
 std::int32_t SelectSessionPalette(
     session::ClientSession& session, std::int32_t index, std::int32_t steps) noexcept
@@ -305,7 +316,7 @@ std::int32_t SelectSessionPalette(
         scene.paletteTransitionSteps = 1;
     }
     if (cg::session::GetClientHost().CurrentSession() == &session) {
-        gActivePalette = scene.paletteIndex;
+        gActivePalette = PresentationPaletteIndex(session);
         gPaletteTransitionSteps = scene.paletteTransitionSteps;
     }
     return steps;
@@ -326,10 +337,11 @@ bool PrepareSessionPalette(session::ClientSession& session)
     if (cg::session::GetClientHost().CurrentSession() != &session) {
         return false;
     }
-    if (!gPalettePresentationInvalid) {
+    const auto palette = PresentationPaletteIndex(session);
+    if (!gPalettePresentationInvalid && gActivePalette == palette) {
         return true;
     }
-    gActivePalette = session.WorldScene().paletteIndex;
+    gActivePalette = palette;
     gPaletteTransitionSteps = session.WorldScene().paletteTransitionSteps;
     UpdatePalette_450BB0(true);
     if (gLoadedPalette != gActivePalette || gPaletteTransitionActive != 0) {

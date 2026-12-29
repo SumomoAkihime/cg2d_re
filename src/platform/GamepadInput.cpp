@@ -603,12 +603,13 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const bool windowFocus = ui::HasGamepadWindowFocus(*target);
     const bool panelConfirm = pressed(GamepadButton::South) && !cancel && !menu;
     const bool mercenaryFilter = pressed(GamepadButton::North);
+    const bool mercenaryRecallAll = pressed(GamepadButton::West);
     const int mercenaryPage = static_cast<int>(pressed(GamepadButton::RightShoulder))
         - static_cast<int>(pressed(GamepadButton::LeftShoulder));
     if (map && npc && windowFocus && !textEntry && !pointerHeld &&
-        (step.x || step.y || panelConfirm || cancel || mercenaryFilter || mercenaryPage) &&
+        (step.x || step.y || panelConfirm || cancel || mercenaryFilter || mercenaryPage || mercenaryRecallAll) &&
         ui::NavigateGamepadMercenaryPanel(*target, step.x, step.y, mercenaryPage,
-            mercenaryFilter, panelConfirm, cancel)) {
+            mercenaryFilter, panelConfirm, cancel, mercenaryRecallAll)) {
         ReleaseControls();
         gPad.confirmConsumed = south;
         gPad.cancelConsumed = cancel;

@@ -3909,7 +3909,7 @@ void UpdateProtocol(session::ClientSession& session)
             connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = version;
     }
-    // 地图 NPC 选择与佣兵名录分别探测，战棋规则版本维持原有协商。
+    // 地图 NPC 选择和佣兵窗口独立探测，战棋规则版本维持原有协商。
     if (!state.npcDialogueProbeSent) {
         if (SendCommand(connection, "TcCap 53 \n") != network::SendResult::Queued
             || SendCommand(connection, "TcCap 55 \n") != network::SendResult::Queued
@@ -3919,6 +3919,7 @@ void UpdateProtocol(session::ClientSession& session)
             || SendCommand(connection, "TcCap 59 \n") != network::SendResult::Queued
             || SendCommand(connection, "TcCap 60 \n") != network::SendResult::Queued
             || SendCommand(connection, "TcCap 54 \n") != network::SendResult::Queued
+            || SendCommand(connection, "TcCap merc-native-panel \n") != network::SendResult::Queued
             || connection.Id() != id || state.bindingEpoch != binding) return;
         state.npcDialogueProbeSent = true;
     }

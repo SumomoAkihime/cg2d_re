@@ -1,6 +1,7 @@
 // UTF-8；行动者旁的浮动指令窗与大技能窗，绘制和热区共用当前布局。
 #include "../WindowRuntimeInternal.hpp"
 #include "../WindowComponents.hpp"
+#include "../ArcaneButtonSkin.hpp"
 #include "../NativeMenuSkin.hpp"
 #include "../TacticalBattleWindows.hpp"
 #include "../TacticalMenuInput.hpp"
@@ -245,17 +246,35 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
     const auto& controls = *session.Tactical().controls;
     const auto layout = tactical::CurrentCommandMenuLayout(session);
     constexpr auto atlas = L"effects/arcane-ui/command-float.png";
-    constexpr render::PngRectangle panel{12, 0, 145, 208};
-    constexpr render::PngRectangle compactPanel{12, 0, 145, 104};
     constexpr render::PngRectangle panelBottom{12, 200, 145, 208};
     constexpr render::PngRectangle pointer{150, 165, 169, 189};
     constexpr render::PngRectangle highlight{150, 125, 267, 154};
+    constexpr std::array bakedDividers{39, 71, 103, 135, 167};
     const int panelX = window.x + (controls.commandsOnLeft ? 0 : layout.pointer);
     const int panelWidth = layout.width - layout.pointer;
     const bool compact = layout.rowCount == tactical::CommandMenuLayout::mercenaryRows;
     const int bodyHeight = compact ? layout.height - 8 : layout.height;
-    const bool textured = render::DrawPngImage(atlas, compact ? &compactPanel : &panel, panelX, window.y,
-        panelWidth, bodyHeight, 0xFFFFFFFFu, 221) >= 0;
+    const int sourceHeight = compact ? 104 : 208;
+    const auto drawSlice = [&](int sourceTop, int sourceBottom, int top, int bottom) {
+        const int first = top * bodyHeight / sourceHeight;
+        const int last = bottom * bodyHeight / sourceHeight;
+        if (last <= first) return true;
+        const render::PngRectangle slice{12, sourceTop, 145, sourceBottom};
+        return render::DrawPngImage(atlas, &slice, panelX, window.y + first,
+            panelWidth, last - first, 0xFFFFFFFFu, 221) >= 0;
+    };
+    // Keep the original frame and gradient. Replace the baked dividers with adjacent
+    // clean texture rows so the live layout draws each divider exactly once.
+    int top = 0;
+    bool textured = true;
+    for (const int baked : bakedDividers) {
+        if (baked >= sourceHeight) break;
+        const int end = std::min(baked + 2, sourceHeight);
+        textured = drawSlice(top, baked, top, baked) && drawSlice(baked - 1, baked, baked, end);
+        if (!textured) break;
+        top = end;
+    }
+    if (textured) textured = drawSlice(top, sourceHeight, top, sourceHeight);
     if (textured) {
         if (compact) render::DrawPngImage(atlas, &panelBottom, panelX, window.y + bodyHeight,
             panelWidth, 8, 0xFFFFFFFFu, 221);
@@ -276,6 +295,8 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         const bool focused = controls.commandFocus == i;
         const int x = window.x + row->x, y = window.y + row->y;
         const int center = y + layout.rowHeight / 2 + int(pressed);
+        if (i > 0)
+            nativeMenuSkin::DrawDivider(x + 8, y - 1, row->width - 16);
         if (focused) {
             if (textured) {
                 render::DrawPngImage(atlas, &highlight, x, y + 2, row->width, layout.rowHeight - 3,
@@ -296,7 +317,10 @@ std::int32_t CommandDraw(WindowInstance& window, std::int32_t)
         // 数字跟随可见行，不与图标号或指令枚举绑定。完整佣兵的第七行保持原操作。
         const bool numbered = i < kCommandCount;
         const int labelX = x + row->width - (numbered ? 80 : 78) + int(pressed);
-        if (command.kind == tactical::Kind::Link || render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
+        if (command.kind == tactical::Kind::Link) {
+            arcaneButtonSkin::DrawTextButton(labelX - int(pressed), center - 10 - int(pressed), 64, 20,
+                command.label, false, focused, pressed, enabled);
+        } else if (render::DrawPngImage(defend ? L"effects/arcane-ui/command-defend.png" : atlas,
                 &source, labelX, center - 10, 64, 20,
                 0xFFFFFFFFu, 223) < 0) {
             CenterText(labelX, center - 10, 64, 20, command.label, 12, true, 3, enabled ? kTitleInk : kMutedInk);

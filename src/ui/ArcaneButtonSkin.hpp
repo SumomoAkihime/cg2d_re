@@ -60,12 +60,16 @@ inline void DrawButtonFace(int x, int y, int width, int height, int state, bool 
 
 // Row order in panel-button-labels.png. Each column uses the corresponding
 // BIN state's text palette. The large and small labels are drawn at 1:1.
-inline constexpr std::array<std::wstring_view, 31> PanelCaptions{
+inline constexpr std::array<std::wstring_view, 52> PanelCaptions{
     L"聊天", L"收起聊天", L"收起指令", L"展开指令", L"恢复视距",
     L"可用魔法", L"魔法图鉴", L"属性", L"状态", L"全部", L"已解锁", L"未解锁",
     L"地", L"水", L"火", L"风", L"时", L"空", L"幻", L"›",
     L"正在同步…", L"免费激活星盘", L"请重新与技师交谈",
     L"制作魔晶", L"晶孔维护", L"魔晶修复", L"制作", L"修复", L"升级", L"开孔", L"关闭",
+    L"战斗战术", L"自动已启用", L"自动已暂停",
+    L"整理", L"钱包", L"编队", L"连携", L"刷新", L"保存编队", L"保存中",
+    L"连携训练", L"返回编队", L"上阵", L"休息", L"已学满", L"职阶不足",
+    L"1人5宠", L"3人3宠", L"学习 2 人", L"学习 3 人", L"学习 4 人",
 };
 
 inline int CaptionWidth(std::wstring_view text, bool large)
