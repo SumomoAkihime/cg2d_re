@@ -84,6 +84,22 @@ const WindowElement* PageElement(const WindowInstance& window, const int directi
     }
 }
 
+std::optional<GamepadWindowPoint> MercenaryCareRowFocus(const WindowInstance& window,
+    int currentX, int currentY, int direction) noexcept
+{
+    if (!direction || detail::ReadMercenaryCareDialog(window) != detail::MercenaryCareDialog::menu)
+        return std::nullopt;
+    int row = direction > 0 ? -1 : 2;
+    for (int i = 0; i < 2; ++i) {
+        const auto r = detail::MercenaryCareChoice(window.width, i);
+        if (currentX >= window.x + r.x && currentX < window.x + r.x + r.width &&
+            currentY >= window.y + r.y && currentY < window.y + r.y + r.height) row = i;
+    }
+    const int next = std::clamp(row + (direction > 0 ? 1 : -1), 0, 1);
+    const auto r = detail::MercenaryCareChoice(window.width, next);
+    return GamepadWindowPoint{window.x + r.x + r.width / 2, window.y + r.y + r.height / 2};
+}
+
 } // namespace
 
 bool HasGamepadWindowFocus(session::ClientSession& session)
@@ -97,10 +113,11 @@ bool HasGamepadWindowFocus(session::ClientSession& session)
 }
 
 bool NavigateGamepadMercenaryPanel(session::ClientSession& session, int horizontal, int vertical,
-    int pageStep, bool filter, bool confirm, bool back)
+    int pageStep, bool filter, bool confirm, bool back, bool recallAll)
 {
     auto* window = FrontWindow(session);
-    return window && detail::RouteMercenaryDialogGamepad(*window, horizontal, vertical, pageStep, filter, confirm, back);
+    return window && detail::RouteMercenaryDialogGamepad(*window, horizontal, vertical,
+        pageStep, filter, confirm, back, recallAll);
 }
 
 std::optional<GamepadWindowPoint> FindGamepadWindowFocus(
@@ -121,6 +138,7 @@ std::optional<GamepadWindowPoint> FindGamepadWindowFocus(
         const auto* page = PageElement(*window, pageStep, currentX);
         return page && IsInteractive(*page) ? Center(*window, *page) : std::nullopt;
     }
+    if (const auto care = MercenaryCareRowFocus(*window, currentX, currentY, dy)) return care;
     if (!dx && !dy) return std::nullopt;
 
     std::optional<GamepadWindowPoint> best;

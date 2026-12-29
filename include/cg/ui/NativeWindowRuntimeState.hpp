@@ -1162,7 +1162,10 @@ struct MessageDialogWindowRuntimeState {
     std::array<detail::MessageDialogImageRecord, 10> images {}; // 原0xCC4B70。
     std::uint8_t imageCount = 0; // 原0xD67B30，按S8消费。
     detail::DialogReplyRuntimeSlots reply {};
-    std::array<detail::WindowDialogTextLine, 30> lines {}; // 原0xCB1398。
+    // MW2 keeps up to 36 one-use choices, a title and a separate metadata line.
+    std::array<detail::WindowDialogTextLine, 38> lines {}; // 原0xCB1398。
+    std::array<int, 5> mercenaryDraft {};
+    std::int32_t mercenaryPointerX = -1, mercenaryPointerY = -1;
     std::array<std::int16_t, 2> inputY {}; // 原0xD67B34。
     std::array<detail::HealingDialogRecord, 7> healing {}; // 原0xD672F0。
     std::int32_t health = 0; // 原0xD2DC00。
