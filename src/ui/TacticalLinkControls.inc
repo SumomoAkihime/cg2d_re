@@ -111,13 +111,16 @@ void UpdateLink(session::ClientSession& session, ControlsState& controls, const 
         if (const auto* member = FindUnit(state, members[i])) h.linkRanges[i] = link::Range(*member);
     if (controls.linkTarget >= 0) {
         if (const auto* target = FindUnit(state, controls.linkTarget)) LinkSplash(h, state, *target, controls.linkCell);
-        h.linkHint = L"请核对每位成员的 CP 和下次行动时点 · 右键返回";
+        h.linkHint = L"请核对每位成员的 CP 和下次行动时点";
         if (activate) ConfirmLink(session, controls, state);
         return;
     }
     const auto* focus = LinkUnitAt(state, cell, preferred);
+    const bool gamepad = controls.gamepadAimStarted && !controls.gamepadPointerMode;
     h.linkHint = !current.Valid() ? current.error : members.size() == 1
-        ? L"选同伴加入 · 黄圈为各自射程，金色为共同射程" : L"点敌人查看连携 · 再点同伴撤回 · Shift 点击调到前一位";
+        ? L"选同伴加入 · 黄圈为各自射程，金色为共同射程"
+        : gamepad ? L"选择敌人预览连携 · 选择已加入的同伴可以撤回"
+        : L"点敌人查看连携 · 再点同伴撤回 · Shift 点击调到前一位";
     if (!focus) return;
     h.hoverCell = cell;
     if (focus->enemy) {
@@ -127,8 +130,8 @@ void UpdateLink(session::ClientSession& session, ControlsState& controls, const 
         const int aim = link::AimCell(*actor, *focus, current.common, preferred >= 0 ? -1 : cell);
         if (!ValidCell(aim)) return;
         LinkSplash(h, state, *focus, aim);
-        h.linkHint = std::format(L"{} 人连携 · 主目标 {} · 波及 {} 名 · 点击查看费用",
-            members.size(), DisplayName(*focus), h.linkVictims.size() - 1);
+        h.linkHint = std::format(L"{} 人连携 · 主目标 {} · 波及 {} 名{}",
+            members.size(), DisplayName(*focus), h.linkVictims.size() - 1, gamepad ? L"" : L" · 点击查看费用");
         if (activate) {
             controls.linkTarget = focus->id;
             controls.linkCell = aim;
@@ -148,7 +151,7 @@ void UpdateLink(session::ClientSession& session, ControlsState& controls, const 
             h.linkHint += L" · 提前一位";
         } else {
             proposed.erase(selected);
-            h.linkHint += L" · 点击撤回";
+            h.linkHint += gamepad ? L" · 可以撤回" : L" · 点击撤回";
         }
     } else {
         if (members.size() >= 4) { h.linkHint = L"连携已满四位，请先撤回一位"; return; }
@@ -182,16 +185,19 @@ void DrawLinkConfirmation(ControlsState& controls, const Snapshot& state, int mo
     const int width = std::min(374, platform::gWindowWidth - 24);
     const int height = 118 + count * 24;
     const int x = (platform::gWindowWidth - width) / 2, y = std::max(4, (TacticalPartyTop() - height) / 2);
+    if (std::ranges::any_of(controls.linkMembers, [&](int id) { return !FindUnit(state, id); })) return;
     controls.linkPanel = {x, y, x + width, y + height};
-    // 模式 2 的文字在 216 层，盖过面板和按钮（211–214），仍位于原生窗口下方。
-    constexpr std::int8_t textMode = 2;
-    const auto label = [](int left, int top, int span, std::wstring_view line, int color = 0x8C) {
-        Label(left, top, span, line, static_cast<std::int8_t>(color), textMode);
+    render::ClearTextQueueTail_456D50(5);
+    const auto first = render::gGraphicQueue.count;
+    const auto label = [](int left, int top, int span, std::wstring_view text, int color = 0x8C) {
+        if (span <= 0 || text.empty()) return;
+        const std::array<std::int32_t, 4> clip{left, top, left + span, top + 16};
+        render::DrawText2_456670(static_cast<std::int16_t>(left), static_cast<std::int16_t>(top), 5, 12,
+            static_cast<std::int8_t>(color), text, 0, &clip);
     };
-    render::ClearTextQueueTail_456D50(textMode);
-    Box(x, y, width, height, 0xff80572cu, 211);
-    Box(x + 2, y + 2, width - 4, height - 4, 0xffffedc9u, 212);
-    Box(x + 5, y + 5, width - 10, 25, 0xff694d36u, 213);
+    Box(x, y, width, height, 0xff80572cu, 222);
+    Box(x + 2, y + 2, width - 4, height - 4, 0xffffedc9u, 223);
+    Box(x + 5, y + 5, width - 10, 25, 0xff694d36u, 224);
     label(x + 16, y + 10, width - 32, std::format(L"{} 人连携    主目标  {}", count, enemy->name), 0x80);
     label(x + 18, y + 36, 117, L"出手顺序");
     label(x + 138, y + 36, 60, L"消耗");
@@ -200,7 +206,7 @@ void DrawLinkConfirmation(ControlsState& controls, const Snapshot& state, int mo
     for (int i = 0; i < count; ++i) {
         const auto* member = members[i];
         const int top = y + 55 + i * 24;
-        if (i % 2 == 0) Box(x + 8, top - 3, width - 16, 22, 0xffefd6adu, 213);
+        if (i % 2 == 0) Box(x + 8, top - 3, width - 16, 22, 0xffefd6adu, 224);
         label(x + 18, top, 114, std::format(L"{}  {}", i + 1, PartyName(member->name, 88)));
         label(x + 138, top, 65, std::format(L"{} CP", link::Cost(i)));
         label(x + 206, top, 61, std::format(L"{}%", link::Scale(i)));
@@ -215,12 +221,13 @@ void DrawLinkConfirmation(ControlsState& controls, const Snapshot& state, int mo
     label(x + 16, y + height - 60, width - 32, PartyName(splash, width - 32));
     const auto button = [&](ControlBounds& bounds, int left, std::wstring_view title, std::uint32_t color) {
         bounds = {left, y + height - 35, left + 110, y + height - 9};
-        Box(left, bounds.top, 110, 26, bounds.Contains(mouseX, mouseY) ? 0xff8f6b3cu : color, 214);
+        Box(left, bounds.top, 110, 26, bounds.Contains(mouseX, mouseY) ? 0xff957140u : color, 225);
         label(left + 28, bounds.top + 5, 76, title, 0x80);
     };
     button(controls.linkBack, x + width / 2 - 118, L"重新选敌", 0xff75553cu);
     button(controls.linkConfirm, x + width / 2 + 8, L"确认出手", 0xff326554u);
-    render::ClearTextQueueTail_456D50(textMode);
+    render::ClearTextQueueTail_456D50(5);
+    render::QueueWindowStackRange(first, render::gGraphicQueue.count, 0x0FFE);
 }
 
 } // namespace

@@ -326,10 +326,14 @@ static std::int32_t Draw(WindowInstance& window, session::ClientSession& source,
         }
         Text(window, 22, footer + 10, canGive ? 233 : 329, result, Ink, 10);
         if (option && !canGive) Text(window, 332, footer + 11, 412, std::format(L"AT {}", option->timing.at));
+        const auto* focusedPet = pad ? tactical::PetForSlot(session, controls.gamepadOptionSlot) : nullptr;
+        const wchar_t* padAction = !focusedPet ? L"请选择可用宠物，B 取消" :
+            tactical::PetOptionConfirmsPreview(controls, *focusedPet)
+                ? L"A 确认消耗行动，B 取消" : L"A 预览当前宠物，B 取消";
         if (canGive) Text(window, 22, footer + 34, Right, pad ?
-            L"左右切换接收人，上下选替换宠。A 确认消耗行动，B 取消。" :
+            std::wstring(L"左右切换接收人，上下选替换宠。") + padAction :
             L"可选候补替换，或切换让位对象。确认消耗行动，右键取消。", Muted);
-        else Text(window, 22, footer + 34, Right, landing + (pad ? L"A 确认消耗行动，B 取消" :
+        else Text(window, 22, footer + 34, Right, landing + (pad ? padAction :
             L"点击确认消耗行动，右键取消选择"), Muted);
     } else {
         const bool empty = !hasRows;
@@ -737,8 +741,10 @@ static std::int32_t TacticalPetRow(WindowInstance& window, ElementId id, std::in
     const auto* option = tactical::PetForSlot(session, slot);
     if (controls->gamepadOptionSlot == slot ||
         (controls->gamepadOptionSlot < 0 && (events & MouseFlag_Hover) != 0)) {
-        session.UiFrame().hoverText = !option ? L"当前没有可用指令，请检查距离、候补资格或可用席位。" :
-            option->slot == 255 ? L"选中这只宠物，预览收回、让位或换上候补。" : L"选择后可预览落点，确认后才消耗行动。";
+        if (controls->gamepadOptionSlot < 0) {
+            session.UiFrame().hoverText = !option ? L"当前没有可用指令，请检查距离、候补资格或可用席位。" :
+                option->slot == 255 ? L"选中这只宠物，预览收回、让位或换上候补。" : L"选择后可预览落点，确认后才消耗行动。";
+        }
         if (option) tactical::HoverOption(session, {tactical::Kind::Pet, option->slot, option->key, -1, option->out});
     }
     if ((events & MouseFlag_LDownEvent) == 0) return 0;

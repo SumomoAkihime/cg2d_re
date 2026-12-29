@@ -19,7 +19,8 @@ bool IsMagicMenuSkill(const Skill& skill)
 const wchar_t* MagicSchoolName(int school)
 {
     constexpr const wchar_t* names[]{L"地", L"水", L"火", L"风", L"时", L"空", L"幻"};
-    return school >= 0 && school < 7 ? names[school] : L"未分类";
+    if (school == kAllMagicSchools) return L"全部";
+    return school >= 0 && school < kMagicSchoolCount ? names[school] : L"未分类";
 }
 
 std::vector<SkillMenuEntry> BuildSkillMenu(const Unit& actor, SkillMenu menu, int school, int group)
@@ -28,7 +29,7 @@ std::vector<SkillMenuEntry> BuildSkillMenu(const Unit& actor, SkillMenu menu, in
     for (const auto& skill : actor.skills) {
         if (IsPausedDanceTech(skill.tech)) continue; // 保留原能力限制。
         if (IsMagicMenuSkill(skill) != (menu == SkillMenu::Magic)) continue;
-        if (menu == SkillMenu::Magic && static_cast<int>(skill.school) != school) continue;
+        if (menu == SkillMenu::Magic && school != kAllMagicSchools && static_cast<int>(skill.school) != school) continue;
         if (group >= 0 && SkillGroup(skill) != group) continue;
         ordered.push_back(&skill);
     }

@@ -20,6 +20,11 @@
 namespace cg::ui::detail {
 namespace {
 constexpr ElementId kCommandFirst = 1001, kRowFirst = 1101, kSchoolFirst = 1201;
+
+constexpr int MagicFilterForTab(int tab)
+{
+    return tab == 0 ? tactical::kAllMagicSchools : tab - 1;
+}
 constexpr ElementId kClose = 1301, kBack = 1302, kPrevious = 1303, kNext = 1304;
 constexpr ElementId kScroll = 1305, kDetailScroll = 1306;
 constexpr int kTitleInk = 0x8C;
@@ -27,9 +32,8 @@ constexpr int kBodyInk = 0x8C;
 constexpr int kMutedInk = 0xFC;
 constexpr std::uint32_t kIvoryLight = 0xFFF0E1C4u;
 constexpr std::uint32_t kIvoryShade = 0xFFE8D5B3u, kBronze = 0xFF9A7E50u;
-constexpr std::uint32_t kDivider = 0xFFAD936Au, kAmber = 0xFFD1A96Du;
+constexpr std::uint32_t kAmber = 0xFFD1A96Du;
 constexpr int kSkillPreviousGraphic = 0x3B556, kSkillNextGraphic = 0x3B559;
-constexpr std::uint32_t kNativeSkillDetailColor = 0xFF85735Au;
 
 struct CommandButton {
     const wchar_t* label;
@@ -123,7 +127,7 @@ void MenuButton(const WindowInstance& window, const WindowElement& e, std::wstri
     const int x = window.x + e.x, y = window.y + e.y;
     const int image = down ? 243049 : e.mouseState == WindowMouseState_Hover ? 243050 : 243048;
     nativeMenuSkin::DrawDialogButton(x, y, e.width, image);
-    const bool elementTab=e.elementId>=kSchoolFirst && e.elementId<kSchoolFirst+7;
+    const bool elementTab=e.elementId>=kSchoolFirst && e.elementId<kSchoolFirst+tactical::kMagicSchoolCount;
     if (elementTab) {
         const int iconX=x+(e.width-31)/2+int(down);
         const int u=static_cast<int>(e.elementId-kSchoolFirst)*16;
@@ -377,10 +381,11 @@ void SaveScroll(session::ClientSession& session)
     if (controls.skillGroup >= 0) return;
     auto& battle = source->Tactical();
     if (actor->mercenary || actor->master >= 0) return;
-    if (controls.skillMenu == tactical::SkillMenu::Magic && controls.magicSchool >= 0 && controls.magicSchool < 7) {
+    if (controls.skillMenu == tactical::SkillMenu::Magic && controls.magicSchool >= 0 && controls.magicSchool < tactical::kMagicFilterCount) {
         const int subject = actor->id == actor->owner ? 0 : 1;
         battle.magicSchool[subject] = controls.magicSchool;
-        battle.magicSkillScroll[subject][controls.magicSchool] = controls.skillScroll;
+        if (controls.magicSchool != tactical::kAllMagicSchools)
+            battle.magicSkillScroll[subject][controls.magicSchool] = controls.skillScroll;
     } else (actor->id == actor->owner ? battle.playerSkillScroll : battle.petSkillScroll) = controls.skillScroll;
 }
 
@@ -414,27 +419,37 @@ std::int32_t SkillUpdate(WindowInstance& window, std::int32_t)
     const auto* actor = tactical::CommandUnit(session);
     if (!actor) return 1;
     auto& controls = *session.Tactical().controls;
-    const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    window.width = layout.width; window.height = layout.height;
-    window.secondaryCount = 1;
-    window.dragRects40[0] = {24, 0, layout.width - 84, 27};
     controls.skillRows = tactical::BuildSkillMenu(*actor, controls.skillMenu, controls.magicSchool, controls.skillGroup);
+    const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight,
+        static_cast<int>(controls.skillRows.size()));
+    window.width = layout.width; window.height = layout.height;
+    WindowRuntime_UsePopupPosition(window, 0x54414354u);
+    window.secondaryCount = 1;
+    window.dragRects40[0] = {24, 0, layout.width - 84, 34};
     controls.skillScroll = std::clamp(controls.skillScroll, 0, MaximumScroll(controls, layout.rows));
     FocusRow(controls, controls.skillFocus);
     EnsureVisibleFocus(controls, layout.rows);
     const int contentWidth = layout.width - layout.margin - 32;
-    const int schoolWidth = (contentWidth + 4) / 7;
-    for (int school = 0; school < 7; ++school)
-        SetArea(window, kSchoolFirst + school, layout.margin + school * schoolWidth, layout.schoolY,
-            (school == 6 ? contentWidth - school * schoolWidth : schoolWidth - 4), layout.schoolHeight, controls.skillMenu == tactical::SkillMenu::Magic);
+    constexpr int gap = 4;
+    for (int tab = 0; tab < tactical::kMagicFilterCount; ++tab) {
+        const int x = tab * (contentWidth + gap) / tactical::kMagicFilterCount;
+        const int right = (tab + 1) * (contentWidth + gap) / tactical::kMagicFilterCount - gap;
+        SetArea(window, kSchoolFirst + MagicFilterForTab(tab), layout.margin + x, layout.schoolY,
+            right - x, layout.schoolHeight, controls.skillMenu == tactical::SkillMenu::Magic);
+    }
     for (int row = 0; row < tactical::kSkillMenuMaxRows; ++row)
         SetArea(window, kRowFirst + row, layout.margin, layout.rowY + row * layout.rowHeight,
             contentWidth, layout.rowHeight, row < layout.rows && controls.skillScroll + row < static_cast<int>(controls.skillRows.size()));
-    SetArea(window, kClose, layout.width - 44, 6, 17, 17);
+    SetArea(window, kClose, layout.width - nativeMenuSkin::CloseInset, nativeMenuSkin::CloseY,
+        nativeMenuSkin::CloseSize, nativeMenuSkin::CloseSize);
     SetArea(window, kBack, layout.margin, layout.footerY + 4, 76, 20);
-    const int pager = layout.margin + contentWidth/2 - 53;
-    SetArea(window, kPrevious, pager, layout.footerY + 5, 18, 18);
-    SetArea(window, kNext, pager+88, layout.footerY + 5, 18, 18);
+    // Reserve space for the widest range in the list so the arrows stay fixed while paging.
+    const auto digits = std::wstring(std::to_wstring(controls.skillRows.size()).size(), L'8');
+    const int pageWidth = std::max(70, render::TextMeasure(digits + L"–" + digits + L" / " + digits,
+        layout.bodyFont) + 16);
+    const int pageLeft = layout.margin + (contentWidth - pageWidth) / 2;
+    SetArea(window, kPrevious, pageLeft - 18, layout.footerY + 5, 18, 18);
+    SetArea(window, kNext, pageLeft + pageWidth, layout.footerY + 5, 18, 18);
     SetArea(window, kScroll, layout.margin, layout.rowY, contentWidth, layout.rows * layout.rowHeight);
     SetArea(window, kDetailScroll, layout.margin, layout.detailY, contentWidth, layout.footerY - layout.detailY - 4);
     SaveScroll(session);
@@ -483,13 +498,13 @@ void SelectSchool(session::ClientSession& session, int school)
 {
     auto* source = tactical::CommandSession(session);
     const auto* actor = tactical::CommandUnit(session);
-    if (!source || !actor || school < 0 || school >= 7) return;
+    if (!source || !actor || school < 0 || school >= tactical::kMagicFilterCount) return;
     auto& controls = *session.Tactical().controls;
     SaveScroll(session);
     controls.magicSchool = school;
     const int subject = actor->id == actor->owner ? 0 : 1;
-    controls.skillScroll = actor->mercenary || actor->master >= 0 ? 0
-        : source->Tactical().magicSkillScroll[subject][school];
+    controls.skillScroll = actor->mercenary || actor->master >= 0 || school == tactical::kAllMagicSchools
+        ? 0 : source->Tactical().magicSkillScroll[subject][school];
     controls.skillFocus = controls.skillScroll;
     controls.skillDetailScroll = 0;
     controls.skillGroup = -1;
@@ -527,7 +542,7 @@ std::int32_t SkillNavigation(WindowInstance& window, ElementId id, std::int32_t 
     if (id == kClose || id == kBack) {
         if (id == kClose) controls.skillGroup = -1;
         tactical::BackFromSkills(session);
-    } else if (id >= kSchoolFirst && id < kSchoolFirst + 7)
+    } else if (id >= kSchoolFirst && id < kSchoolFirst + tactical::kMagicFilterCount)
         SelectSchool(session, static_cast<int>(id - kSchoolFirst));
     else if (id == kPrevious || id == kNext) ScrollRows(session, id == kPrevious ? -layout.rows : layout.rows);
     return 1;
@@ -634,17 +649,14 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
     const auto* actor = tactical::CommandUnit(session);
     if (!source || !actor) return;
     auto& controls = *session.Tactical().controls;
-    const int font = layout.bodyFont, lineHeight = 14;
+    const int font = layout.bodyFont, lineHeight = FontHeight(font) + 3;
     const int x = window.x + layout.margin, right = window.x + window.width - 32;
     const int top = window.y + layout.detailY;
-    const int textX = x + 7, textRight = right - 7;
-    // 与个人星盘说明区使用相同的暖棕灰色。
-    render::DrawRectangle(static_cast<std::int16_t>(x), static_cast<std::int16_t>(top),
-        static_cast<std::int16_t>(right - x), static_cast<std::int16_t>(layout.footerY - layout.detailY - 4),
-        223, kNativeSkillDetailColor);
+    const int textX = x + 9, textRight = right - 9;
+    nativeMenuSkin::DrawIvoryPane(x, top, right - x, layout.footerY - layout.detailY - 4);
     if (controls.skillRows.empty()) {
         Text(textX,top+6,controls.skillMenu==tactical::SkillMenu::Magic ?
-            L"切换上方属性，查看其他已解锁的魔法。" : L"按返回键回到战斗指令。",font,true,textRight);
+            L"切换上方属性，查看其他已解锁的魔法。" : L"按返回键回到战斗指令。",font,true,textRight,3,kBodyInk);
         return;
     }
     const int focus = std::clamp(controls.skillFocus, 0, static_cast<int>(controls.skillRows.size()) - 1);
@@ -686,20 +698,20 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
 
     int pinnedRight = textRight;
     auto pinnedLines = render::Font::split(pinned, font, pinnedRight - textX);
-    const int startY = top + 5;
+    const int startY = top + 7;
     const int lineBudget = std::max(0, (window.y + layout.footerY - startY - 8) / lineHeight);
     if (pinnedLines.size() + lines.size() > static_cast<std::size_t>(lineBudget)) {
         constexpr std::wstring_view scrollHint = L"详情滚动";
         const int hintX = textRight - render::TextMeasure(scrollHint, font);
         pinnedRight = hintX - 8;
         pinnedLines = render::Font::split(pinned, font, pinnedRight - textX);
-        Text(hintX, startY, scrollHint, font, true, textRight + 2);
+        Text(hintX, startY, scrollHint, font, true, textRight + 2, 3, kBodyInk);
     }
     int y = startY;
     int remaining = lineBudget;
     for (const auto& line : pinnedLines) {
         if (remaining == 0) break;
-        Text(textX, y, line, font, true, pinnedRight, 3, 116);
+        Text(textX, y, line, font, true, pinnedRight, 3, kTitleInk);
         y += lineHeight;
         --remaining;
     }
@@ -707,7 +719,8 @@ void DrawDetails(WindowInstance& window, const tactical::SkillMenuLayout& layout
     const int maximum = std::max(0, static_cast<int>(lines.size()) - visibleLines);
     controls.skillDetailScroll = std::clamp(controls.skillDetailScroll, 0, maximum);
     for (int line = 0; line < visibleLines && line + controls.skillDetailScroll < static_cast<int>(lines.size()); ++line)
-        Text(textX, y + line * lineHeight, lines[line + controls.skillDetailScroll], font, true, textRight);
+        Text(textX, y + line * lineHeight, lines[line + controls.skillDetailScroll], font, true, textRight,
+            3, nativeMenuSkin::PanelBodyInk);
     if (maximum > 0) {
         const auto* detail = window.FindElementById(kDetailScroll);
         if (detail && detail->mouseState != WindowMouseState_None)
@@ -722,8 +735,9 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
     auto* source = tactical::CommandSession(session);
     if (!actor || !source) return 1;
     const auto& controls = *session.Tactical().controls;
-    const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight);
-    const int titleFont = 1, rowFont = layout.rowFont, bodyFont = layout.bodyFont;
+    const auto layout = tactical::ReadSkillMenuLayout(platform::gWindowWidth, platform::gWindowHeight,
+        static_cast<int>(controls.skillRows.size()));
+    const int titleFont = layout.titleFont, rowFont = layout.rowFont, bodyFont = layout.bodyFont;
     const bool magic = controls.skillMenu == tactical::SkillMenu::Magic;
     const int contentWidth = window.width - layout.margin - 32;
     const int listLeft = window.x + layout.margin, costRight = listLeft + contentWidth - 8;
@@ -733,20 +747,17 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
     const int headerRight = window.x + window.width - 64;
     const int resourceX = headerRight - render::TextMeasure(resourceText, titleFont);
     const auto title = std::wstring(magic ? L"魔法 · " : L"战技 · ") + actor->name;
-    const int titleWidth = render::TextMeasure(title, titleFont);
-    const int titleX = std::max(listLeft, std::min(window.x + (window.width - titleWidth) / 2,
-        resourceX - 10 - titleWidth));
-    Text(titleX, window.y + 11, title, titleFont, true, resourceX - 10, 3, kTitleInk);
-    Text(resourceX, window.y + 11, resourceText, titleFont, true, headerRight + 2, 3, kTitleInk);
+    nativeMenuSkin::DrawPanelTitle(window, title, 3, resourceX - 10);
+    Text(resourceX, window.y + nativeMenuSkin::TitleY, resourceText, titleFont, true, headerRight + 2, 3, kTitleInk);
     if (magic) {
-        for (int school = 0; school < 7; ++school) {
+        for (int school = 0; school < tactical::kMagicFilterCount; ++school) {
             const auto* tab = window.FindElementById(kSchoolFirst + school);
             if (tab) MenuButton(window,*tab,tactical::MagicSchoolName(school),controls.magicSchool==school);
         }
     } else {
-        const int y = window.y + layout.schoolY + 5;
-        Text(listLeft + 7, y, controls.skillGroup >= 0 ? L"技能等级" : L"战技名称",
-            bodyFont, true, 0, 3, kBodyInk);
+        const int y = window.y + layout.schoolY + 3;
+        nativeMenuSkin::DrawNameplate(listLeft, window.y + layout.schoolY, 102,
+            controls.skillGroup >= 0 ? L"技能等级" : L"战技名称", 3);
         constexpr std::wstring_view costLabel = L"消耗";
         Text(costRight - render::TextMeasure(costLabel, bodyFont), y, costLabel,
             bodyFont, true, costRight + 2, 3, kBodyInk);
@@ -769,9 +780,10 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
         const bool enabled = RowEnabled(session, entry);
         const int y = window.y + layout.rowY + row * layout.rowHeight;
         const auto* element = window.FindElementById(kRowFirst + row);
-        const bool hovered = element && element->mouseState != WindowMouseState_None;
         const bool focused = controls.skillFocus == index;
-        if (row > 0) listRect(listLeft + 1, y, contentWidth - 2, 1, kDivider);
+        const bool hovered = focused && !controls.menuKeyboardFocus && element
+            && element->mouseState != WindowMouseState_None;
+        if (row > 0) nativeMenuSkin::DrawDivider(listLeft + 2, y, contentWidth - 4);
         if (focused || hovered) {
             const auto frameIndex = hovered ? static_cast<std::uint8_t>(session.UiFrame().hoverFramePaletteIndex)
                                             : static_cast<std::uint8_t>(254);
@@ -790,23 +802,24 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
             : entry.choice.kind == tactical::Kind::Pet ? L">" : L"";
         const int costX = costRight - render::TextMeasure(cost, bodyFont);
         const int ink = enabled ? 0xFB : kMutedInk;
-        if (magic) {
-            const int offset = controls.magicSchool*16;
+        if (magic && skill) {
+            const int offset = static_cast<int>(skill->school) * 16;
             const render::PngRectangle src{offset,0,offset+13,13};
             render::DrawPngImage(L"effects/arcane-ui/quartz-icons-original.png",&src,
                 listLeft+7,y+(layout.rowHeight-13)/2,13,13,enabled?0xFFFFFFFFu:0xB8FFFFFFu,224);
-        } else {
+        } else if (!magic) {
             const int badge = entry.choice.kind==tactical::Kind::Pet ? 8 : entry.choice.kind==tactical::Kind::Defend ? 6 :
                 entry.choice.kind==tactical::Kind::Transform ? 7 : entry.choice.kind==tactical::Kind::Interrupt ? 9 : 1;
             DrawBadge(badge,listLeft+5,y+(layout.rowHeight-18+1)/2,18,enabled);
         }
-        Text(listLeft + 29, y + (layout.rowHeight - rowFont) / 2,
+        Text(listLeft + 29, y + (layout.rowHeight - FontHeight(rowFont)) / 2,
             RowName(*source, *actor, entry), rowFont, true, std::min(costX - 12, costRight - 88), 3, ink);
-        Text(costX, y + (layout.rowHeight - bodyFont) / 2,
+        Text(costX, y + (layout.rowHeight - FontHeight(bodyFont)) / 2,
             cost, bodyFont, true, costRight + 2, 3, ink);
     }
     if (controls.skillRows.empty()) Text(window.x + layout.margin + 8, window.y + layout.rowY + 15,
-        magic ? L"当前属性没有可用魔法" : L"当前没有可用战技", bodyFont, true, 0, 3, kBodyInk);
+        magic && controls.magicSchool != tactical::kAllMagicSchools ? L"当前属性没有可用魔法"
+            : magic ? L"当前没有可用魔法" : L"当前没有可用战技", bodyFont, true, 0, 3, kBodyInk);
     DrawDetails(window, layout);
     if (const auto* back = window.FindElementById(kBack))
         MenuButton(window,*back,L"返回");
@@ -815,6 +828,7 @@ std::int32_t SkillDraw(WindowInstance& window, std::int32_t)
     if (previous) PageArrow(window,*previous,kSkillPreviousGraphic,controls.skillScroll>0);
     if (next) PageArrow(window,*next,kSkillNextGraphic,
         controls.skillScroll < MaximumScroll(controls, layout.rows));
+    nativeMenuSkin::DrawDivider(listLeft + 2, window.y + layout.footerY - 3, contentWidth - 4);
     const int count = static_cast<int>(controls.skillRows.size());
     const auto page = count == 0 ? std::wstring(L"0 / 0") : std::to_wstring(controls.skillScroll + 1) + L"–"
         + std::to_wstring(std::min(count, controls.skillScroll + layout.rows)) + L" / " + std::to_wstring(count);
@@ -860,7 +874,8 @@ void OpenTacticalSkills(session::ClientSession& session)
     WindowRuntime_ClearElements(*window);
     for (const auto id : {kClose, kBack, kPrevious, kNext, kScroll, kDetailScroll}) AddArea(*window, id, SkillNavigation);
     for (int row = 0; row < tactical::kSkillMenuMaxRows; ++row) AddArea(*window, kRowFirst + row, SkillRowClick);
-    for (int school = 0; school < 7; ++school) AddArea(*window, kSchoolFirst + school, SkillNavigation);
+    for (int school = 0; school < tactical::kMagicFilterCount; ++school)
+        AddArea(*window, kSchoolFirst + school, SkillNavigation);
     SkillUpdate(*window, -1);
     WindowRuntime_UpdateElementOrder(*window);
 }
@@ -893,7 +908,8 @@ bool HandleTacticalMenuKey(session::ClientSession& session, int key)
         if (key == 0x0D) ActivateRow(session, controls.skillFocus);
         else if (key == 0x25 || key == 0x27) {
             if (controls.skillMenu == tactical::SkillMenu::Magic)
-                SelectSchool(session, (controls.magicSchool + (key == 0x25 ? 6 : 1)) % 7);
+                SelectSchool(session, (controls.magicSchool + (key == 0x25 ? tactical::kMagicSchoolCount : 1))
+                    % tactical::kMagicFilterCount);
         } else if (key == 0x21 || key == 0x22) ScrollRows(session, key == 0x21 ? -layout.rows : layout.rows);
         else if (key == 0x26 || key == 0x28) {
             FocusRow(controls, controls.skillFocus + (key == 0x26 ? -1 : 1));
