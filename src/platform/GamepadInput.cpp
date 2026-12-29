@@ -13,6 +13,7 @@
 #include "cg/ui/GamepadNpcMenu.hpp"
 #include "cg/ui/GamepadTextEntry.hpp"
 #include "cg/ui/GamepadWindowFocus.hpp"
+#include "cg/ui/WindowRuntime.hpp"
 #include "../ui/WindowRuntimeState.hpp"
 #include "../ui/WindowExtension.hpp"
 #include "SessionWindow.hpp"
@@ -27,6 +28,10 @@
 #include <utility>
 #include <numbers>
 #include <optional>
+
+namespace cg::tactical {
+bool NavigateFieldTactics(session::ClientSession&, int, int, int, bool, bool, bool, bool);
+}
 
 namespace cg::platform {
 namespace {
@@ -50,6 +55,8 @@ struct GamepadInputState {
     std::uint32_t consumedButtons = 0;
     bool bottomBarShortcutsVisible = false;
     bool viewHeld = false;
+    bool fieldViewHeld = false, fieldViewChord = false;
+    ULONGLONG fieldViewDownTick = 0;
     bool viewChord = false;
     ULONGLONG viewDownTick = 0;
     bool leftDown = false;
@@ -390,6 +397,7 @@ bool HandleBattleShortcuts(session::ClientSession& session, const GamepadSample&
     constexpr std::array shortcuts{
         std::pair{GamepadButton::Up, Shortcut::Timeline}, std::pair{GamepadButton::Down, Shortcut::Enemy},
         std::pair{GamepadButton::Left, Shortcut::Character}, std::pair{GamepadButton::Right, Shortcut::Pet},
+        std::pair{GamepadButton::Start, Shortcut::MercenaryTactics},
         std::pair{GamepadButton::LeftShoulder, Shortcut::ToggleCommands},
         std::pair{GamepadButton::RightShoulder, Shortcut::ReturnToController},
     };
@@ -479,6 +487,44 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const bool battle = target->Tactical().Active();
     const auto& scene = target->WorldScene();
     const bool map = scene.sceneType == 9 && !battle;
+    bool fieldChatRequested = pressed(GamepadButton::Back);
+    if (map && scene.npcDialog.type == -1 && !ui::GamepadTextEntryActive() && !TextEntryActive(*target)
+        && !gPad.leftDown && !gPad.rightDown && !ReadSessionMouseHeldButtons(*target)) {
+        if (sample.Down(GamepadButton::Back)) {
+            if (!gPad.fieldViewHeld) {
+                gPad.fieldViewHeld = true;
+                gPad.fieldViewChord = false;
+                gPad.fieldViewDownTick = now;
+            }
+            if (pressed(GamepadButton::Start)) {
+                gPad.fieldViewChord = true;
+                static_cast<void>(ui::WindowRuntime_ToggleFieldTactics(*target));
+                gPad.consumedButtons |= static_cast<std::uint32_t>(GamepadButton::Start);
+            }
+            ReleaseControls();
+            gPad.previous = sample;
+            return;
+        }
+        if (gPad.fieldViewHeld) {
+            fieldChatRequested = !gPad.fieldViewChord && now - gPad.fieldViewDownTick < 350;
+            gPad.fieldViewHeld = gPad.fieldViewChord = false;
+        }
+    } else {
+        gPad.fieldViewHeld = gPad.fieldViewChord = false;
+    }
+    if (map && !ui::GamepadTextEntryActive() && !TextEntryActive(*target) && !gPad.leftDown && !gPad.rightDown
+        && ui::WindowRuntime_FieldTacticsFront(*target)) {
+        const auto step = NavigationStep(Movement(sample), now);
+        tactical::NavigateFieldTactics(*target, step.x, step.y,
+            int(pressed(GamepadButton::RightShoulder)) - int(pressed(GamepadButton::LeftShoulder)),
+            pressed(GamepadButton::South), pressed(GamepadButton::East) || pressed(GamepadButton::Start),
+            pressed(GamepadButton::West), pressed(GamepadButton::North));
+        ReleaseControls();
+        gPad.confirmConsumed = sample.Down(GamepadButton::South);
+        gPad.cancelConsumed = sample.Down(GamepadButton::East);
+        gPad.previous = sample;
+        return;
+    }
     if (ui::GamepadNpcMenuActive()) {
         const auto step = NavigationStep(Movement(sample), now);
         ui::UpdateGamepadNpcMenu(*target, step.y ? step.y : step.x, pressed(GamepadButton::South),
@@ -515,6 +561,16 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const bool south = sample.Down(GamepadButton::South);
     const bool cancel = pressed(GamepadButton::East);
     if (cancel) gPad.cancelConsumed = false;
+    if (battle && tactical::NavigateMercenaryTactics(*target, step.x, step.y,
+        int(pressed(GamepadButton::RightShoulder)) - int(pressed(GamepadButton::LeftShoulder)),
+        pressed(GamepadButton::South), cancel || pressed(GamepadButton::Start), pressed(GamepadButton::West),
+        pressed(GamepadButton::North))) {
+        ReleaseControls();
+        gPad.confirmConsumed = south;
+        gPad.cancelConsumed = cancel;
+        gPad.previous = sample;
+        return;
+    }
     if (cancel && gPad.leftDown) {
         ReleaseControls();
         gPad.confirmConsumed = south;
@@ -525,7 +581,7 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const bool menu = pressed(GamepadButton::Start);
     const bool back = pressed(GamepadButton::Back);
     const bool openText = !gPad.leftDown && !gPad.rightDown
-        && (battle ? pressed(GamepadButton::North) : back);
+        && (battle ? pressed(GamepadButton::North) : map ? fieldChatRequested : back);
     if (openText && !ui::GamepadTextEntryActive()) {
         if (battle && !target->UiFrame().tacticalHud.chatExpanded && !TextEntryActive(*target))
             ui::detail::WindowRuntime_ToggleTacticalChat(*target);

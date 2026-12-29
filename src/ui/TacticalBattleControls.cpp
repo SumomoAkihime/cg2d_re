@@ -1,15 +1,22 @@
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalLink.hpp"
 #include "cg/tactical/TacticalMovePaths.hpp"
-#include "cg/tactical/TacticalAutoBattle.hpp"
 #include "cg/tactical/PetTraits.hpp"
 #include <windows.h>
 #include "cg/tactical/TacticalBattleView.hpp"
+#include "cg/tactical/MercenaryAutoBattle.hpp"
+#include "MercenaryTacticsSkin.hpp"
+#include "cg/tactical/TacticalPreferences.hpp"
+#include "ArcaneButtonSkin.hpp"
+#include "TacticalPetVisual.hpp"
+#include <filesystem>
+#include <fstream>
 #include "cg/tactical/GamepadSkillBindings.hpp"
 #include "cg/platform/GamepadInput.hpp"
 #include "cg/tactical/StatusPresentation.hpp"
 
 #include "WindowRuntimeInternal.hpp"
+#include "WindowRuntimeState.hpp"
 #include "WindowComponents.hpp"
 #include "WindowComponentHost.hpp"
 #include "../world/PlayerState.hpp"
@@ -25,6 +32,7 @@
 #include "cg/render/TextPendingQueue.hpp"
 #include "cg/Yobi/YobiRuntime.hpp"
 #include "cg/session/ClientSession.hpp"
+#include "cg/session/ClientHost.hpp"
 #include "cg/text/Encoding.hpp"
 
 #include <algorithm>
@@ -33,6 +41,7 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <map>
 #include <numbers>
 #include <string_view>
 #include <tuple>
@@ -337,6 +346,8 @@ int BestOrigin(const Paths& paths, int start, int originSize, int target, int ta
 
 bool CanInterrupt(const Snapshot& state, int target)
 {
+    const auto* unit = FindUnit(state, target);
+    if (state.statusV2 && unit && unit->mechanicWard) return false;
     return std::ranges::any_of(state.casts, [target](const Cast& cast) {
         return cast.unit == target && cast.prepare == Preparation::Magic;
     });
@@ -743,6 +754,8 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             }
         }
     }
+    if (!confirmCenter || (choice.kind == Kind::Skill && (choice.tech == kShadowBindTech || piercing || relief || otherAllies || warning || cleanse)
+        && highlight.affected.none())) target = -1;
     // 射程底色只影响渲染。批量查询仍走下方相同的目标判定。
     if (targetOnly) {
         // 不生成整张棋盘的底色。
@@ -803,9 +816,6 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             highlight.range = (highlight.range & ~unitCells) | reachableUnits;
         }
     }
-    if (!confirmCenter || (choice.kind == Kind::Skill && (choice.tech == kShadowBindTech || piercing || relief || otherAllies || warning || cleanse)
-        && highlight.affected.none()))
-        return -1;
     return origin >= 0 ? target : -1;
 }
 
@@ -920,11 +930,6 @@ void PlaceCommandMenu(session::ClientSession& session, ControlsState& controls, 
         if (std::abs(coveredLeft - coveredRight) > switchMargin)
             controls.commandsOnLeft = coveredLeft < coveredRight;
     }
-    // 设置窗会盖住原生指令窗。只要另一侧放得下，就优先保证按键可见。
-    const bool hideLeft = AutoBattleOverlaps(session, left);
-    const bool hideRight = AutoBattleOverlaps(session, right);
-    if (hideLeft != hideRight && (hideLeft ? rightX <= maxX : leftX >= minX))
-        controls.commandsOnLeft = hideRight;
     window.x = controls.commandsOnLeft ? left.left : right.left;
     window.y = top;
     window.width = layout.width;
@@ -1000,7 +1005,7 @@ bool Send(session::ClientSession& session, ControlsState& controls, ActionChoice
         choice.key = target == actor->cell ? 0 : static_cast<std::uint64_t>(target+1);
         target = choice.stepTarget;
     }
-    if (physicalShift) AutoBattleManual(session);
+    if (physicalShift) MarkTacticalManualInput(session);
     if (!SubmitAction(session, choice.kind, target, choice.tech, choice.key)) return false;
     if (session.Tactical().controls.get() == &controls) {
         if (UsesOption(choice.kind)) controls.retryMenu = choice.kind;
@@ -2557,29 +2562,6 @@ static bool CheckControlTarget(const Snapshot& state, const Unit& actor, ActionC
         unit ? unit->id : -1, true) == target;
 }
 
-void VisitActionTargets(session::ClientSession& session, ActionChoice choice,
-    const std::function<void(int, const Highlight&)>& visit)
-{
-    auto* source = CommandSession(session);
-    if (!source || !ActionAvailable(session, choice)) return;
-    const auto& state = *source->Tactical().latest;
-    const auto* actor = FindUnit(state, state.active);
-    if (!actor || !ValidCell(actor->cell)) return;
-    const auto type = ControlTarget(state, *actor, choice);
-    std::optional<Paths> paths;
-    const auto consider = [&](int cell, int unit) {
-        Highlight highlight;
-        const int target = UpdateHighlight(highlight, state, *actor, choice, cell, unit, true, &paths);
-        if (target >= 0 && target == (unit < 0 ? cell : unit)) visit(target, highlight);
-    };
-    if (type == ActionPreview::Target::Cell) {
-        for (int cell = 0; cell < kBoardCells; ++cell) consider(cell, -1);
-    } else if (type == ActionPreview::Target::Unit) {
-        for (const auto& unit : state.units)
-            if (ValidCell(unit.cell) && EligibleRecipient(unit, false)) consider(unit.cell, unit.id);
-    }
-}
-
 ActionPreview PreviewControlAction(session::ClientSession& session, ActionChoice choice, std::optional<int> focus)
 {
     ActionPreview result;
@@ -2608,9 +2590,8 @@ ActionPreview PreviewControlAction(session::ClientSession& session, ActionChoice
     return result;
 }
 
-bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, int target)
+static bool SubmitReadyControlAction(session::ClientSession& session, ActionChoice choice, int target)
 {
-    AutoBattleManual(session, true);
     auto* source = CommandSession(session);
     if (!source || !ActionAvailable(session, choice)) return false;
     auto& battle = session.Tactical();
@@ -2624,6 +2605,14 @@ bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, i
     // MCP 与自动战斗显式传入选项，避免桌面的 Shift 状态改变自动化指令。
     return Send(session, *battle.controls, choice, target, false);
 }
+
+bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, int target)
+{
+    MarkTacticalManualInput(session);
+    return SubmitReadyControlAction(session, choice, target);
+}
+
+#include "MercenaryTactics.inc"
 
 static void SelectActionTarget(session::ClientSession& session, ControlsState& controls, ActionChoice choice)
 {
@@ -2665,7 +2654,7 @@ void ConfirmPetOption(session::ClientSession& session)
 
 void ChooseAction(session::ClientSession& session, ActionChoice choice)
 {
-    AutoBattleManual(session);
+    MarkTacticalManualInput(session);
     auto* source = CommandSession(session);
     if (!source || !ActionAvailable(session, choice)) {
         return;
@@ -2713,7 +2702,7 @@ void BackFromSkills(session::ClientSession& session)
 
 void ToggleSkills(session::ClientSession& session, SkillMenu menu)
 {
-    AutoBattleManual(session);
+    MarkTacticalManualInput(session);
     const auto* actor = CommandUnit(session);
     auto* source = CommandSession(session);
     if (!actor || !source || (menu == SkillMenu::Magic &&
@@ -2752,7 +2741,7 @@ void ToggleSkills(session::ClientSession& session, SkillMenu menu)
 
 void ToggleOptionMenu(session::ClientSession& session, Kind kind)
 {
-    AutoBattleManual(session);
+    MarkTacticalManualInput(session);
     if (!OptionMenuAvailable(session, kind)) return;
     auto& controls = *session.Tactical().controls;
     if (controls.optionMenu == kind) {
@@ -2826,7 +2815,7 @@ static void BackFromCurrentMenu(session::ClientSession& session, ControlsState& 
 
 MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction action, int tech)
 {
-    AutoBattleManual(session, true);
+    MarkTacticalManualInput(session);
     using Result = MenuActionResult;
     if (!CommandFrameReady(session)) return Result::NotReady;
     const auto* actor = CommandUnit(session);
@@ -3144,6 +3133,12 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
     auto& controls = *battle.controls;
     const auto& state = *battle.latest;
     using Shortcut = GamepadBattleShortcut;
+    if (shortcut == Shortcut::MercenaryTactics) {
+        if (!state.opening && controls.mercenaryAuto) ToggleTactics(session, controls);
+        else GamepadNotice(controls, L"当前没有可设置的参战单位");
+        return;
+    }
+    if (MercenaryTacticsOpen(controls)) return;
     const bool close = (shortcut == Shortcut::Timeline && controls.gamepadTimelineRow >= 0)
         || (shortcut == Shortcut::Enemy && controls.gamepadEnemy >= 0);
     EndGamepadInspection(session);
@@ -3154,7 +3149,7 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
         if (!RequestReturnToController(session)) GamepadNotice(controls, L"当前无需返回主控");
         return;
     }
-    if (shortcut == Shortcut::ToggleCommands && TakeOverAutoBattleWithGamepad(session)) {
+    if (shortcut == Shortcut::ToggleCommands && ToggleTacticalAutomation(controls)) {
         controls.commandsCollapsed = false;
         return;
     }
@@ -3210,9 +3205,15 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
     else GamepadNotice(controls, pet ? L"当前没有出战宠物" : L"当前没有出战角色");
 }
 
+static bool CanUseGamepadSkillSlots(const Snapshot& state, const Unit& actor)
+{
+    return !actor.mercenary && (IsBattleCharacter(actor) || !actor.petTag.empty() ||
+        (actor.master < 0 && !state.multiPet));
+}
+
 void UseGamepadSkillSlot(session::ClientSession& session, int slot)
 {
-    AutoBattleManual(session);
+    MarkTacticalManualInput(session);
     auto* controls = session.Tactical().controls.get();
     if (!controls || slot < 0 || slot >= static_cast<int>(kSkillSlotNames.size())) return;
     if (controls->gamepadTimelineRow >= 0 || controls->gamepadEnemy >= 0) {
@@ -3226,8 +3227,7 @@ void UseGamepadSkillSlot(session::ClientSession& session, int slot)
         GamepadNotice(*controls, L"请在本回合的指令或技能菜单操作");
         return;
     }
-    if (actor->mercenary || (!IsBattleCharacter(*actor) && actor->petTag.empty() &&
-        (actor->master >= 0 || source->Tactical().latest->multiPet))) {
+    if (!CanUseGamepadSkillSlots(*source->Tactical().latest, *actor)) {
         GamepadNotice(*controls, L"请从技能菜单选择此行动者的技能");
         return;
     }
@@ -3274,7 +3274,7 @@ void UseGamepadSkillSlot(session::ClientSession& session, int slot)
 
 bool HandleGamepadTacticalMenuKey(session::ClientSession& session, int key)
 {
-    AutoBattleManual(session);
+    MarkTacticalManualInput(session);
     if (OtherPanelInFront(session, false) || !ui::detail::HandleTacticalMenuKey(session, key)) return false;
     if (auto* controls = session.Tactical().controls.get()) controls->gamepadPointerMode = false;
     return true;
@@ -3295,7 +3295,7 @@ bool GamepadBattleShouldersNavigate(session::ClientSession& session)
 bool HandleGamepadBattleNavigation(session::ClientSession& session, int dx, int dy,
     int cycle, bool confirm, bool pointerMoved)
 {
-    if (dx || dy || cycle || confirm) AutoBattleManual(session);
+    if (dx || dy || cycle || confirm) MarkTacticalManualInput(session);
     auto* controls = session.Tactical().controls.get();
     auto* source = CommandSession(session);
     if (!controls || !source) return false;
@@ -3386,7 +3386,9 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         const int inspectedAlly = sameWave ? controls.inspectedAlly : -1;
         const int statusUnit = sameWave ? controls.statusUnit : -1;
         const int statusScroll = sameWave ? controls.statusScroll : 0;
+        auto tactics = controls.lease == display.lease ? std::move(controls.mercenaryAuto) : nullptr;
         controls = {};
+        controls.mercenaryAuto = std::move(tactics);
         controls.lease = display.lease;
         controls.wave = display.wave;
         controls.sequence = display.sequence;
@@ -3420,6 +3422,13 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left) == 0) {
         controls.pointerCaptured = false;
     }
+    RefreshTactics(session, controls, display);
+    if (UpdateTacticsInput(session, controls, display)) {
+        if (controls.ready && display.inputPending) (void)AcknowledgeInputReady(session);
+        if (session.Tactical().controls.get() != &controls) return;
+        HideMenus(session, controls);
+        return;
+    }
     if (auto* source = CommandSession(session); source && !source->Tactical().latest->traitChoices.empty()) {
         const auto& extra = *source->Tactical().latest;
         const auto kind = PetTraitCommand(FindUnit(extra, extra.active)->petTrait);
@@ -3427,12 +3436,6 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             SelectActionTarget(session, controls, {kind});
         // 追加行动直接选格或选敌，不经过 PositionMenus 的输入确认。
         (void)AcknowledgeInputReady(session);
-    }
-    const bool covered = mouse && (edges & platform::LegacyMouseEdge_LDown) && NativeWindowsObscure(session, mouse->mouseX.Peek(), mouse->mouseY.Peek(),
-        mouse->mouseX.Peek() + 1, mouse->mouseY.Peek() + 1);
-    if (AutoBattlePointer(session, covered)) {
-        controls.pointerCaptured = true;
-        return;
     }
     const bool pointerWasCaptured = controls.pointerCaptured;
     if (mouse) {
@@ -3543,7 +3546,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             // 换人演出与指令窗就绪之间，数字键只暂停托管，不能排队到下一位。
             if (changed || !controls.commands || !VisibleNativeWindow(session, ui::WindowId_BattleCommand)
                 || !CommandFrameReady(session)) {
-                AutoBattleManual(session, true);
+                MarkTacticalManualInput(session);
                 break;
             }
             if (ui::detail::HandleTacticalMenuKey(session, digit)) {
@@ -3553,7 +3556,12 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             }
         }
     }
-    UpdateAutoBattle(session, typing);
+    if (!typing && !controls.selection && !controls.optionMenu && !controls.skills &&
+        keyPressed(VK_ESCAPE) && controls.mercenaryAuto && !controls.mercenaryAuto->paused &&
+        ToggleTacticalAutomation(controls)) {
+        clearPress(VK_ESCAPE);
+        return;
+    }
     if (!battle.ending && !display.opening && !typing
         && !keyHeld(0x10) && !keyHeld(0x11) && !keyHeld(0x12) && keyPressed(0x74)) {
         clearPress(0x74);
@@ -3592,6 +3600,8 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     }
     auto& sourceBattle = control.commandSession->Tactical();
     const auto& state = *sourceBattle.latest;
+    if (RunMercenaryTactics(session, controls, state, *unit, typing || keyPressed(VK_RETURN) || keyHeld(VK_CONTROL) ||
+        (edges & (platform::LegacyMouseEdge_LDown | platform::LegacyMouseEdge_RDown)))) return;
     if (controls.retryMenu && !sourceBattle.feedback.empty() && OptionMenuAvailable(session, *controls.retryMenu)) {
         const auto kind = *controls.retryMenu;
         controls.retryMenu.reset();
@@ -3718,7 +3728,8 @@ static bool HudOverlaps(session::ClientSession& session, const ControlBounds& re
 {
     const auto* controls = session.Tactical().controls.get();
     const int timerLeft = platform::gWindowWidth - 83;
-    return AutoBattleOverlaps(session, rect) || (controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
+    return controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
+            || (controls->mercenaryAuto && (MercenaryTacticsOpen(*controls) || MercenaryTacticsBounds().Overlaps(rect)))
             || (controls->ShowCommandToggle() && CommandToggleBounds().Overlaps(rect))
             || (!session.Tactical().ending && ResetCameraBounds().Overlaps(rect))
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
@@ -3727,7 +3738,7 @@ static bool HudOverlaps(session::ClientSession& session, const ControlBounds& re
             || controls->linkPanel.Overlaps(rect) || controls->linkConsent[0].Overlaps(rect)
             || controls->linkConsent[1].Overlaps(rect)
             || controls->skipPetTrait.Overlaps(rect)
-            || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.bounds.Overlaps(rect); })));
+            || std::ranges::any_of(controls->partyCards, [&](const auto& card) { return card.bounds.Overlaps(rect); }));
 }
 
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom)
@@ -3820,14 +3831,20 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
     const bool enemy = controls.gamepadEnemy >= 0;
     const bool timeline = controls.gamepadTimelineRow >= 0;
     if (!show && !notice && !enemy && !timeline) return;
+    auto* source = CommandSession(session);
+    const auto* actor = source ? CommandUnit(session) : nullptr;
+    const bool shortcutsAvailable = actor && CanUseGamepadSkillSlots(*source->Tactical().latest, *actor);
+    const bool showSlots = show && shortcutsAvailable;
 
     const std::wstring_view help = notice ? std::wstring_view(controls.gamepadNotice)
         : enemy ? L"敌情    左右或 LB / RB 切换    上下查看状态    B 返回"
         : timeline ? L"AT 顺序    上下选择    B 返回"
+        : !actor ? L"等待本方行动"
+        : !shortcutsAvailable ? L"使用战技或魔法菜单选招"
         : controls.skills ? L"按住 View + A / B / X / Y 绑定当前技能，再按同一组合解除"
         : L"在战技或魔法列表中绑定快捷技能，选目标后按 A 确认";
     const int width = std::min(platform::gWindowWidth - 16, show ? 524 : render::TextMeasure(help, 12) + 36);
-    const int height = show ? 79 : 26;
+    const int height = showSlots ? 79 : show ? 48 : 26;
     const int x = (platform::gWindowWidth - width) / 2;
     const int y = TacticalPartyTop() - height - (controls.selection ? 34 : 10);
     if (width < 100 || y < 0) return;
@@ -3845,21 +3862,22 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
     Box(x + 1, y + 1, width - 2, height - 2, 0xFFF3D59Du);
     Box(x + 2, y + 2, width - 4, height - 4, 0xFF244A52u, 201);
     if (show) {
-        text(x, y + 6, width, L"View    ↑ AT    ↓ 敌情    ← 人物    → 宠物    LB 收放指令    RB 返回主控");
-        auto* source = CommandSession(session);
-        const auto* actor = CommandUnit(session);
-        const bool pet = actor && actor->id != actor->owner && !actor->mercenary;
-        const auto slots = source && actor && !actor->mercenary && (actor->master < 0 || !actor->petTag.empty())
-            ? ReadGamepadSkills(*source, pet) : GamepadSkillSlots{};
+        text(x, y + 6, width, controls.mercenaryAuto ?
+            L"View  ↑ AT  ↓ 敌情  ← 人物  → 宠物  LB 接管  RB 主控  Start 战斗战术" :
+            L"View    ↑ AT    ↓ 敌情    ← 人物    → 宠物    LB 收放指令    RB 返回主控");
+    }
+    if (showSlots) {
+        const bool pet = !IsBattleCharacter(*actor);
+        const auto slots = ReadGamepadSkills(*source, pet);
         const int span = (width - 54) / 4;
-        text(x + 3, y + 32, 42, actor ? (actor->mercenary ? L"佣兵" : pet ? L"宠物" : L"人物") : L"等待");
+        text(x + 3, y + 32, 42, pet ? L"宠物" : L"人物");
         for (int i = 0; i < 4; ++i) {
             const int left = x + 46 + i * span;
             Box(left, y + 25, span - 3, 26, 0xFFBD975Cu, 202);
             Box(left + 1, y + 26, span - 5, 24, 0xFFF8E5C3u, 203);
             Box(left + 3, y + 28, 20, 20, 0xFF336975u, 204);
             text(left + 3, y + 32, 20, kSkillSlotNames[i]);
-            const auto name = slots[i] ? GamepadSkillName(*source, *actor, *slots[i]) : actor ? L"未绑定" : L"—";
+            const auto name = slots[i] ? GamepadSkillName(*source, *actor, *slots[i]) : L"未绑定";
             text(left + 24, y + 32, span - 28, name, slots[i] ? 0x8C : 0xFB);
         }
     }
@@ -4051,6 +4069,11 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     }
     const Cost cost=forecast?ReadCost(*forecast):Cost{};
     DrawParty(session, visual, current, cost);
+    if (controls && MercenaryTacticsOpen(*controls) && battle.latest) {
+        DrawTimer(session, *controls);
+        DrawTactics(session, *controls, *battle.latest);
+        return;
+    }
     DrawStatusDetails(session, visual, current, cost);
     if (controls) {
         DrawTimer(session, *controls);
@@ -4382,7 +4405,6 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     }
     DrawBossWarning(session, visual, x, warningTop, bottom);
     if (controls) DrawGamepadHints(session, *controls);
-    if (controls) DrawAutoBattle(session);
 }
 
 } // namespace cg::tactical

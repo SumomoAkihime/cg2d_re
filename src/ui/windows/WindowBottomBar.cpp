@@ -117,6 +117,7 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
     auto& frame = session.UiFrame();
     const auto rect = WindowBottomBar_TacticalRect();
     const bool acceptsMouse = frame.windowHasFocus == 0 && frame.mouse.state
+        && (!session.Tactical().controls || !tactical::MercenaryTacticsOpen(*session.Tactical().controls))
         && platform::IsSessionInputTarget(session) && !WindowRuntime_PointerDragBlocksMouse(session);
     const int mouseX = acceptsMouse ? frame.mouse.state->mouseX.Peek() : -1;
     const int mouseY = acceptsMouse ? frame.mouse.state->mouseY.Peek() : -1;
@@ -139,6 +140,8 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
 
     // 指令窗在战斗输入阶段切换，此处只负责与聊天按钮相同的原生三态绘制。
     const auto& controls = session.Tactical().controls;
+    if (controls && controls->mercenaryAuto && !session.Tactical().ending)
+        drawButton(tactical::MercenaryTacticsBounds(), tactical::TacticalAutomationLabel(*controls), tactical::MercenaryTacticsOpen(*controls));
     if (controls && controls->ShowCommandToggle() && tactical::CommandFrameReady(session)) {
         drawButton(tactical::CommandToggleBounds(), controls->commandsCollapsed ? L"展开指令" : L"收起指令", false);
     }

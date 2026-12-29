@@ -13,6 +13,12 @@
 #include <array>
 #include <cstdlib>
 
+namespace cg::tactical {
+std::int32_t DrawFieldTactics(ui::WindowInstance&, std::int32_t);
+std::int32_t UpdateFieldTactics(ui::WindowInstance&, std::int32_t);
+std::int32_t ReleaseFieldTactics(ui::WindowInstance&, std::int32_t);
+}
+
 namespace cg::ui {
 
 namespace {
@@ -388,6 +394,25 @@ static_assert(offsetof(WindowGraphicData, height) == 0x10);
 // 原型：窗口0；原全局：0x0054EFB8。
 static WindowPrototype gWindowPrototypeNone {0, 0, 0, 0, 0, 0, 0x00000000u, 0, nullptr, nullptr, nullptr, nullptr}; // 0: 54EFB8
 
+static void ReleaseFieldTacticsWindow(WindowInstance& window)
+{
+    static_cast<void>(tactical::ReleaseFieldTactics(window, 0));
+    WindowRuntime_ReleaseDefault(window);
+}
+
+static std::int32_t UpdateFieldTacticsWindow(WindowInstance& window, std::int32_t value)
+{
+    if (!window.ownerSession || window.ownerSession->WorldScene().sceneType != 9 ||
+        window.ownerSession->Tactical().Active() || window.ownerSession->Tactical().view) {
+        window.state |= 0x8000u;
+        return 0;
+    }
+    return tactical::UpdateFieldTactics(window, value);
+}
+
+static WindowPrototype gWindowPrototypeFieldTactics {4, 4, 40, 65, 650, 560, 0x80000080u, 0,
+    nullptr, &UpdateFieldTacticsWindow, &tactical::DrawFieldTactics, &ReleaseFieldTacticsWindow};
+
 // 71个原生指针；原36/37同源，不因窗口编号不同复制对象。
 std::array<WindowPrototype*, kWindowCount> gWindowPrototypes57C130 { // 原全局：0x0057C130。
     &gWindowPrototypeNone, // 0
@@ -466,6 +491,7 @@ std::array<WindowPrototype*, kWindowCount> gWindowPrototypes57C130 { // 原全�
     &gWindowPrototypeArcane, // 73
     &gWindowPrototypeFishingBait, // 74
     &gWindowPrototypeTacticalRoster, // 75
+    &gWindowPrototypeFieldTactics, // 76
 };
 
 } // namespace detail

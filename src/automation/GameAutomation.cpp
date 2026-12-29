@@ -1045,6 +1045,10 @@ Node Unit(const tactical::Unit& unit)
     result["facing"] = Integer(unit.facing);
     result["enemy"] = Boolean(unit.enemy);
     result["mercenary"] = Boolean(unit.mercenary);
+    if (unit.mercenarySlot > 0) {
+        result["mercenary_slot"] = Integer(unit.mercenarySlot);
+        result["mercenary_job_family"] = Integer(unit.mercenaryJob);
+    }
     result["name"] = Wide(unit.name);
     result["graphic"] = Integer(unit.graphic);
     result["hp"] = Integer(unit.hp);
@@ -1605,6 +1609,16 @@ Node BattleUi(session::ClientSession& session, const Node& arguments)
     menus["commands"] = Boolean(controls.commands);
     menus["skills"] = Boolean(controls.skills);
     menus["skillCategory"] = String(controls.skillMenu == tactical::SkillMenu::Magic ? "magic" : "crafts");
+            menus["mercenary_tactics_open"] = Boolean(tactical::MercenaryTacticsOpen(controls));
+            if (controls.mercenaryAuto) {
+                const auto bounds = tactical::MercenaryTacticsBounds();
+                auto editor = Object();
+                editor["x"] = Integer(bounds.left);
+                editor["y"] = Integer(bounds.top);
+                editor["width"] = Integer(bounds.right - bounds.left);
+                editor["height"] = Integer(bounds.bottom - bounds.top);
+                menus["mercenary_tactics"] = editor;
+            }
     menus["magicSchool"] = Integer(controls.magicSchool);
     menus["option"] = controls.optionMenu ? String(KindName(*controls.optionMenu)) : Null();
     result["menus"] = menus;
@@ -1958,6 +1972,16 @@ Node Ui(session::ClientSession& session)
             menus["command_toggle_visible"] = Boolean(controls.ShowCommandToggle() && tactical::CommandFrameReady(session));
             menus["skills"] = Boolean(controls.skills);
     menus["skillCategory"] = String(controls.skillMenu == tactical::SkillMenu::Magic ? "magic" : "crafts");
+            menus["mercenary_tactics_open"] = Boolean(tactical::MercenaryTacticsOpen(controls));
+            if (controls.mercenaryAuto) {
+                const auto bounds = tactical::MercenaryTacticsBounds();
+                auto editor = Object();
+                editor["x"] = Integer(bounds.left);
+                editor["y"] = Integer(bounds.top);
+                editor["width"] = Integer(bounds.right - bounds.left);
+                editor["height"] = Integer(bounds.bottom - bounds.top);
+                menus["mercenary_tactics"] = editor;
+            }
     menus["magicSchool"] = Integer(controls.magicSchool);
             menus["skill_group"] = Integer(controls.skillGroup);
             menus["option"] = controls.optionMenu ? String(KindName(*controls.optionMenu)) : Null();

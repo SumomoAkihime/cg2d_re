@@ -44,6 +44,8 @@ struct ActionChoice {
     int bagPage = -1;
     int petOut = -1;
     int stepTarget = -1; // 可选击后移动阶段保留第一步锁定的战斗位。
+
+    bool operator==(const ActionChoice&) const = default;
 };
 
 struct SkillMenuEntry {
@@ -75,7 +77,9 @@ struct PartyCardTarget {
     int unit = -1;
 };
 
+struct MercenaryAutoState;
 struct ControlsState {
+    std::shared_ptr<MercenaryAutoState> mercenaryAuto;
     Highlight highlight;
     std::optional<ActionChoice> selection;
     std::optional<ActionChoice> hoveredAction;
@@ -164,13 +168,22 @@ bool HandleGamepadBattleNavigation(session::ClientSession& session, int dx, int 
     int cycle, bool confirm, bool pointerMoved);
 bool GamepadBattleShouldersNavigate(session::ClientSession& session);
 
-enum class GamepadBattleShortcut { Timeline, Enemy, Character, Pet, ToggleCommands, ReturnToController };
+enum class GamepadBattleShortcut { Timeline, Enemy, Character, Pet, ToggleCommands, ReturnToController, MercenaryTactics };
 void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShortcut shortcut);
 void UseGamepadSkillSlot(session::ClientSession& session, int slot);
 bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, int cycle, bool dismiss);
 void EndGamepadInspection(session::ClientSession& session) noexcept;
 int TacticalPartyTop() noexcept;
 ControlBounds CommandToggleBounds() noexcept;
+ControlBounds MercenaryTacticsBounds() noexcept;
+bool MercenaryTacticsOpen(const ControlsState& controls);
+std::wstring_view TacticalAutomationLabel(const ControlsState& controls) noexcept;
+bool NavigateMercenaryTactics(session::ClientSession& session, int dx, int dy, int cycle,
+    bool apply, bool cancel, bool stop, bool pause);
+void RecordTacticalAction(BattleSession& battle, const Snapshot& next);
+void MarkTacticalManualInput(session::ClientSession& session);
+void PauseTacticalAutomationOnSwitch();
+void PauseRejectedTacticalAutomation(session::ClientSession& source);
 ControlBounds ResetCameraBounds() noexcept;
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom);
 bool ControlsCover(session::ClientSession& session, int x, int y);

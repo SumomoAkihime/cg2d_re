@@ -6,7 +6,6 @@
 #include "cg/audio/LegacyAudio.hpp"
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalControl.hpp"
-#include "cg/tactical/TacticalAutoBattle.hpp"
 
 #include "cg/platform/MainLoop.hpp"
 #include "cg/session/ClientHost.hpp"
@@ -728,6 +727,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.maxMp = Integer(node, "maxMp");
     unit.cp = Integer(node, "cp");
     unit.maxCp = Integer(node, "maxCp");
+    if (node["level"]) unit.level = InRange(Integer(node, "level"), 1, (std::numeric_limits<int>::max)());
     unit.hasInterrupt = Boolean(node, "hasInterrupt");
     unit.melee = Boolean(node, "melee");
     unit.boomerang = Boolean(node, "boomerang");
@@ -752,6 +752,19 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     }
     unit.enemy = Boolean(node, "enemy");
     unit.mercenary = Boolean(node, "mercenary");
+    if (node["tacticalIncarnation"]) {
+        unit.tacticalIncarnation = Decimal<std::uint64_t>(node["tacticalIncarnation"]);
+        Require(unit.tacticalIncarnation != 0);
+    }
+    if (node["mercenarySlot"] || node["mercenaryJob"]) {
+        Require(unit.mercenary && capability >= kMercenaryCapability);
+        unit.mercenarySlot = InRange(Integer(node, "mercenarySlot"), 1, 4);
+        unit.mercenaryJob = InRange(Integer(node, "mercenaryJob"), -1, 1000000);
+    }
+    if (node["mercenaryTacticsId"]) {
+        unit.mercenaryTacticsId = Decimal<std::uint64_t>(node["mercenaryTacticsId"]);
+        Require(unit.mercenary && unit.mercenarySlot >= 1 && unit.mercenaryTacticsId != 0);
+    }
     Require(!unit.mercenary || (!unit.enemy && unit.owner >= 0 && unit.owner != unit.id));
     if (node["master"]) {
         Require(capability >= kMercenaryCapability && !unit.enemy && !IsBattleCharacter(unit));
@@ -2093,11 +2106,16 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     }
     const auto owner = FindUnit(snapshot, snapshot.owner);
     Require(owner && !owner->enemy && owner->owner == owner->id);
+    if (root["ownerJob"]) {
+        const auto member = std::ranges::find(snapshot.units, snapshot.owner, &Unit::id);
+        member->mercenaryJob = InRange(Integer(root, "ownerJob"), -1, 1000000);
+    }
     for (const auto& unit : snapshot.units) {
         const auto player = FindUnit(snapshot, unit.owner);
         Require(unit.enemy ? unit.owner == -1 : player && !player->enemy && player->owner == player->id);
         if (unit.mercenary && !snapshot.mercenaryActors) Require(unit.skills.empty());
         if (unit.petCapacity) Require(IsBattleCharacter(unit) && unit.owner == snapshot.owner);
+        if (unit.mercenaryTacticsId) Require(unit.mercenary && unit.owner == snapshot.owner);
         if (unit.petSlot >= 0) {
             Require(!unit.enemy && !IsBattleCharacter(unit) && unit.owner == snapshot.owner);
             Require(unit.petTag.empty() || snapshot.multiPet);
@@ -2684,6 +2702,7 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
             battle.frames.push_back(std::move(update));
         }
     }
+    RecordTacticalAction(battle, snapshot);
     if (!prior || newWave || prior->sequence != snapshot.sequence || prior->active != snapshot.active) {
         battle.submitted = false;
         battle.pendingSubmission.reset();
@@ -2737,7 +2756,7 @@ void ReceiveRejection(session::ClientSession& session, const std::string& payloa
     }
     auto feedback = RejectMessage(payload.starts_with('{') ? reason : payload);
     if (settleSubmission) {
-        AutoBattleRejected(session);
+        PauseRejectedTacticalAutomation(session);
         battle.submitted = false;
         const auto submission = std::exchange(battle.pendingSubmission, std::nullopt);
         if (submission && battle.latest) {
@@ -2879,12 +2898,12 @@ void AcknowledgeExit(session::ClientSession& session)
 void EndLease(session::ClientSession& session, bool acknowledge) noexcept
 {
     auto& battle = session.Tactical();
-    AutoBattleEnded(session, acknowledge && !battle.latest->leftBattle);
     battle.closedLease = battle.latest->lease;
     battle.latest.reset();
     battle.pendingBagPage.reset();
     battle.submitted = false;
     battle.pendingSubmission.reset();
+    battle.confirmedActions = {};
     battle.inputReady.reset();
     battle.feedback.clear();
     battle.ending = true;
@@ -3545,6 +3564,10 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
     case Kind::Attack:
     case Kind::Interrupt:
         if (!SlotValid(target) || tech != 0) return false;
+        if (kind == Kind::Interrupt && snapshot->statusV2) {
+            const auto* recipient = FindUnit(*snapshot, target);
+            if (recipient && recipient->mechanicWard) return false;
+        }
         break;
     case Kind::Skill: {
         const auto skill = std::ranges::find(active->skills, tech, &Skill::tech);
@@ -3656,7 +3679,7 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
         || battle.latest->sequence != sequence || battle.latest->revision != revision
         || battle.latest->active != actor) return false;
     battle.submitted = true;
-    battle.pendingSubmission = BattleSession::SubmittedAction{lease, sequence, actor, kind};
+    battle.pendingSubmission = BattleSession::SubmittedAction{lease, sequence, actor, kind, tech, target, key};
     const bool queued = SendCommand(connection, packet) == network::SendResult::Queued;
     // 发送 Hook 可能关闭连接。只有同一连接同一回合才写回入队结果。
     if (connection.Id() == id && session.TacticalProtocol().bindingEpoch == binding

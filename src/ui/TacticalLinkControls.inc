@@ -71,7 +71,7 @@ void ConfirmLink(session::ClientSession& session, ControlsState& controls, const
         return;
     }
     const auto members = controls.linkMembers;
-    AutoBattleManual(session);
+    MarkTacticalManualInput(session);
     if (SubmitAction(session, Kind::Link, controls.linkTarget, controls.linkCell + 1, 0, members)
         && session.Tactical().controls.get() == &controls) {
         controls.selection.reset();

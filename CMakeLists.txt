@@ -345,6 +345,7 @@ set(cg2d_re_startup_sources
     src/network/CgConnection.cpp
     src/tactical/TacticalBattle.cpp
     src/tactical/TacticalControl.cpp
+    src/tactical/MercenaryAutoBattle.cpp
     src/tactical/GamepadSkillBindings.cpp
     src/tactical/TacticalSkillMenu.cpp
     src/tactical/Arcane.cpp
@@ -357,8 +358,8 @@ set(cg2d_re_startup_sources
     src/tactical/SpatialParticles.cpp
     src/tactical/StatusPresentation.cpp
     src/tactical/TacticalProtocol.cpp
+    src/tactical/TacticalPreferences.cpp
     src/ui/TacticalBattleControls.cpp
-    src/ui/TacticalAutoBattle.cpp
     src/world/TacticalBattleView.cpp
     src/render/GraphicPendingQueue.cpp
     src/platform/MouseDispatch.cpp

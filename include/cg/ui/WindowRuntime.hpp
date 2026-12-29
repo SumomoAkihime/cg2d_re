@@ -127,6 +127,7 @@ enum WindowId : std::int32_t {
     WindowId_PetEquipment = 72, // 宠物装备页，与详情三页共用当前宠物；仅运行期窗口。
     WindowId_FishingBait = 74, // cg2g 旧窗口38，运行期独立选饵。
     WindowId_TacticalRoster = 75,
+    WindowId_FieldTactics = 76,
 };
 static_assert(sizeof(WindowId) == sizeof(std::int32_t));
 
@@ -163,6 +164,8 @@ void WindowRuntime_SetInventoryPages(session::ClientSession& session,
 // WPL01：完整创建/载荷owner合同，见doc/cg2d_window_payload_creation_spec.md。
 // 原函数：0x00471440。
 WindowInstance* WindowRuntime_Open(session::ClientSession& session, std::int32_t id); // 完整七类创建；原型表绑定仍是外部依赖。
+bool WindowRuntime_ToggleFieldTactics(session::ClientSession& session);
+bool WindowRuntime_FieldTacticsFront(session::ClientSession& session);
 void WindowArcane_Open(session::ClientSession& session, bool workshop = false);
 void WindowArcane_ArrangeWithInventory(session::ClientSession& session);
 void WindowBigMap_Open(session::ClientSession& session); // 小地图按钮唯一入口，复用原生原型与各会话单实例生命周期。

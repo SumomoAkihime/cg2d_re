@@ -162,7 +162,7 @@ struct WindowState {
 };
 
 inline constexpr std::size_t kSavedWindowCount = 71; // WinSaveDate格式固定，新增窗口不扩磁盘记录。
-inline constexpr std::size_t kWindowCount = 76; // 原71槽加大地图、宠物装备、星盘、钓鱼选饵和战棋编队。
+inline constexpr std::size_t kWindowCount = 77; // 原71槽加大地图、宠物装备、星盘、钓鱼选饵、战棋编队和战前战术。
 
 // 原D40B30的521CH磁盘格式，不与含原生指针的WindowState布局混用。
 struct WindowSavedRecord {

@@ -224,6 +224,7 @@ struct CraftBoard {
         for (const auto& candidate : candidates) {
             const int side = std::get<3>(candidate);
             if ((skill.tech == 97103 || skill.tech == 97123) && side && std::exchange(used[side+1],true)) continue;
+            if (!count) result.firstStrikeCell = std::get<1>(candidate);
             result.affected |= Footprint(*FindUnit(state,std::get<2>(candidate)));
             if (++count == limit) break;
         }
