@@ -25,8 +25,8 @@ constexpr ElementId Close=1,WorkshopClose=3,Remove=4,Confirm=5,Previous=6,Next=7
 constexpr ElementId BagTab=8,SpellTab=9,ExchangeTab=10,School=11,Modifiers=13,Detail=14,WorkshopTab=15,Scroll=16,RepairTab=17;
 constexpr ElementId GuideTab=18,ChainSurface=19,SocketFirst=20,GuideSchool=27,GuideStatus=28,FragmentFirst=30,RowFirst=40;
 constexpr int MaximumRows=26;
-constexpr int TabY=31, TabHeight=20, TabGap=4;
-constexpr int WorkshopListTop=82, WorkshopButtonGap=8;
+constexpr int TabY=39, TabHeight=20, TabGap=4;
+constexpr int WorkshopListTop=90, WorkshopButtonGap=8;
 constexpr int WorkshopHeaderTop=TabY+TabHeight+6;
 constexpr int WorkshopValueInset=8, RepairLocationInset=110;
 constexpr int RepairDurabilityInset=54; // 200/200 加右侧留白。
@@ -45,7 +45,6 @@ constexpr int FragmentLabelInset=89, FragmentRowHeight=21, FragmentRowPitch=24;
 constexpr int FragmentGap=4, FragmentValueInset=8, FragmentIconSpace=19;
 constexpr int NativeItemCountFont=1, NativeItemCountHeight=15, NativeItemDigitWidth=8;
 constexpr int CenterSocketDiameter=64, OuterSocketDiameter=53;
-constexpr std::uint32_t GuideDetailBackground=0xFF85735Au;
 constexpr std::uint32_t PersonalLightFill=0xFFF0E1C4u;
 constexpr std::uint32_t PersonalShadeFill=0xFFE8D5B3u;
 constexpr std::uint32_t PersonalGridBorder=0xFFC0A778u;
@@ -57,8 +56,8 @@ constexpr std::uint32_t GuideUnlockedHoverFill=0xFFC3D4ADu;
 constexpr std::uint32_t SpellRowSelectedFill=0xFFD1A96Du;
 constexpr std::uint32_t SpellRowSelectedHoverFill=0xFFD9B680u;
 constexpr std::uint32_t SpellRowSelectedFrame=254; // 背包选中格的青色调色板索引。
-constexpr int NoTextShadow=0x80;
-constexpr int PersonalTextColor=NoTextShadow|12, PersonalRowTextColor=NoTextShadow|123;
+constexpr int NoTextShadow=nativeMenuSkin::NoTextShadow;
+constexpr int PersonalTextColor=nativeMenuSkin::PanelTitleInk, PersonalRowTextColor=nativeMenuSkin::PanelBodyInk;
 constexpr int PersonalMutedTextColor=NoTextShadow|124;
 constexpr int PersonalUnlockedTextColor=NoTextShadow|19;
 constexpr const wchar_t* Schools[]{L"地",L"水",L"火",L"风",L"时",L"空",L"幻"};
@@ -100,7 +99,7 @@ struct Layout {
     int socketSize,plateSize;
     int rowHeight=23;
     bool hd() const {return width==HdWidth;}
-    int font() const {return hd()?10:12;} // font.yml 中的原生宋体，16 / 12 像素。
+    int font() const {return hd()?nativeMenuSkin::PanelBodyFont:nativeMenuSkin::PanelCompactFont;}
     int fontHeight() const {return hd()?16:12;}
     int tabHeight() const {return hd()?28:TabHeight;}
     int tabWidth() const {return (rightWidth-TabGap)/2;}
@@ -231,9 +230,13 @@ void drawListRow(const WindowInstance& window,const Layout& box,int row,bool sel
     }
     if(row>0)rect(x+1,y,box.rightWidth-2,1,SpellRowDivider,223);
     rect(x+1,y+1,box.rightWidth-2,box.rowHeight-1,fill,223);
+    if(selected) {
+        rect(x+2,y+3,1,box.rowHeight-6,0xFF32776Fu,224);
+        rect(x+3,y+3,1,box.rowHeight-6,0xFFB9D3B8u,224);
+    }
 }
 void text(int x,int y,std::wstring_view value,bool enabled=true,std::optional<int> right=std::nullopt,int font=-1,int color=0) {
-    if(font<0)font=12;
+    if(font<0)font=nativeMenuSkin::PanelCompactFont;
     const int viewportWidth=render::GetRendererLogicalWidth();
     const std::array<std::int32_t,4> clip{std::max(0,x),std::max(0,y),
         std::min(viewportWidth,right.value_or(viewportWidth)),std::min(y+32,render::GetRendererLogicalHeight())};
@@ -988,10 +991,11 @@ std::int32_t update(WindowInstance& window,std::int32_t) {
     else if(state.tab!=2&&state.tab!=3&&!(repairTab&&state.tab==4)){state.tab=3;state.bagPage=0;}
     previewSelection(session,state);
     const auto box=layout(window.width,window.height,state);
-    area(window,Close,box.width-44,6,17,17);
+    area(window,Close,box.width-nativeMenuSkin::CloseInset,nativeMenuSkin::CloseY,
+        nativeMenuSkin::CloseSize,nativeMenuSkin::CloseSize);
     window.secondaryCount=1;
     window.dragRects40[0].x=24;window.dragRects40[0].y=0;
-    window.dragRects40[0].width=box.width-84;window.dragRects40[0].height=27;
+    window.dragRects40[0].width=box.width-84;window.dragRects40[0].height=35;
     const bool awaiting=state.snapshot&&state.snapshot->activationRules&&!state.snapshot->initialized;
     const int tabCount=repairTab?3:2;
     const int tabWidth=(box.rightWidth-(tabCount-1)*TabGap)/tabCount;
@@ -1045,9 +1049,9 @@ std::int32_t update(WindowInstance& window,std::int32_t) {
 void drawDetails(WindowInstance& window,const Layout& box,arcane::State& state) {
     const int left=window.x+box.right,top=window.y+box.detailTop(state.workshop);
     const int height=box.detailHeight(state.workshop);
-    if(height==0)return;
+    if(height<18)return;
     std::vector<std::wstring> lines;
-    const int lineWidth=box.rightWidth-18;
+    const int lineWidth=box.rightWidth-22;
     for(const auto& paragraph:details(state,lineWidth,box.font())) {
         if(paragraph.empty()){lines.emplace_back();continue;}
         const auto wrapped=render::Font::split(paragraph,box.font(),lineWidth);
@@ -1056,10 +1060,10 @@ void drawDetails(WindowInstance& window,const Layout& box,arcane::State& state) 
     const int lineHeight=box.hd()?19:state.workshop?16:NativeSpellDescriptionLineHeight;
     const int visible=std::max(1,(height-8)/lineHeight);
     state.detailScroll=std::clamp(state.detailScroll,0,std::max(0,static_cast<int>(lines.size())-visible));
-    rect(left,top,box.rightWidth,height,GuideDetailBackground);
+    nativeMenuSkin::DrawIvoryPane(left,top,box.rightWidth,height);
     for(int i=0;i<visible&&state.detailScroll+i<static_cast<int>(lines.size());++i) {
         const int y=top+(state.workshop||box.hd()?7:4)+i*lineHeight;
-        text(left+8,y,lines[state.detailScroll+i],true,left+box.rightWidth-8,box.font());
+        text(left+10,y,lines[state.detailScroll+i],true,left+box.rightWidth-10,box.font(),PersonalRowTextColor);
     }
     if(static_cast<int>(lines.size())>visible&&height>24) {
         const int track=height-12;
@@ -1093,19 +1097,11 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
     const int count=static_cast<int>(state.tab==1?spells.size():state.tab==2?exchange.size():
         state.tab==4?repairs.size():rowCount(state));
     const std::wstring_view title=state.workshop?L"导力工房":L"个人星盘";
-    constexpr int titleFont=1;
-    const int titleX=window.x+(window.width-render::TextMeasure(title,titleFont))/2;
-    text(titleX,window.y+11,title,true,window.x+window.width-48,titleFont,PersonalTextColor);
-    // 分割线按原像素平铺，避免拉伸或越过 432×554 图档的边缘。
-    for(int offset=0;offset<box.height-50;offset+=550) {
-        const int span=std::min(550,box.height-50-offset);
-        const render::PngRectangle divider{0,4,7,4+span};
-        render::DrawPngImage(L"effects/arcane-ui/astrolabe-rules.png",&divider,
-            right-17,window.y+32+offset,7,span,0xFFC0A873u,222);
-    }
+    nativeMenuSkin::DrawPanelTitle(window,title,3);
+    nativeMenuSkin::DrawSpine(right-14,window.y+TabY,box.height-53);
     const int captionY=window.y+TabY+(box.hd()?5:3);
-    if(state.workshop)text(left,captionY,state.tab==4?L"魔晶修复":state.tab==2?L"制作魔晶":L"晶孔维护",true,left+94,box.font(),bodyColor);
-    else text(left,captionY,L"魔晶配置",true,right-25,box.font(),bodyColor);
+    const auto section=state.workshop?(state.tab==4?L"魔晶修复":state.tab==2?L"制作魔晶":L"晶孔维护"):L"魔晶配置";
+    nativeMenuSkin::DrawNameplate(left,window.y+TabY,100,section,3);
     if(snapshot) {
         const auto limit=state.workshop?L"晶孔上限 Lv"+std::to_wstring(snapshot->maxSocketGrade):
             L"魔晶上限 Lv"+std::to_wstring(snapshot->maxItemLevel);
@@ -1119,7 +1115,7 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
         text(right-28-render::TextMeasure(limit,box.font()),captionY,
             limit,true,right-26,box.font(),bodyColor);
     }
-    rule(left,window.y+TabY+box.tabHeight()-1,right-left-27,false,ruleColor);
+    nativeMenuSkin::DrawDivider(left,window.y+TabY+box.tabHeight()+2,right-left-27);
     const bool awaiting=snapshot&&snapshot->activationRules&&!snapshot->initialized;
     if(!state.workshop&&!awaiting) {
         button(window,SpellTab,L"可用魔法",true,!state.showGuide);
@@ -1286,8 +1282,8 @@ std::int32_t draw(WindowInstance& window, std::int32_t) {
         }
     }
     if (awaiting) {
-        text(right,window.y+36,L"星 盘 激 活",true,edge,1,state.workshop?120:bodyColor);
-        rule(right,window.y+54,box.rightWidth,false,ruleColor);
+        text(right,window.y+43,L"星盘激活",true,edge,box.font(),bodyColor);
+        nativeMenuSkin::DrawDivider(right,window.y+64,box.rightWidth);
         const int top=window.y+box.height/2-76;
         centered(box.font(),right,top,box.rightWidth,L"星盘尚未激活",true,bodyColor);
         centered(box.font(),right,top+34,box.rightWidth,state.workshop?L"星盘线路由职业决定。":L"请找法兰城星盘技师免费激活。",true,bodyColor);
@@ -1427,6 +1423,17 @@ void WindowArcane_ArrangeWithInventory(session::ClientSession& session) {
     auto* inventory = detail::WindowRuntime_States(session)[WindowId_Inventory].window;
     if (!window || !inventory || session.TacticalProtocol().arcane.workshop ||
         (window->state & 0x8000u) || (inventory->state & 0x8000u)) return;
+    if (WindowRuntime_HasPopupPosition(session, WindowId_Arcane, 1)) {
+        WindowRuntime_ClampPopupPosition(*window);
+        return;
+    }
+    const bool preserveInventory = WindowRuntime_HasPopupPosition(session, WindowId_Inventory);
+    const int inventoryX = inventory->x, inventoryY = inventory->y;
+    const auto finishPlacement = [&] {
+        if (preserveInventory) { inventory->x = inventoryX; inventory->y = inventoryY; }
+        WindowRuntime_ClampPopupPosition(*window);
+        WindowRuntime_ClampPopupPosition(*inventory);
+    };
     const int width = render::GetRendererLogicalWidth(), height = render::GetRendererLogicalHeight();
     if (detail::useHdLayout(width,height)) {
         window->width = detail::HdWidth;
@@ -1441,6 +1448,7 @@ void WindowArcane_ArrangeWithInventory(session::ClientSession& session) {
             window->x = (inventory->x - window->width) / 2;
             window->y = std::max(6, (inventory->y - window->height + 12) / 2);
         }
+        finishPlacement();
         return;
     }
     const int available = width - 514;
@@ -1453,6 +1461,7 @@ void WindowArcane_ArrangeWithInventory(session::ClientSession& session) {
         inventory->x = window->width + 224;
         inventory->y = std::max(0, (height - inventory->height) / 2);
     }
+    finishPlacement();
 }
 void WindowArcane_Open(session::ClientSession& session,bool workshop) {
     if(!arcane::CanOperate(session))return;
@@ -1461,6 +1470,7 @@ void WindowArcane_Open(session::ClientSession& session,bool workshop) {
     if(window&&!workshop&&!state.workshop){state.workshop=false;window->state|=0x8000u;return;}
     if(!window)window=WindowRuntime_Open(session,WindowId_Arcane);
     if(!window)return;
+    WindowRuntime_RememberPopupPosition(*window);
     window->state&=~std::uint32_t{0x8000u};
     const int width=render::GetRendererLogicalWidth(),height=render::GetRendererLogicalHeight();
     const int standardWidth=width>=884&&height>=624?860:width>=744&&height>=544?720:620;
@@ -1468,6 +1478,8 @@ void WindowArcane_Open(session::ClientSession& session,bool workshop) {
     window->width=detail::useHdLayout(width,height)?detail::HdWidth:detail::arcaneWindowWidth(widthTier,width);
     window->x=std::max(0,(width-window->width)/2);
     detail::placeArcaneVertical(*window,height,standardWidth);
+    window->popupPositionBound=false;
+    WindowRuntime_UsePopupPosition(*window,workshop?2u:1u);
     window->category=workshop?2:4;
     if(detail::WindowDrag_ReadKind(session)==arcane::socketDragKind)WindowDrag_Cancel(session);
     state.drag.reset();
