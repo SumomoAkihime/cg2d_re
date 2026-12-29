@@ -291,6 +291,7 @@ struct ViewState {
     std::uint64_t nextTerrainRead = 0;
     int terrainReport = -1;
     bool bossTerrain = false;
+    int sceneryScene = 0; // 只按既有地图身份与完整障碍模板匹配，不扩展快照协议。
     std::uint64_t turnSequence = 0;
     ViewPoint camera, cameraGoal, edgeDirection;
     ViewPoint gamepadPan{};

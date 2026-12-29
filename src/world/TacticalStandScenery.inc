@@ -640,9 +640,34 @@ constexpr const char* kStandBaptismWalls[] {
 #include "TacticalCurseScenery.inc"
 #include "TacticalIceWindScenery.inc"
 
+int ResolveSceneryScene(const ViewState& view)
+{
+    const auto& ground = *view.ground;
+    if (ground.mapType != 0) return 0;
+    if (ground.bossScene) return ground.bossScene;
+    int result = 0;
+    bool ambiguous = false;
+    const auto match = [&](int scene, int arena, const auto& walls) {
+        // 上游解析器明确关联 scene / 100、mapId 与 arena；另核对全部逻辑障碍。
+        if (ground.mapId != scene / 100 || ground.arena != arena) return;
+        for (int i = 0; i < kBoardCells; ++i)
+            if (view.visual.blocked.test(i) != (walls[i / kBoardWidth][i % kBoardWidth] == 'X')) return;
+        if (result && result != scene) ambiguous = true;
+        result = scene;
+    };
+    match(1100401, 1, kStandCaveWalls);
+    match(1550701, 2, kStandForestWalls);
+    match(1651101, 2, kStandSanctumWalls);
+    match(2400101, 2, kStandBaptismWalls);
+    for (const auto& entry : kCurseScenery) match(entry.scene, 2, entry.walls);
+    for (const auto& entry : kIceWindScenery) match(entry.scene, 2, entry.walls);
+    // 同一地图若存在无法由障碍区分的多种场景，沿用原有地面。
+    return ambiguous ? 0 : result;
+}
+
 bool PrepareBossScenery(ViewState& view)
 {
-    const auto scene = view.ground->bossScene;
+    const auto scene = view.sceneryScene;
     const auto* trial = FindCurseScenery(scene);
     const auto* stage = FindIceWindScenery(scene);
     const auto* walls = stage ? stage->walls : trial ? trial->walls : scene == 1100401 ? kStandCaveWalls : scene == 1550701 ? kStandForestWalls :
