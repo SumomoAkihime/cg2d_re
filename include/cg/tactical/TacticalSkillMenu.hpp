@@ -44,17 +44,22 @@ struct SkillMenuLayout {
 };
 inline constexpr int kSkillMenuMaxRows = 10;
 
-inline SkillMenuLayout ReadSkillMenuLayout(int width, int height) noexcept
+inline SkillMenuLayout ReadSkillMenuLayout(int width, int height, int count = kSkillMenuMaxRows) noexcept
 {
-    const auto layout = [](int panelWidth, int panelHeight, int margin, int rows) {
-        constexpr int rowY = 56, rowHeight = 23;
-        return SkillMenuLayout{panelWidth, panelHeight, 12, 12, 12,
-            margin, 31, 20, rowY, rowHeight, rows, rowY + rows * rowHeight + 5, panelHeight - 41};
+    const bool hd = width >= 1000 && height >= 700;
+    const auto layout = [hd, count](int panelWidth, int fullHeight, int margin, int capacity) {
+        constexpr int rowY = 65;
+        const int rowHeight = hd ? 25 : 23;
+        constexpr int font = 12;
+        const int rows = std::clamp(count, hd ? 2 : 4, capacity);
+        const int panelHeight = fullHeight - (capacity - rows) * rowHeight;
+        return SkillMenuLayout{panelWidth, panelHeight, font, font, 1,
+            margin, 39, 20, rowY, rowHeight, rows, rowY + rows * rowHeight + 7, panelHeight - 41};
     };
-    if (width >= 1500 && height >= 1000) return layout(620, 442, 26, kSkillMenuMaxRows);
-    if (width >= 1000 && height >= 700) return layout(530, 430, 24, kSkillMenuMaxRows);
-    if (width >= 760 && height >= 580) return layout(510, 414, 22, 9);
-    return layout(436, 344, 20, 6);
+    if (width >= 1500 && height >= 1000) return layout(620, 500, 26, kSkillMenuMaxRows);
+    if (hd) return layout(530, 486, 24, kSkillMenuMaxRows);
+    if (width >= 760 && height >= 580) return layout(510, 423, 22, 9);
+    return layout(436, 353, 20, 6);
 }
 
 int SkillGroup(const Skill& skill);
