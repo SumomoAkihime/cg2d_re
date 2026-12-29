@@ -1034,9 +1034,11 @@ std::int32_t WindowChat_RestoreInput(session::ClientSession& session)
         const std::int32_t x = window->x;
         static_cast<void>(WindowInput_ActivateElement(session, &inputs.chatPrototype, x, y, 3));
         auto* const handleInputElement = WindowRuntime_States(session)[WindowId_CompactChat].window ? WindowRuntime_States(session)[WindowId_CompactChat].window->FindElementById(WindowChatElementId::HandleInput) : nullptr;
-        if (handleInputElement) {
-            session.UiFrame().native.pointer.focusedElementData = handleInputElement->data.input;
-        }
+        if (!handleInputElement || !handleInputElement->data.input) return 0;
+        // HUD hiding can skip the new chat window's initialization update.
+        // Bind its borrowed context before publishing the restored focus.
+        handleInputElement->data.input->context = &inputs.chat;
+        session.UiFrame().native.pointer.focusedElementData = handleInputElement->data.input;
         input::SetContext_44B330(session, &inputs.chat);
         return 1;
     }
@@ -1072,9 +1074,10 @@ std::int32_t WindowChat_RestoreInput(session::ClientSession& session)
         }
     }
     auto* const handleInputElement = WindowRuntime_States(session)[WindowId_Chat].window ? WindowRuntime_States(session)[WindowId_Chat].window->FindElementById(WindowChatElementId::HandleInput) : nullptr;
-    if (handleInputElement) {
-        session.UiFrame().native.pointer.focusedElementData = handleInputElement->data.input;
-    }
+    if (!handleInputElement || !handleInputElement->data.input) return 0;
+    // The map chat window may have been created while its HUD was hidden.
+    handleInputElement->data.input->context = &inputs.chat;
+    session.UiFrame().native.pointer.focusedElementData = handleInputElement->data.input;
     input::SetContext_44B330(session, &inputs.chat);
     return 1;
 }
