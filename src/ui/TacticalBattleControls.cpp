@@ -3796,9 +3796,19 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         }
     }
     const bool gamepadAim = ValidCell(controls.gamepadAimCell) && !OtherPanelInFront(session, false);
+    const Unit* pointerTarget = nullptr;
+    if (!gamepadAim && !cardTarget && mouse && !pointerWasCaptured && choice.kind != Kind::Move
+        && selection.aim != Aim::Ground) {
+        const int x = mouse->mouseX.Peek();
+        const int y = mouse->mouseY.Peek();
+        if (platform::IsSessionInputTarget(session) && platform::IsClientWindowForeground()
+            && platform::IsPointerInGameClient() && !ControlsCover(session, x, y)) {
+            pointerTarget = PointerBattleRecipient(session, state, unit, controls.selection, x, y, hoverCell);
+        }
+    }
     const int target = UpdateHighlight(controls.highlight, state, *unit, choice,
-        gamepadAim ? controls.gamepadAimCell : cardTarget ? cardTarget->cell : hoverCell,
-        gamepadAim ? controls.gamepadAimUnit : cardTarget ? cardTarget->id : -1);
+        gamepadAim ? controls.gamepadAimCell : cardTarget ? cardTarget->cell : pointerTarget ? pointerTarget->cell : hoverCell,
+        gamepadAim ? controls.gamepadAimUnit : cardTarget ? cardTarget->id : pointerTarget ? pointerTarget->id : -1);
     controls.gamepadAimValid = gamepadAim && target >= 0;
     if ((edges & platform::LegacyMouseEdge_LDown) != 0) {
         if (target >= 0) {
