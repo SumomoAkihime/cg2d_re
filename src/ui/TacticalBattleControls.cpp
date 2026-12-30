@@ -1891,8 +1891,156 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
 }
 
 // 战场由快照白名单确认。只提示已进入准备队列的动作，优先展示最早释放的一项。
-const wchar_t* DragonCastName(int tech)
+#include "TacticalDojoNotices.inc"
+
+struct ExpeditionNotice {
+    int scene, wave;
+    const wchar_t* title;
+    const wchar_t* hint;
+};
+constexpr ExpeditionNotice kExpeditionNotices[] = {
+#include "TacticalLeagueNotices.inc"
+#include "TacticalEncoreNotices.inc"
+#include "TacticalOutpostNotices.inc"
+#include "TacticalRoamingNotices.inc"
+#include "TacticalFrontierNotices.inc"
+#include "TacticalJourneyNotices.inc"
+#include "TacticalHeritageNotices.inc"
+};
+
+const ExpeditionNotice* FindFixedBattleNotice(int scene, int wave)
 {
+    static constexpr ExpeditionNotice notices[] = {
+#include "TacticalFixedBattleNotices.inc"
+    };
+    for (const auto& notice : notices) {
+        if (notice.scene == scene && (notice.wave == 0 || notice.wave == wave)) return &notice;
+    }
+    return nullptr;
+}
+
+const wchar_t* DragonCastName(int scene, int tech)
+{
+    if (IsDojoScene(scene) || IsExpeditionScene(scene)) return ChallengeCastName(tech);
+    if (IsClassicScene(scene)) {
+        switch (tech) {
+        case 9304: return L"召唤骷髅与蜥蜴";
+        case 9303: case 9305: return L"召唤祢宜";
+        case 9302: return L"祢宜呼援";
+        case 9707: return L"大地之怒";
+        case 4302: return L"强力遗忘";
+        case 96000: return L"石之锤";
+        case 96002: return L"水之矢";
+        case 96004: return L"火之矢";
+        case 96009: return L"巨石冲击";
+        case 96010: return L"岩石之云";
+        case 96015: return L"钻石星尘";
+        case 96020: return L"火之矢·改";
+        case 96024: return L"风之领域";
+        case 96037: return L"吸血魔法";
+        case 96074: return L"回复术·复";
+        default: return nullptr;
+        }
+    }
+    if (scene == 5239901 && tech == 4954) return L"全场遗忘";
+    if (scene == 5239901 && tech == 9707) return L"大地之怒";
+    if (scene == 5221301 && tech == 4809) return L"全场混乱";
+    if (scene == 1432901 && tech == 9707) return L"大地之怒";
+    if ((IsArgosScene(scene) || IsSkyCityScene(scene)) && tech == 96001) return L"大地之枪";
+    if (IsLightDarkScene(scene) || IsArgosScene(scene) || IsSkyCityScene(scene) || IsDangerGameScene(scene)) {
+        switch (tech) {
+        case 8803: return L"全场魔封";
+        case 9707: return L"大地之怒";
+        }
+    }
+    if (IsFairyTaleScene(scene)) {
+        switch (tech) {
+        case 9308: return L"召唤圣兽分身";
+        case 9707: return L"大地之怒";
+        }
+    }
+    if (IsLightDarkScene(scene) || IsArgosScene(scene) || IsSkyCityScene(scene) || IsDangerGameScene(scene) || IsFairyTaleScene(scene) || IsSnowLadyScene(scene)) {
+        switch (tech) {
+        case 3804: return L"强力中毒";
+        case 3904: return L"强力昏睡";
+        case 4004: return L"强力石化";
+        case 96016: return L"冰狱冥嚎";
+        case 96074: return L"回复术·复";
+        }
+    }
+    if (IsSkyIsleScene(scene)) {
+        switch (tech) {
+        case 9306: return L"召唤术式";
+        case 9707: return L"大地之怒";
+        case 96074: return L"回复术·复";
+        }
+    }
+    if (IsLightDarkScene(scene) || IsArgosScene(scene) || IsSkyCityScene(scene) || IsDangerGameScene(scene) || IsFairyTaleScene(scene) ||
+        IsSnowLadyScene(scene) || IsSkyIsleScene(scene) ||
+        IsMoonstoneScene(scene) || IsStarleafScene(scene) ||
+        IsMoleScene(scene) || IsColeusScene(scene)) {
+        switch (tech) {
+        case 4404: return L"全场中毒";
+        case 4954: return L"全场遗忘";
+        case 4204: return L"强力混乱";
+        case 4302: return L"强力遗忘";
+        case 25704: return L"戒骄戒躁";
+        case 96003: return L"冰蓝冲击";
+        case 96005: return L"螺旋之炎";
+        case 96008: return L"岩石之息";
+        case 96010: return L"岩石之云";
+        case 96014: return L"水蓝轰炸";
+        case 96015: return L"钻石星尘";
+        case 96017: return L"炎之箭";
+        case 96018: return L"燃烧之息";
+        case 96024: return L"风之领域";
+        case 96025: return L"狂怒风暴";
+        case 96027: return L"闪电光束";
+        case 96030: return L"风之枪";
+        case 96071: return L"中回复术";
+        }
+    }
+    if (IsFlowerScene(scene)) {
+        switch (tech) {
+        case 8803: return L"全场魔封";
+        case 9707: return L"大地之怒";
+        case 96005: return L"螺旋之炎";
+        case 96009: return L"巨石冲击";
+        case 96014: return L"水蓝轰炸";
+        case 96015: return L"钻石星尘";
+        }
+    }
+    if (IsPrincessScene(scene)) {
+        switch (tech) {
+        case 96004: return L"火之矢";
+        case 96006: return L"风之轮";
+        case 96024: return L"风之领域";
+        case 96071: return L"中回复术";
+        }
+    }
+    if (IsKangouScene(scene)) {
+        switch (tech) {
+        case 4554: return L"全场昏睡";
+        case 4204: return L"强力混乱";
+        case 96000: return L"石之锤";
+        case 96003: return L"冰蓝冲击";
+        case 96006: return L"风之轮";
+        case 96009: return L"巨石冲击";
+        case 96017: return L"炎之箭";
+        case 96043: return L"大地之障";
+        }
+    }
+    if (IsAlchemyScene(scene) || scene == 5221301 || IsKangouScene(scene)) {
+        switch (tech) {
+        case 3406: return L"单体石化";
+        case 3606: return L"单体混乱";
+        case 96010: return L"岩石之云";
+        case 96015: return L"钻石星尘";
+        case 96005: return L"螺旋之炎";
+        case 96024: return L"风之领域";
+        case 96027: return L"闪电光束";
+        }
+    }
     switch (tech) {
     case 9300: return L"召唤麒麟";
     case 9301: return L"召唤援军";
@@ -1903,6 +2051,7 @@ const wchar_t* DragonCastName(int tech)
     case 9751: return L"大地之怒";
     case 8850: return L"全场魔封";
     case 8653: return L"强力即死";
+    case 8200: return L"自爆";
     case 8300: return L"献祭";
     case 96071: return L"单体补血";
     case 96075: return L"群体补血";
@@ -1924,14 +2073,19 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
     const bool towerBarrage = scene == 2016601 || scene == 2016801 || scene == 2011201;
     const bool dragon = scene == 2011401 || scene == 2011601;
     const bool campaignScene = IsDragonScene(scene) || IsMedalScene(scene) || IsAmberScene(scene) ||
-        IsSingerScene(scene) || IsDawnScene(scene) || IsBaptismScene(scene) || IsHillsideScene(scene);
+        IsSingerScene(scene) || IsDawnScene(scene) || IsBaptismScene(scene) || IsHillsideScene(scene) ||
+        IsVillageScene(scene) || IsSenroScene(scene) || IsWonderScene(scene) || IsSinsScene(scene) || IsBondsScene(scene) ||
+        IsTrigramsScene(scene) || IsVortexScene(scene) || IsAlchemyScene(scene) || IsUndercurrentScene(scene) ||
+        IsKecunScene(scene) || IsKangouScene(scene) || IsPrincessScene(scene) || IsFlowerScene(scene) ||
+        IsColeusScene(scene) || IsMoleScene(scene) || IsStarleafScene(scene) || IsMoonstoneScene(scene) || IsSkyIsleScene(scene) ||
+        IsSnowLadyScene(scene) || IsFairyTaleScene(scene) || IsDangerGameScene(scene) || IsSkyCityScene(scene) || IsArgosScene(scene) || IsLightDarkScene(scene) || IsClassicScene(scene) || IsDojoScene(scene) || IsExpeditionScene(scene);
     const Cast* next = nullptr;
     const Unit* marked = nullptr;
     for (const auto& cast : visual.casts) {
         const auto* target = BossWarningTarget(visual, cast);
         const auto* source = FindUnit(visual, cast.unit);
         const bool special = source && source->enemy && EligibleRecipient(*source, false) &&
-            ((campaignScene && DragonCastName(cast.tech)) || (source->size == 3 &&
+            ((campaignScene && DragonCastName(scene, cast.tech)) || (source->size == 3 &&
             ((scene == 1550701 && (cast.tech == 96000 || cast.tech == 96075 || cast.tech == 9301)) ||
              (scene == 2401801 && cast.tech == 9301) ||
              (scene == 2404801 && (cast.tech == 96071 || cast.tech == 96075)) ||
@@ -1954,18 +2108,24 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
     std::wstring text;
     std::wstring_view hint;
     if (!next) {
-        if (scene == 420101) {
-            text = L"夜祷墓园";
-            hint = L"亡魂只能召唤一次，打断可阻止援军";
-        } else if (scene == 5200301) {
-            text = L"深海潮道";
-            hint = L"水晶螃蟹从两翼接近，注意领主的弹幕";
-        } else if (scene == 5200901) {
-            text = L"圣山双巢";
-            hint = L"幼鸟会施放石化，近身留意重击";
-        } else if (scene == 5201601) {
-            text = L"旧海残礁";
-            hint = L"修特轮换冰风与吸血，低血时注意昏睡";
+        if (IsExpeditionScene(scene)) {
+            const int noticeWave=scene==5235401 ? 1 : static_cast<int>(visual.wave);
+            for (const auto& notice : kExpeditionNotices) {
+                if (notice.scene != scene || notice.wave != noticeWave) continue;
+                text = notice.title;
+                hint = notice.hint;
+                break;
+            }
+        } else if (scene == 930001 && visual.wave == 2) {
+            text = L"第100道场 · 大鳄";
+            hint = L"弱风，避开点名，打断蓄力重击";
+        } else if (IsDojoScene(scene)) {
+            const auto& notice = kDojoNotices[scene / 100 - 9201];
+            text = notice.title;
+            hint = notice.hint;
+        } else if (const auto* fixed = FindFixedBattleNotice(scene, static_cast<int>(visual.wave))) {
+            text = fixed->title;
+            hint = fixed->hint;
         } else if (scene == 5203101 || scene == 5203401 || scene == 5203701 || scene == 5204001) {
             text = L"地狱守门人";
             hint = scene == 5203101 ? L"防备石化，低血时可能自疗" :
@@ -2052,8 +2212,14 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
     } else if (!marked) {
         if (campaignScene) {
             const auto* source = FindUnit(visual, next->unit);
-            const auto* title = DragonCastName(next->tech);
-            if (scene == 5234301 && next->tech == 9301) {
+            const auto* title = DragonCastName(scene, next->tech);
+            if (scene == 5223601 && next->tech == 9301) {
+                title = L"召唤细胞分裂";
+            } else if (scene == 5223701 && next->tech == 9301) {
+                title = L"召唤教团守卫";
+            } else if (scene == 5229701 && next->tech == 9303) {
+                title = L"召唤僵尸或腐尸";
+            } else if ((scene == 5234301 || scene == 5211201) && next->tech == 9301) {
                 title = L"召唤改造僵尸";
             } else if (scene == 5234601 && next->tech == 9301) {
                 title = L"召唤鼠群";
@@ -2066,9 +2232,17 @@ void DrawBossWarning(session::ClientSession& session, const Snapshot& visual, in
             if (!source || !title) return;
             text = DisplayName(*source) + L" · " + title;
             switch (next->tech) {
-            case 9300: case 9301: case 9302: case 9303: hint = L"打断可阻止本次增援"; break;
-            case 9751: case 8850: case 4854: case 96032: hint = L"全场生效，优先打断"; break;
-            case 8300: case 96071: case 96075: hint = L"打断可阻止敌方回血"; break;
+            case 9300: case 9301: case 9302: case 9303: case 9304: case 9305: hint = L"打断可阻止本次增援"; break;
+            case 4404: case 4554: case 4954: case 8803: case 9707:
+            case 9751: case 8850: case 4809: case 4854: case 96032: hint = L"全场生效，优先打断"; break;
+            case 96043: hint = L"可打断护盾，或先处理其他敌人"; break;
+            case 4204: case 4302: case 3406: case 3606: hint = L"优先打断，命中后可净化"; break;
+            case 96027: case 96030: hint = L"避开施法直线或打断施法"; break;
+            case 25704: hint = L"蓄力重击，优先打断"; break;
+            case 8200:
+                hint = scene == 3199501 ? L"撤出地雷周围三格，或打断自爆" : L"远离僵尸周围三格，或打断自爆";
+                break;
+            case 8300: case 96071: case 96074: case 96075: hint = L"打断可阻止敌方回血"; break;
             default: hint = L"避开落点或打断施法"; break;
             }
         } else if (dragon) {

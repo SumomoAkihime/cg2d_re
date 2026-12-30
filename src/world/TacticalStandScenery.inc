@@ -643,8 +643,9 @@ constexpr const char* kStandBaptismWalls[] {
 int ResolveSceneryScene(const ViewState& view)
 {
     const auto& ground = *view.ground;
-    if (ground.mapType != 0) return 0;
+    // 实例地图只接受协议已核对的场景，禁止用临时楼层号猜测配置。
     if (ground.bossScene) return ground.bossScene;
+    if (ground.mapType != 0) return 0;
     int result = 0;
     bool ambiguous = false;
     const auto match = [&](int scene, int arena, const auto& walls) {
@@ -660,7 +661,8 @@ int ResolveSceneryScene(const ViewState& view)
     match(1651101, 2, kStandSanctumWalls);
     match(2400101, 2, kStandBaptismWalls);
     for (const auto& entry : kCurseScenery) match(entry.scene, 2, entry.walls);
-    for (const auto& entry : kIceWindScenery) match(entry.scene, 2, entry.walls);
+    for (const auto& entry : kIceWindScenery)
+        if (!IsDungeonExpedition(entry.scene) && entry.scene != 114801) match(entry.scene, 2, entry.walls);
     // 同一地图若存在无法由障碍区分的多种场景，沿用原有地面。
     return ambiguous ? 0 : result;
 }

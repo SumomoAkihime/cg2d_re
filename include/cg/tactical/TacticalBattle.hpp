@@ -176,6 +176,234 @@ inline constexpr int kStorySceneCapability = 64;
 inline constexpr int kCurseSceneCapability = 65;
 inline constexpr int kIceWindSceneCapability = 66;
 inline constexpr int kSixTowerCapability = 67;
+inline constexpr int kExpeditionSceneCapability = 101;
+inline constexpr bool IsDungeonExpedition(int scene) {
+    switch (scene) {
+    case 301:
+    case 10201:
+    case 10301:
+    case 20001:
+    case 20101:
+    case 20201:
+    case 20301:
+    case 20401:
+    case 30301:
+    case 30302:
+    case 30401:
+    case 40401:
+    case 92501:
+    case 94601:
+    case 94602:
+    case 95001:
+    case 103501:
+    case 103502:
+    case 106201:
+    case 106801:
+    case 112201:
+    case 112202:
+    case 112203:
+    case 115401:
+    case 117601:
+    case 250401:
+    case 300701:
+    case 3231101:
+    case 3231201:
+    case 3231301:
+    case 3231401:
+    case 3231501:
+        return true;
+    default: return false;
+    }
+}
+inline constexpr bool IsExpeditionScene(int scene) {
+    switch (scene) {
+#include "TacticalLeagueScenes.inc"
+#include "TacticalEncoreScenes.inc"
+#include "TacticalOutpostScenes.inc"
+#include "TacticalRoamingScenes.inc"
+#include "TacticalFrontierScenes.inc"
+#include "TacticalJourneyScenes.inc"
+#include "TacticalHeritageScenes.inc"
+        return true;
+    default: return false;
+    }
+}
+inline constexpr int kDojoSceneCapability = 100;
+inline constexpr bool IsDojoScene(int scene) {
+    return scene>=920101 && scene<=930001 && scene%100==1;
+}
+inline constexpr int kClassicSceneCapability = 99;
+inline constexpr bool IsClassicScene(int scene) {
+    return scene == 1101801 || scene == 1650301 || scene == 1550501 || scene == 1650801 ||
+        scene == 2300101 || scene == 3400501 || scene == 3400502 || scene == 3400503;
+}
+inline constexpr int kLightDarkSceneCapability = 98;
+inline constexpr bool IsLightDarkScene(int scene) {
+    return scene == 2722101 || scene == 2734401 || scene == 2735301 || scene == 2735101 ||
+        scene == 2736101 || scene == 2736601 || scene == 2738001 || scene == 2724101 ||
+        scene == 2720601 || scene == 2724901 || scene == 2725601;
+}
+inline constexpr int kArgosSceneCapability = 97;
+inline constexpr bool IsArgosScene(int scene) {
+    return scene == 2502601 || scene == 2502001 || scene == 2502002 || scene == 2502901 ||
+        scene == 2502902 || scene == 2502401 || scene == 2504001 || scene == 2504901 ||
+        scene == 2505201 || scene == 2501301 || scene == 2505501 || scene == 2505801 ||
+        scene == 2506701 || scene == 2507101 || scene == 2507301 || scene == 2507501 ||
+        scene == 2507701 || scene == 2500301 || scene == 2508001 || scene == 2512301 ||
+        scene == 2513401 || scene == 2513601 || scene == 2513801 || scene == 2514001 ||
+        scene == 2514201 || scene == 2514401 || scene == 2514601 || scene == 2514801 ||
+        scene == 2515001 || scene == 2515201 || scene == 2515401 || scene == 2515601 ||
+        scene == 2516201 || scene == 2516601 || scene == 2517201 || scene == 2517801 ||
+        scene == 2519001 || scene == 2519801 || scene == 2520901 || scene == 2521301 ||
+        scene == 2521901 || scene == 2523401 || scene == 2523901;
+}
+inline constexpr int kSkyCitySceneCapability = 96;
+inline constexpr bool IsSkyCityScene(int scene) {
+    return scene == 2751801 || scene == 2752801 || scene == 2753101 || scene == 2753601 ||
+        scene == 2754101 || scene == 2755001 || scene == 2755301 || scene == 2761701 ||
+        scene == 2760301 || scene == 2762501 || scene == 2763701 || scene == 2764301 ||
+        scene == 2764901 || scene == 2765501 || scene == 2765801 || scene == 2767701 ||
+        scene == 2766801 || scene == 2766901 || scene == 2770101 || scene == 2771401 ||
+        scene == 2772401 || scene == 2773701 || scene == 2775601 || scene == 2776001 ||
+        scene == 2777501;
+}
+inline constexpr int kDangerGameSceneCapability = 95;
+inline constexpr bool IsDangerGameScene(int scene) {
+    return scene == 100001 || scene == 5500301 || scene == 4360001 || scene == 420103 ||
+        scene == 5500701 || scene == 5501801 || scene == 5502001 || scene == 5502002 ||
+        scene == 5503101 || scene == 5500801 || scene == 5504101 || scene == 5504401 ||
+        scene == 5504601 || scene == 5504301 || scene == 5505201 || scene == 5505401 ||
+        scene == 5505601 || scene == 5505801 || scene == 5506201 || scene == 5506901 ||
+        scene == 5502401 || scene == 5510401 || scene == 5510801 || scene == 5511201 ||
+        scene == 5511801 || scene == 5512201 || scene == 5512701 || scene == 5514701 ||
+        scene == 5515601 || scene == 5515901 || scene == 5502402 || scene == 5509601 ||
+        scene == 5516501 || scene == 5516701 || scene == 5517601 || scene == 5517901;
+}
+inline constexpr int kFairyTaleSceneCapability = 94;
+inline constexpr bool IsFairyTaleScene(int scene) {
+    return scene == 2311201 || scene == 2311301 || scene == 2311701 || scene == 2311501 ||
+        scene == 2312001 || scene == 2312301 || scene == 2312601 || scene == 2312901 ||
+        scene == 2313101 || scene == 2313301 || scene == 2313302 || scene == 2314901 ||
+        scene == 2315001 || scene == 2316401 || scene == 2316001 || scene == 2317101 ||
+        scene == 2317601 || scene == 2317801 || scene == 2318101 || scene == 2320001 ||
+        scene == 2320201 || scene == 2321301 || scene == 2314601 || scene == 2314301 ||
+        scene == 114801 || scene == 2321401 || scene == 2321601 || scene == 2321701;
+}
+inline constexpr int kSnowLadySceneCapability = 93;
+inline constexpr bool IsSnowLadyScene(int scene) {
+    return scene == 2304401 || scene == 2305301 || scene == 3600301 || scene == 3600201 ||
+        scene == 3600101 || scene == 2306101 || scene == 2306201 || scene == 2306301 ||
+        scene == 2306401 || scene == 2306501 || scene == 2306601 || scene == 2306702 ||
+        scene == 2306701 || scene == 2306801 || scene == 2307801 || scene == 2307901 ||
+        scene == 2308201 || scene == 2308501 || scene == 2308801 || scene == 2309101 ||
+        scene == 2309401 || scene == 2309901 || scene == 2309902;
+}
+inline constexpr int kSkyIsleSceneCapability = 92;
+inline constexpr bool IsSkyIsleScene(int scene) {
+    return scene == 1700101 || scene == 1701701 || scene == 1701301 || scene == 1702701 ||
+        scene == 1702001 || scene == 1702101 || scene == 1702301 || scene == 1702401 ||
+        scene == 1700102 || scene == 1704201 || scene == 1704301 || scene == 1703601 ||
+        scene == 1705001 || scene == 1705301 || scene == 1706901 || scene == 1705801;
+}
+inline constexpr int kMoonstoneSceneCapability = 91;
+inline constexpr bool IsMoonstoneScene(int scene) {
+    return scene == 4315201 || scene == 1429701 || scene == 1430301 || scene == 1430501 ||
+        scene == 1430901 || scene == 1431301 || scene == 1431701 || scene == 1432401 ||
+        scene == 1432901;
+}
+inline constexpr int kStarleafSceneCapability = 90;
+inline constexpr bool IsStarleafScene(int scene) {
+    return scene == 1721901 || scene == 1722301 || scene == 1722601 || scene == 1722701 ||
+        scene == 1722801 || scene == 1722901 || scene == 1723001 || scene == 1723101 ||
+        scene == 1723201 || scene == 1724001 || scene == 1721401 || scene == 1721402 ||
+        scene == 1723901;
+}
+inline constexpr int kMoleSceneCapability = 89;
+inline constexpr bool IsMoleScene(int scene) {
+    return scene == 2530301 || scene == 2530801 || scene == 2531001 || scene == 2531301 ||
+        scene == 2531401 || scene == 2531701 || scene == 2532101 || scene == 2533001;
+}
+inline constexpr int kColeusSceneCapability = 88;
+inline constexpr bool IsColeusScene(int scene) {
+    return scene == 3001201 || scene == 3001202 || scene == 3224601 || scene == 3221201 ||
+        scene == 3222601 || scene == 3222801 || scene == 3223001 || scene == 3221501 ||
+        scene == 3223201;
+}
+inline constexpr int kFlowerSceneCapability = 87;
+inline constexpr bool IsFlowerScene(int scene) {
+    return scene == 3213701 || scene == 3213801 || scene == 3219501 || scene == 3219301;
+}
+inline constexpr int kPrincessSceneCapability = 86;
+inline constexpr bool IsPrincessScene(int scene) {
+    return scene == 3199501 || scene == 3180001 || scene == 3180401;
+}
+inline constexpr int kKangouSceneCapability = 85;
+inline constexpr bool IsKangouScene(int scene) {
+    return scene == 5221501 || scene == 5221601 || scene == 420102 || scene == 5221901 ||
+        scene == 5221902 || scene == 5222101 || scene == 5222501 || scene == 5223201;
+}
+inline constexpr int kKecunSceneCapability = 84;
+inline constexpr bool IsKecunScene(int scene) {
+    return scene == 5239901 || scene == 5240201 || scene == 5240202 || scene == 5240203 ||
+        scene == 5240204 || scene == 5239501;
+}
+inline constexpr int kUndercurrentSceneCapability = 83;
+inline constexpr bool IsUndercurrentScene(int scene) {
+    return scene == 10001 || scene == 118401 || scene == 5221301;
+}
+inline constexpr int kAlchemySceneCapability = 82;
+inline constexpr bool IsAlchemyScene(int scene) {
+    return scene == 5215301 || scene == 5215701 || scene == 5216201 || scene == 5216101 ||
+        scene == 5216601 || scene == 5216701;
+}
+inline constexpr int kVortexSceneCapability = 81;
+inline constexpr bool IsVortexScene(int scene) {
+    return scene == 5223601 || scene == 5223701 || scene == 5224101 || scene == 5224401 ||
+        scene == 5224601 || scene == 5224901 || scene == 5225101 || scene == 5225401 ||
+        scene == 5225601 || scene == 5225801 || scene == 5226001 || scene == 5226201 ||
+        scene == 5226701 || scene == 5226601 || scene == 5226501 || scene == 5226401 ||
+        scene == 5226801 || scene == 5227501 || scene == 5227401 || scene == 5227301 ||
+        scene == 5227201 || scene == 5227601;
+}
+inline constexpr int kTrigramsSceneCapability = 80;
+inline constexpr bool IsTrigramsScene(int scene) {
+    return scene == 5228201 || scene == 5228401 || scene == 5228701 || scene == 1302201 ||
+        scene == 1351501 || scene == 5229201 || scene == 5229701 || scene == 5230001 ||
+        scene == 5243601;
+}
+inline constexpr int kBondsSceneCapability = 79;
+inline constexpr bool IsBondsScene(int scene) {
+    return scene == 5211801 || scene == 5212001 || scene == 5212201 || scene == 5212501 ||
+        scene == 4310001 || scene == 5212901 || scene == 5213001 || scene == 5213101 ||
+        scene == 5213102 || scene == 5213601 || scene == 5213602 || scene == 5214001 ||
+        scene == 5214101 || scene == 5214201 || scene == 5214301 || scene == 5214801 ||
+        scene == 5215001 || scene == 5215002 || scene == 5215003 || scene == 5215004 ||
+        scene == 5215005;
+}
+inline constexpr int kSinsSceneCapability = 78;
+inline constexpr bool IsSinsScene(int scene) {
+    return scene == 5208001 || scene == 5208101 || scene == 5208401 || scene == 5208501 ||
+        scene == 5208901 || scene == 5209101 || scene == 5209201 || scene == 5209401 ||
+        scene == 5209501 || scene == 5209601 || scene == 5210001 || scene == 5210201 ||
+        scene == 5210801 || scene == 5210802 || scene == 5211201;
+}
+inline constexpr int kWonderSceneCapability = 77;
+inline constexpr bool IsWonderScene(int scene) {
+    return scene == 40001 || scene == 1553901 || scene == 1558701 || scene == 1559001 ||
+        scene == 1558901 || scene == 3000101 || scene == 3202501 || scene == 3204601 ||
+        scene == 3203401 || scene == 3204701 || scene == 3205501 || scene == 3206001 ||
+        scene == 3206401;
+}
+inline constexpr int kSenroSceneCapability = 76;
+inline constexpr bool IsSenroScene(int scene) {
+    return scene == 1103601 || scene == 1556901 || scene == 1559701 || scene == 1559801 ||
+        scene == 1559901 || scene == 1554401 || scene == 1103202 || scene == 1103201;
+}
+inline constexpr int kVillageSceneCapability = 75;
+inline constexpr bool IsVillageScene(int scene) {
+    return scene == 5216901 || scene == 5217401 || scene == 5218201 || scene == 5219201 ||
+        scene == 5219401 || scene == 5219701 || scene == 5220401;
+}
 inline constexpr int kHillsideSceneCapability = 74;
 inline constexpr bool IsHillsideScene(int scene) {
     return scene == 420101 || scene == 5200301 || scene == 5200901 || scene == 5201601 ||

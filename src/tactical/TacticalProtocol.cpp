@@ -2055,7 +2055,66 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
              (capability >= kBaptismSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
                 IsBaptismScene(scene)) ||
              (capability >= kHillsideSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
-                IsHillsideScene(scene))))
+                IsHillsideScene(scene)) ||
+             (capability >= kVillageSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsVillageScene(scene)) ||
+             (capability >= kSenroSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsSenroScene(scene)) ||
+             (capability >= kWonderSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsWonderScene(scene)) ||
+             (capability >= kSinsSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsSinsScene(scene)) ||
+             (capability >= kBondsSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsBondsScene(scene)) ||
+             (capability >= kTrigramsSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsTrigramsScene(scene)) ||
+             (capability >= kVortexSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsVortexScene(scene)) ||
+             (capability >= kAlchemySceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsAlchemyScene(scene)) ||
+             (capability >= kUndercurrentSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsUndercurrentScene(scene)) ||
+             (capability >= kKecunSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsKecunScene(scene)) ||
+             (capability >= kKangouSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsKangouScene(scene)) ||
+             (capability >= kPrincessSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsPrincessScene(scene)) ||
+             (capability >= kFlowerSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsFlowerScene(scene)) ||
+             (capability >= kColeusSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsColeusScene(scene)) ||
+             (capability >= kMoleSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsMoleScene(scene)) ||
+             (capability >= kStarleafSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsStarleafScene(scene)) ||
+             (capability >= kMoonstoneSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsMoonstoneScene(scene)) ||
+             (capability >= kSkyIsleSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsSkyIsleScene(scene)) ||
+             (capability >= kSnowLadySceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsSnowLadyScene(scene)) ||
+             (capability >= kFairyTaleSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                scene != 114801 && IsFairyTaleScene(scene)) ||
+             (capability >= kDangerGameSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsDangerGameScene(scene)) ||
+             (capability >= kSkyCitySceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsSkyCityScene(scene)) ||
+             (capability >= kArgosSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsArgosScene(scene)) ||
+             (capability >= kLightDarkSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsLightDarkScene(scene)) ||
+             (capability >= kClassicSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsClassicScene(scene)) ||
+             (capability >= kDojoSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                IsDojoScene(scene)) ||
+             (capability >= kExpeditionSceneCapability && map.arena == 2 && map.mapId == scene / 100 &&
+                !IsDungeonExpedition(scene) && IsExpeditionScene(scene))))
+            map.bossScene = scene;
+        if (capability >= kExpeditionSceneCapability && map.mapType == 1 && map.arena == 2 &&
+            IsDungeonExpedition(scene)) map.bossScene = scene;
+        // 神秘洞窟由服务端核对副本配置，保留实例的真实楼层号。
+        if (capability >= kFairyTaleSceneCapability && map.mapType == 1 && map.arena == 2 && scene == 114801)
             map.bossScene = scene;
     }
     for (const auto& entry : Sequence(root, "blocked", kBoardCells)) {
@@ -4016,6 +4075,141 @@ void UpdateProtocol(session::ClientSession& session)
         if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kHillsideSceneCapability))
                 != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
         state.capability = kHillsideSceneCapability;
+    }
+    if (state.capability < kVillageSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kVillageSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kVillageSceneCapability;
+    }
+    if (state.capability < kSenroSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSenroSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSenroSceneCapability;
+    }
+    if (state.capability < kWonderSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kWonderSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kWonderSceneCapability;
+    }
+    if (state.capability < kSinsSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSinsSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSinsSceneCapability;
+    }
+    if (state.capability < kBondsSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kBondsSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kBondsSceneCapability;
+    }
+    if (state.capability < kTrigramsSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kTrigramsSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kTrigramsSceneCapability;
+    }
+    if (state.capability < kVortexSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kVortexSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kVortexSceneCapability;
+    }
+    if (state.capability < kAlchemySceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kAlchemySceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kAlchemySceneCapability;
+    }
+    if (state.capability < kUndercurrentSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kUndercurrentSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kUndercurrentSceneCapability;
+    }
+    if (state.capability < kKecunSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kKecunSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kKecunSceneCapability;
+    }
+    if (state.capability < kKangouSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kKangouSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kKangouSceneCapability;
+    }
+    if (state.capability < kPrincessSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kPrincessSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kPrincessSceneCapability;
+    }
+    if (state.capability < kFlowerSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kFlowerSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kFlowerSceneCapability;
+    }
+    if (state.capability < kColeusSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kColeusSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kColeusSceneCapability;
+    }
+    if (state.capability < kMoleSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kMoleSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kMoleSceneCapability;
+    }
+    if (state.capability < kStarleafSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kStarleafSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kStarleafSceneCapability;
+    }
+    if (state.capability < kMoonstoneSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kMoonstoneSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kMoonstoneSceneCapability;
+    }
+    if (state.capability < kSkyIsleSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSkyIsleSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSkyIsleSceneCapability;
+    }
+    if (state.capability < kSnowLadySceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSnowLadySceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSnowLadySceneCapability;
+    }
+    if (state.capability < kFairyTaleSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kFairyTaleSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kFairyTaleSceneCapability;
+    }
+    if (state.capability < kDangerGameSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kDangerGameSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kDangerGameSceneCapability;
+    }
+    if (state.capability < kSkyCitySceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kSkyCitySceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kSkyCitySceneCapability;
+    }
+    if (state.capability < kArgosSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kArgosSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kArgosSceneCapability;
+    }
+    if (state.capability < kLightDarkSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kLightDarkSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kLightDarkSceneCapability;
+    }
+    if (state.capability < kClassicSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kClassicSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kClassicSceneCapability;
+    }
+    if (state.capability < kDojoSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kDojoSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kDojoSceneCapability;
+    }
+    if (state.capability < kExpeditionSceneCapability) {
+        if (!ReadyWorld(session) || SendCommand(connection, std::format("TcCap {} \n", kExpeditionSceneCapability))
+                != network::SendResult::Queued || connection.Id() != id || state.bindingEpoch != binding) return;
+        state.capability = kExpeditionSceneCapability;
     }
     // 每个分页在接收并校验完整快照后独立执行，不等轮到本人或切到前台。
     RestoreLinkConsent(session);
