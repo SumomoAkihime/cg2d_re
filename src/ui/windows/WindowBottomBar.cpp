@@ -105,56 +105,18 @@ WindowPrototype gWindowPrototypeBottomBar {2, 5, 0, 452, 640, 30, 0x80010101u, 1
 
 WindowDragRect WindowBottomBar_TacticalRect() noexcept
 {
-    constexpr int width = 80;
-    constexpr int height = 20;
-    constexpr int margin = 8;
-    return {platform::gWindowWidth - width - margin, tactical::TacticalPartyBottom() - height, width, height};
+    const auto bounds = tactical::BattleHudBounds(tactical::BattleHudAction::Chat);
+    return {bounds.left, bounds.top, bounds.right - bounds.left, bounds.bottom - bounds.top};
 }
 
 void WindowBottomBar_RenderTactical(WindowInstance& window)
 {
     auto& session = *window.ownerSession;
-    auto& frame = session.UiFrame();
-    const auto rect = WindowBottomBar_TacticalRect();
-    const bool acceptsMouse = frame.windowHasFocus == 0 && frame.mouse.state
-        && (!session.Tactical().controls || !tactical::MercenaryTacticsOpen(*session.Tactical().controls))
-        && platform::IsSessionInputTarget(session) && !WindowRuntime_PointerDragBlocksMouse(session);
-    const int mouseX = acceptsMouse ? frame.mouse.state->mouseX.Peek() : -1;
-    const int mouseY = acceptsMouse ? frame.mouse.state->mouseY.Peek() : -1;
-    const auto drawButton = [&](tactical::ControlBounds bounds, std::wstring_view label, bool selected) {
-        const bool inside = acceptsMouse && bounds.Contains(mouseX, mouseY);
-        if (inside) {
-            frame.windowHasFocus = 1;
-            frame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
-        }
-        const bool pressed = inside && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left);
-        const int width = bounds.right - bounds.left, height = bounds.bottom - bounds.top;
-        detail::arcaneButtonSkin::DrawTextButton(bounds.left, bounds.top, width, height,
-            label, inside, selected, pressed);
-    };
-    const tactical::ControlBounds chat{rect.x, rect.y, rect.x + rect.width, rect.y + rect.height};
-    if (acceptsMouse && chat.Contains(mouseX, mouseY)
-        && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown))
-        WindowRuntime_ToggleTacticalChat(session);
-    drawButton(chat, frame.tacticalHud.chatExpanded ? L"收起聊天" : L"聊天", frame.tacticalHud.chatExpanded);
-
-    // 指令窗在战斗输入阶段切换，此处只负责与聊天按钮相同的原生三态绘制。
-    const auto& controls = session.Tactical().controls;
-    if (controls && controls->mercenaryAuto && !session.Tactical().ending) {
-        drawButton(tactical::MercenaryTacticsBounds(), L"战斗战术", tactical::MercenaryTacticsOpen(*controls));
-        const auto label = tactical::TacticalAutomationToggleLabel(session);
-        if (!label.empty()) drawButton(tactical::TacticalAutomationToggleBounds(), label, false);
-    }
-    if (controls && controls->ShowCommandToggle() && tactical::CommandFrameReady(session)) {
-        drawButton(tactical::CommandToggleBounds(), controls->commandsCollapsed ? L"展开指令" : L"收起指令", false);
-    }
-    // 选目标、播放动作时也能恢复视距，按钮位置不随指令窗显隐变化。
-    if (controls && !session.Tactical().ending) {
-        const auto reset = tactical::ResetCameraBounds();
-        if (acceptsMouse && reset.Contains(mouseX, mouseY)
-            && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown))
-            static_cast<void>(tactical::ResetTacticalCamera(session));
-        drawButton(reset, L"恢复视距", false);
+    for (const auto& button : tactical::BattleHudButtons(session)) {
+        const auto& bounds = button.bounds;
+        detail::arcaneButtonSkin::DrawTextButton(bounds.left, bounds.top,
+            bounds.right - bounds.left, bounds.bottom - bounds.top, button.label,
+            button.hovered || button.focused, false, button.pressed, button.enabled);
     }
 }
 

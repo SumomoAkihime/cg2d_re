@@ -49,6 +49,11 @@ bool OrdinaryJobCraft(int tech)
     }
 }
 
+bool Healing(const Skill& skill)
+{
+    return skill.command == 45 || skill.command == 60 || skill.tech == kQuickPrayerTech;
+}
+
 bool SmartSkillAllowed(const Skill& skill, bool allowSpecial)
 {
     if (allowSpecial) return true;
@@ -61,7 +66,8 @@ bool SmartSkillAllowed(const Skill& skill, bool allowSpecial)
         && skill.command != kStealCommand && skill.command != kSummonCommand
         && skill.command != kUltimateAttackCommand && skill.tech != kBloodOathTech
         && skill.tech != kReturnOriginTech && skill.tech != kSacredSwapTech
-        && (skill.aim != Aim::Automatic || skill.recipients == Recipients::Self);
+        && (skill.aim != Aim::Automatic || skill.recipients == Recipients::Self ||
+            (skill.recipients == Recipients::Ally && (Healing(skill) || TargetsFallenAlly(skill))));
 }
 
 const Skill* SkillFor(const Unit& actor, ActionChoice choice)
@@ -76,11 +82,6 @@ bool SpecialGuard(const Skill& skill)
     // 圣盾系是防御姿态，单独学会它不代表这只宠物是辅助型。
     return skill.tech >= 800 && skill.tech <= 850 && skill.aim == Aim::Automatic
         && skill.recipients == Recipients::Self;
-}
-
-bool Healing(const Skill& skill)
-{
-    return skill.command == 45 || skill.command == 60 || skill.tech == kQuickPrayerTech;
 }
 
 bool Cleansing(const Skill& skill)
@@ -246,10 +247,11 @@ double ResourcePenalty(const Snapshot& state, const Unit& actor, const Skill* sk
     const int payerId = prediction ? prediction->cpOwner : skill->cpOwner;
     const Unit* payer = cp && payerId >= 0 ? FindUnit(state, payerId) : &actor;
     const int available = payer ? (cp ? payer->cp : payer->mp) : 0;
-    const int reserve = cp ? std::max(0, config.reserveCp)
-        : static_cast<int>(static_cast<std::int64_t>(actor.maxMp) * std::clamp(config.reserveMpPercent, 0, 100) / 100);
+    const int remaining = available - amount;
+    const bool belowReserve = cp ? remaining < std::max(0, config.reserveCp)
+        : 100LL * remaining < static_cast<std::int64_t>(actor.maxMp) * std::clamp(config.reserveMpPercent, 0, 100);
     double penalty = static_cast<double>(amount) * 16 / std::max(1, available);
-    if (available - amount < reserve) penalty += urgent ? 8 : 38;
+    if (belowReserve) penalty += urgent ? 8 : 38;
     if (skill->cast > 0) penalty += 4 + (Below(actor, 30) ? 15 : 0);
     return penalty;
 }
@@ -381,15 +383,27 @@ private:
     {
         if (!rule) return true;
         const auto* skill = SkillFor(actor_, candidate.action.choice);
-        // An enemy attack may intentionally be triggered by an ally's health.
-        if (!skill || (!Healing(*skill) && !TargetsFallenAlly(*skill))) return true;
-        if (rule->condition == MercenaryAutoCondition::SelfHpBelow) return Affects(candidate, actor_);
-        if (rule->condition != MercenaryAutoCondition::AllyHpBelow && rule->condition != MercenaryAutoCondition::AllyFallen) return true;
+        // Revival already selects fallen recipients. A living ally's HP can
+        // gate that rule without making the living ally the revival target.
+        if (!skill || TargetsFallenAlly(*skill) || !Healing(*skill)) return true;
+        auto condition = rule->condition;
+        int hpPercent = rule->hpPercent;
+        // A primary recipient condition keeps priority. When both conditions
+        // set an ally HP threshold, the heal must cover someone below both.
+        if (condition == MercenaryAutoCondition::AllyHpBelow && rule->additionalCondition == condition) {
+            hpPercent = std::min(hpPercent, rule->additionalHpPercent);
+        } else if (condition == MercenaryAutoCondition::Always || condition == MercenaryAutoCondition::EnemyCasting ||
+            (condition == MercenaryAutoCondition::AllyFallen && (rule->additionalCondition == MercenaryAutoCondition::SelfHpBelow ||
+                rule->additionalCondition == MercenaryAutoCondition::AllyHpBelow))) {
+            condition = rule->additionalCondition;
+            hpPercent = rule->additionalHpPercent;
+        }
+        if (condition == MercenaryAutoCondition::SelfHpBelow) return Affects(candidate, actor_);
+        if (condition == MercenaryAutoCondition::AllyFallen) return false;
+        if (condition != MercenaryAutoCondition::AllyHpBelow) return true;
         for (const auto& ally : state_.units) {
             if (ally.enemy != actor_.enemy || !Affects(candidate, ally)) continue;
-            if (rule->condition == MercenaryAutoCondition::AllyFallen && EligibleRecipient(ally, true)) return true;
-            if (rule->condition == MercenaryAutoCondition::AllyHpBelow && EligibleRecipient(ally, false)
-                && Below(ally, rule->hpPercent)) return true;
+            if (EligibleRecipient(ally, false) && Below(ally, hpPercent)) return true;
         }
         return false;
     }
@@ -570,20 +584,35 @@ private:
     }
 };
 
+bool CanChooseAction(const Snapshot& state, const Unit& actor, const MercenaryAutoConfig& config,
+    const MercenaryAutoHooks& hooks)
+{
+    if (config.mode == MercenaryAutoMode::Manual || !hooks.candidates ||
+        state.inputPending || state.opening || state.leftBattle || actor.id != state.active ||
+        actor.enemy || actor.owner != state.owner || !EligibleRecipient(actor, false) ||
+        actor.cell < 0 || actor.cell >= kBoardCells) return false;
+    if (IsBattleCharacter(actor)) return true;
+    const auto* master = FindUnit(state, PetMaster(actor));
+    return master && IsBattleCharacter(*master) && master->owner == actor.owner;
+}
+
+std::optional<MercenaryAutoAction> ChooseFallback(Decision& decision, MercenaryAutoFallback fallback)
+{
+    switch (fallback) {
+    case MercenaryAutoFallback::Smart: return decision.Smart();
+    case MercenaryAutoFallback::Attack: return decision.Smart(true);
+    case MercenaryAutoFallback::Defend: return decision.Choose({Kind::Defend}, MercenaryAutoTarget::Smart);
+    case MercenaryAutoFallback::Manual: return std::nullopt;
+    }
+    return std::nullopt;
+}
 } // namespace
 
 std::optional<MercenaryAutoAction> ChooseMercenaryAction(const Snapshot& state,
     const Unit& actor, const MercenaryAutoConfig& config,
     const std::optional<MercenaryAutoPrevious>& previous, const MercenaryAutoHooks& hooks)
 {
-    if (config.mode == MercenaryAutoMode::Manual || !hooks.candidates ||
-        state.inputPending || state.opening || state.leftBattle || actor.id != state.active ||
-        actor.enemy || actor.owner != state.owner || !EligibleRecipient(actor, false) ||
-        actor.cell < 0 || actor.cell >= kBoardCells) return std::nullopt;
-    if (!IsBattleCharacter(actor)) {
-        const auto* master = FindUnit(state, PetMaster(actor));
-        if (!master || !IsBattleCharacter(*master) || master->owner != actor.owner) return std::nullopt;
-    }
+    if (!CanChooseAction(state, actor, config, hooks)) return std::nullopt;
     Decision decision(state, actor, config, hooks);
     if (config.mode == MercenaryAutoMode::Smart) return decision.Smart();
     if (config.mode == MercenaryAutoMode::Custom) {
@@ -595,13 +624,19 @@ std::optional<MercenaryAutoAction> ChooseMercenaryAction(const Snapshot& state,
         for (const auto& candidate : decision.Candidates(previous->action.choice))
             if (candidate.action.target == previous->action.target) return candidate.action;
     }
-    switch (config.fallback) {
-    case MercenaryAutoFallback::Smart: return decision.Smart();
-    case MercenaryAutoFallback::Attack: return decision.Smart(true);
-    case MercenaryAutoFallback::Defend: return decision.Choose({Kind::Defend}, MercenaryAutoTarget::Smart);
-    case MercenaryAutoFallback::Manual: return std::nullopt;
+    return ChooseFallback(decision, config.fallback);
+}
+
+std::optional<MercenaryAutoAction> ChooseMercenaryMpFallback(const Snapshot& state,
+    const Unit& actor, const MercenaryAutoConfig& config, const MercenaryAutoHooks& hooks)
+{
+    if (!CanChooseAction(state, actor, config, hooks)) return std::nullopt;
+    Decision decision(state, actor, config, hooks);
+    const auto fallback = config.mode == MercenaryAutoMode::Smart ? MercenaryAutoFallback::Attack : config.fallback;
+    if (fallback == MercenaryAutoFallback::Attack) {
+        if (auto attack = decision.Choose({Kind::Attack}, config.target)) return attack;
     }
-    return std::nullopt;
+    return ChooseFallback(decision, fallback);
 }
 
 std::optional<MercenaryAutoLink> ChooseMercenaryLink(const Snapshot& state, const Unit& actor, int target)

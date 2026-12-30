@@ -516,6 +516,12 @@ inline constexpr int kMagicFilterCount = kMagicSchoolCount + 1;
 
 inline constexpr bool IsKnifeVolleyTech(int tech) { return tech >= 170 && tech <= 184; }
 inline constexpr bool IsBowVolleyTech(int tech) { return (tech >= 9500 && tech <= 9514) || tech == 9551; }
+inline constexpr int MinimumVolleyTargets(int tech, int shots, int available)
+{
+    const int distinct = shots < available ? shots : available;
+    // 乱射的副目标可能重复。首箭打主目标，有副目标时下一箭一定另外选敌。
+    return IsBowVolleyTech(tech) && distinct > 2 ? 2 : distinct;
+}
 inline constexpr bool IsMobileVolleyTech(int tech) {
     return IsKnifeVolleyTech(tech) || (tech >= 400 && tech <= 414) || tech == 432
         || tech == 450 || tech == 451 || IsBowVolleyTech(tech);
@@ -657,6 +663,7 @@ struct Unit {
     int attackSchool = 0, enchantTurns = 0;
     bool showRates = false; // 仅服务端确认的友方、洞察或专场可展开全部倍率。
     bool knife = false; // 普攻沿纵列最多穿透一名敌人。
+    bool projectileBlocked = false; // 服务端当前不把该单位纳入投掷或移动射击的候选池。
     int wallState = 0; // 铜墙铁壁，1 未分担，2 已分担，3 主人与操作者不同。
     // -1 为未下发物种特性，0 为禁足等真实零移动。与原有宠物天性分别生效。
     int speciesMove = -1, speciesShape = 0, speciesTravel = 0;
@@ -1140,6 +1147,7 @@ struct BattleSession {
         Kind kind;
         int tech, target;
         std::uint64_t key;
+        bool operator==(const SubmittedAction&) const = default;
     };
 
     struct ConfirmedAction {

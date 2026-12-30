@@ -49,7 +49,7 @@ struct MercenaryAutoConfig {
     // Ordered rules; the first condition with a legal candidate wins.
     std::vector<MercenaryAutoRule> rules;
     MercenaryAutoTarget target = MercenaryAutoTarget::Smart;
-    MercenaryAutoFallback fallback = MercenaryAutoFallback::Defend;
+    MercenaryAutoFallback fallback = MercenaryAutoFallback::Attack;
     // Smart mode resource preference, not an additional native legality rule.
     int reserveMpPercent = 15;
     int reserveCp = 0;
@@ -85,6 +85,10 @@ struct MercenaryAutoHooks {
 std::optional<MercenaryAutoAction> ChooseMercenaryAction(const Snapshot& state,
     const Unit& actor, const MercenaryAutoConfig& config,
     const std::optional<MercenaryAutoPrevious>& previous, const MercenaryAutoHooks& hooks);
+
+// Called after a confirmed MP rejection. The caller supplies only candidates that need no MP.
+std::optional<MercenaryAutoAction> ChooseMercenaryMpFallback(const Snapshot& state,
+    const Unit& actor, const MercenaryAutoConfig& config, const MercenaryAutoHooks& hooks);
 
 // Optional upgrade of an already selected ordinary attack, preserving its target.
 // Uses only the live snapshot and native link eligibility/authorization checks.

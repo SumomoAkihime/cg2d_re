@@ -8167,17 +8167,19 @@ bool DrawTacticalBattle(session::ClientSession& session)
         mouseX = session.UiFrame().mouse.state->mouseX.Peek();
         mouseY = session.UiFrame().mouse.state->mouseY.Peek();
     }
-    const bool synchronized = interactive && !view.playback && !PlayingAtAward(view, now) && battle.latest
+    const bool canAutomate = session.GetBattleAutomation() == session::BattleAutomation::Running
+        && view.stage == ViewState::Stage::Playing && !battle.ending;
+    const bool synchronized = (interactive || canAutomate) && !view.playback && !PlayingAtAward(view, now) && battle.latest
         && battle.latest->lease == view.visual.lease && battle.latest->wave == view.visual.wave
         && battle.latest->sequence == view.visual.sequence && battle.latest->revision == view.visual.revision
         && battle.latest->active == view.visual.active
         && battle.frames.empty();
-    AdvanceRehearsal(session, view, board, synchronized, delta);
+    AdvanceRehearsal(session, view, board, interactive && synchronized, delta);
     const bool ready = synchronized && !view.rehearsal;
     if (!ready) {
         UpdateControls(session, false, -1);
     }
-    UpdateCamera(session, view, board, mouseX, mouseY, interactive, ready, delta);
+    UpdateCamera(session, view, board, mouseX, mouseY, interactive, interactive && ready, delta);
     if (ready) {
         const int hover = !ControlsCover(session, mouseX, mouseY) ? HoverCell(view, board, mouseX, mouseY) : -1;
         UpdateControls(session, true, hover);

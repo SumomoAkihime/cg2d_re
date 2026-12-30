@@ -467,7 +467,7 @@ void HighlightVolley(Highlight& highlight, const Snapshot& state, const Unit& ac
 {
     int count = 0;
     for (const auto& unit : state.units) {
-        if (unit.enemy == actor.enemy || !EligibleRecipient(unit, false)) continue;
+        if (unit.enemy == actor.enemy || unit.projectileBlocked || !EligibleRecipient(unit, false)) continue;
         const auto occupied = Footprint(unit);
         if ((occupied & highlight.area).none()) continue;
         ++count;
@@ -477,6 +477,11 @@ void HighlightVolley(Highlight& highlight, const Snapshot& state, const Unit& ac
     const bool repeat = IsBowVolleyTech(skill.tech);
     highlight.shotsMin = repeat ? skill.shotsMin : std::min(skill.shotsMin, count);
     highlight.shotsMax = repeat ? skill.shotsMax : std::min(skill.shotsMax, count);
+    highlight.minimumVolleyTargets = MinimumVolleyTargets(skill.tech, highlight.shotsMin, count);
+    if (highlight.minimumVolleyTargets == count) {
+        highlight.guaranteed |= highlight.possible;
+        highlight.possible.reset();
+    }
     highlight.affected = highlight.guaranteed | highlight.possible;
 }
 
@@ -522,7 +527,7 @@ void HighlightKnife(Highlight& highlight, const Snapshot& state, const Unit& act
         if (FootprintDistance(highlight.originCell, actor.size, cell, 1) > reach) break;
         const Unit* second = nullptr;
         for (const auto& unit : state.units) {
-            if (unit.id == highlight.targetUnit || unit.enemy == actor.enemy || !EligibleRecipient(unit, false)
+            if (unit.id == highlight.targetUnit || unit.enemy == actor.enemy || unit.projectileBlocked || !EligibleRecipient(unit, false)
                 || !Footprint(unit).test(cell)) continue;
             if (!second || unit.id < second->id) second = &unit;
         }
@@ -544,7 +549,7 @@ void HighlightThrownRow(Highlight& highlight, const Snapshot& state, const Unit&
         if (x * dx + y * dy == 0) highlight.centeredRow.set(cell);
     }
     for (const auto& unit : state.units) {
-        if (unit.enemy == actor.enemy || !EligibleRecipient(unit, false)) continue;
+        if (unit.enemy == actor.enemy || unit.projectileBlocked || !EligibleRecipient(unit, false)) continue;
         const auto cells = Footprint(unit);
         if ((cells & highlight.centeredRow).none()) continue;
         highlight.guaranteed |= cells;
@@ -638,6 +643,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
     const Selection selection = ReadSelection(state, actor, choice);
     const bool moveOnly = choice.kind == Kind::Move;
     const auto* volley = SpiracleVolley(actor, choice);
+    const bool projectile = volley || (choice.kind == Kind::Attack && (actor.knife || actor.boomerang));
     highlight.mobileVolley = volley != nullptr;
     const bool centered = choice.kind == Kind::Skill && IsSelfCenteredCraft(choice.tech);
     const bool relief = choice.kind == Kind::Skill && choice.tech == kReliefBladeTech;
@@ -690,7 +696,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             target = hover;
         } else {
             const auto found = std::ranges::find_if(state.units, [&](const Unit& unit) {
-                return EligibleRecipient(unit, selection.revive) && Footprint(unit).test(hover)
+                return EligibleRecipient(unit, selection.revive) && (!projectile || !unit.projectileBlocked) && Footprint(unit).test(hover)
                     && SelectableSkillRecipient(selection.command, actor, unit)
                     && (preferredUnit < 0 || unit.id == preferredUnit)
                     && (unit.enemy != actor.enemy) == (selection.aim == Aim::Enemy);
@@ -1392,6 +1398,13 @@ void InspectPartyMember(session::ClientSession& session, ControlsState& controls
     }
 }
 
+ControlBounds BattleHudColumn() noexcept
+{
+    auto bounds = BattleHudBounds(BattleHudAction::Automation);
+    bounds.bottom = BattleHudBounds(BattleHudAction::Chat).bottom;
+    return bounds;
+}
+
 bool NativeWindowsObscure(session::ClientSession& session, int left, int top, int right, int bottom)
 {
     return ui::WindowRuntime_TacticalHudObscures(session, left, top, right, bottom);
@@ -1399,7 +1412,7 @@ bool NativeWindowsObscure(session::ClientSession& session, int left, int top, in
 
 // 键盘跟随最前方的浮窗；鼠标返回只由指针命中的最前窗口处理。
 // 与 MergeWindowOrder 使用相同的层和置顶次序，不能把战斗菜单自身当作遮挡物。
-bool OtherPanelInFront(session::ClientSession& session, bool atPointer, bool allowPartyInfo = false)
+bool OtherPanelInFront(session::ClientSession& session, bool atPointer, bool allowPartyInfo = false, bool allowChat = false)
 {
     const auto& frame = session.UiFrame();
     const auto* mouse = frame.mouse.state.get();
@@ -1412,6 +1425,7 @@ bool OtherPanelInFront(session::ClientSession& session, bool atPointer, bool all
     };
     for (auto* panel : ui::detail::WindowRuntime_Windows(session)) {
         if (!panel || panel->id == ui::WindowId_TimerNotice) continue;
+        if (allowChat && (panel->id == ui::WindowId_Chat || panel->id == ui::WindowId_CompactChat)) continue;
         if (!atPointer && panel->id < ui::WindowId_PlayerProfile) continue;
         int l,t,r,b;
         if (!ui::WindowRuntime_HudWindowRect(session,*panel,l,t,r,b)) continue;
@@ -1577,8 +1591,7 @@ std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, c
     const auto available = [&](const ControlBounds& rect) {
         return !controls.timeline.Overlaps(rect) && !controls.timelineDetail.Overlaps(rect)
             && !controls.returnToController.Overlaps(rect) && !controls.swapConsent.Overlaps(rect) && !timer.Overlaps(rect)
-            && (!controls.ShowCommandToggle() || !CommandToggleBounds().Overlaps(rect))
-            && (session.Tactical().ending || !ResetCameraBounds().Overlaps(rect))
+            && !BattleHudColumn().Overlaps(rect)
             && !NativeWindowsObscure(session, rect.left, rect.top, rect.right, rect.bottom);
     };
     const auto subject = BattleUnitScreenBounds(session, unit);
@@ -3184,7 +3197,7 @@ static bool SubmitReadyControlAction(session::ClientSession& session, ActionChoi
         return false;
 
     // MCP 与自动战斗显式传入选项，避免桌面的 Shift 状态改变自动化指令。
-    return Send(session, *battle.controls, choice, target, false);
+    return Send(session, *session.Tactical().controls, choice, target, false);
 }
 
 bool SubmitControlAction(session::ClientSession& session, ActionChoice choice, int target)
@@ -3242,7 +3255,6 @@ void ConfirmPetOption(session::ClientSession& session)
 
 void ChooseAction(session::ClientSession& session, ActionChoice choice)
 {
-    MarkTacticalManualInput(session);
     auto* source = CommandSession(session);
     if (!source || !ActionAvailable(session, choice)) {
         return;
@@ -3290,7 +3302,6 @@ void BackFromSkills(session::ClientSession& session)
 
 void ToggleSkills(session::ClientSession& session, SkillMenu menu)
 {
-    MarkTacticalManualInput(session);
     const auto* actor = CommandUnit(session);
     auto* source = CommandSession(session);
     if (!actor || !source || (menu == SkillMenu::Magic &&
@@ -3327,7 +3338,6 @@ void ToggleSkills(session::ClientSession& session, SkillMenu menu)
 
 void ToggleOptionMenu(session::ClientSession& session, Kind kind)
 {
-    MarkTacticalManualInput(session);
     if (!OptionMenuAvailable(session, kind)) return;
     auto& controls = *session.Tactical().controls;
     if (controls.optionMenu == kind) {
@@ -3401,7 +3411,6 @@ static void BackFromCurrentMenu(session::ClientSession& session, ControlsState& 
 
 MenuActionResult ApplyMenuAction(session::ClientSession& session, MenuAction action, int tech)
 {
-    MarkTacticalManualInput(session);
     using Result = MenuActionResult;
     if (!CommandFrameReady(session)) return Result::NotReady;
     const auto* actor = CommandUnit(session);
@@ -3713,16 +3722,6 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
 {
     auto& battle = session.Tactical();
     using Shortcut = GamepadBattleShortcut;
-    if (shortcut == Shortcut::ToggleCommands && battle.latest && !battle.ending &&
-        session.GetBattleAutomation() == Automation::Running && ResolveControl(session).isController) {
-        if (battle.controls && battle.controls->mercenaryAuto) {
-            ToggleTacticalAutomation(session, *battle.controls);
-            battle.controls->commandsCollapsed = false;
-        } else {
-            session.SetBattleAutomation(Automation::Paused);
-        }
-        return;
-    }
     if (!battle.latest || !battle.controls || battle.ending || !battle.view
         || battle.view->stage != ViewState::Stage::Playing) return;
     auto& controls = *battle.controls;
@@ -3741,10 +3740,6 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
     // 旁观会话没有 CommandSession，也必须能够回到主控。
     if (shortcut == Shortcut::ReturnToController) {
         if (!RequestReturnToController(session)) GamepadNotice(controls, L"当前无需返回主控");
-        return;
-    }
-    if (shortcut == Shortcut::ToggleCommands && ToggleTacticalAutomation(session, controls)) {
-        controls.commandsCollapsed = false;
         return;
     }
     const bool party = shortcut == Shortcut::Character || shortcut == Shortcut::Pet;
@@ -3807,7 +3802,6 @@ static bool CanUseGamepadSkillSlots(const Snapshot& state, const Unit& actor)
 
 void UseGamepadSkillSlot(session::ClientSession& session, int slot)
 {
-    MarkTacticalManualInput(session);
     auto* controls = session.Tactical().controls.get();
     if (!controls || slot < 0 || slot >= static_cast<int>(kSkillSlotNames.size())) return;
     if (controls->gamepadTimelineRow >= 0 || controls->gamepadEnemy >= 0) {
@@ -3868,7 +3862,6 @@ void UseGamepadSkillSlot(session::ClientSession& session, int slot)
 
 bool HandleGamepadTacticalMenuKey(session::ClientSession& session, int key)
 {
-    MarkTacticalManualInput(session);
     if (OtherPanelInFront(session, false) || !ui::detail::HandleTacticalMenuKey(session, key)) return false;
     if (auto* controls = session.Tactical().controls.get()) controls->gamepadPointerMode = false;
     return true;
@@ -3889,7 +3882,6 @@ bool GamepadBattleShouldersNavigate(session::ClientSession& session)
 bool HandleGamepadBattleNavigation(session::ClientSession& session, int dx, int dy,
     int cycle, bool confirm, bool pointerMoved)
 {
-    if (dx || dy || cycle || confirm) MarkTacticalManualInput(session);
     auto* controls = session.Tactical().controls.get();
     auto* source = CommandSession(session);
     if (!controls || !source) return false;
@@ -3948,6 +3940,158 @@ void ResetControls(session::ClientSession& session)
     session.Tactical().controls.reset();
 }
 
+std::array<BattleHudButton, 5> BattleHudButtons(session::ClientSession& session)
+{
+    const auto& battle = session.Tactical();
+    const auto* controls = battle.controls.get();
+    const bool visible = controls && battle.latest && !battle.ending;
+    const bool started = visible && !battle.latest->opening;
+    const bool hasTactics = started && controls->mercenaryAuto;
+    const bool editing = hasTactics && MercenaryTacticsOpen(*controls);
+    const bool automation = hasTactics && ResolveControl(session).isController
+        && (session.GetBattleAutomation() != Automation::Stopped || AnyTacticsEnabled(*controls->mercenaryAuto));
+    const auto button = [&](BattleHudAction action, std::wstring_view label, bool enabled) {
+        const bool hover = enabled && controls && controls->hudHovered == action;
+        const bool focus = enabled && controls && controls->hudFocus == action;
+        const bool pressed = enabled && controls && ((hover && controls->hudPressed == action)
+            || (controls->hudActivated == action && platform::ReadTickCount64() < controls->hudPressUntil));
+        return BattleHudButton{action, BattleHudBounds(action), label, enabled, hover, focus, pressed};
+    };
+    return {{
+        button(BattleHudAction::Automation, TacticalAutomationToggleLabel(session), automation),
+        button(BattleHudAction::Tactics, L"战斗战术", hasTactics && (editing || !OtherPanelInFront(session, false))),
+        button(BattleHudAction::Commands, controls && controls->commandsCollapsed ? L"展开指令" : L"收起指令",
+            started && !editing && controls->ShowCommandToggle() && CommandFrameReady(session)),
+        button(BattleHudAction::Camera, L"恢复视距", visible),
+        button(BattleHudAction::Chat, session.UiFrame().tacticalHud.chatExpanded ? L"收起聊天" : L"聊天",
+            session.UiFrame().tacticalHud.active)
+    }};
+}
+
+namespace {
+
+void ActivateBattleHudButton(session::ClientSession& session, ControlsState& controls, BattleHudAction action)
+{
+    controls.hudActivated = action;
+    controls.hudPressUntil = platform::ReadTickCount64() + 120;
+    switch (action) {
+    case BattleHudAction::Automation:
+        ToggleTacticalAutomation(session, controls);
+        break;
+    case BattleHudAction::Tactics:
+        ToggleTactics(session, controls);
+        controls.hudFocus.reset();
+        break;
+    case BattleHudAction::Commands:
+        controls.commandsCollapsed = !controls.commandsCollapsed;
+        if (controls.commandsCollapsed) HideMenus(session, controls);
+        break;
+    case BattleHudAction::Camera:
+        static_cast<void>(ResetTacticalCamera(session));
+        break;
+    case BattleHudAction::Chat:
+        ui::detail::WindowRuntime_ToggleTacticalChat(session, !controls.hudFocus);
+        break;
+    }
+}
+
+bool UpdateBattleHudPointer(session::ClientSession& session, ControlsState& controls,
+    const platform::LegacyMouseState* mouse, unsigned edges)
+{
+    controls.hudHovered.reset();
+    std::optional<BattleHudButton> hit;
+    if (mouse && platform::IsPointerInGameClient() && !ui::WindowRuntime_PointerDragBlocksMouse(session)) {
+        const int x = mouse->mouseX.Peek(), y = mouse->mouseY.Peek();
+        if (BattleHudColumn().Contains(x, y)
+            && !ui::WindowRuntime_TacticalHudObscures(session, x, y, x + 1, y + 1, ui::WindowId_BottomBar)) {
+            const auto* tactics = controls.mercenaryAuto.get();
+            const bool overEditor = tactics && tactics->open
+                && ControlBounds{tactics->window.x, tactics->window.y, tactics->window.x + tactics->window.width,
+                    tactics->window.y + tactics->window.height}.Contains(x, y);
+            if (!overEditor) {
+                for (const auto& button : BattleHudButtons(session)) {
+                    if (button.bounds.Contains(x, y)) {
+                        hit = button;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    if (hit && hit->enabled) controls.hudHovered = hit->action;
+    if (edges & platform::LegacyMouseEdge_LDown) {
+        controls.hudFocus.reset();
+        if (hit && !controls.pointerCaptured) {
+            controls.pointerCaptured = true;
+            if (hit->enabled) {
+                controls.hudPressed = hit->action;
+                controls.hudPressedLabel = hit->label;
+            }
+        }
+    }
+    if ((edges & platform::LegacyMouseEdge_LUp) && controls.hudPressed) {
+        const auto pressed = std::exchange(controls.hudPressed, std::nullopt);
+        if (hit && hit->enabled && pressed == hit->action && controls.hudPressedLabel == hit->label)
+            ActivateBattleHudButton(session, controls, hit->action);
+        return true;
+    }
+    if (!controls.pointerCaptured) controls.hudPressed.reset();
+    return hit && (edges & platform::LegacyMouseEdge_LDown);
+}
+
+} // namespace
+
+bool ToggleBattleHudFocus(session::ClientSession& session)
+{
+    auto* controls = session.Tactical().controls.get();
+    if (!controls) return false;
+    if (controls->hudFocus) {
+        controls->hudFocus.reset();
+        return true;
+    }
+    if (session.Tactical().ending || MercenaryTacticsOpen(*controls)
+        || OtherPanelInFront(session, false, false, true)) return false;
+    const auto buttons = BattleHudButtons(session);
+    const auto first = std::ranges::find_if(buttons, &BattleHudButton::enabled);
+    if (first == buttons.end()) return false;
+    EndGamepadInspection(session);
+    controls->hudFocus = first->action;
+    GamepadNotice(*controls, L"↑↓ 选择   A 确认   B 返回");
+    return true;
+}
+
+bool NavigateBattleHud(session::ClientSession& session, int vertical, bool confirm, bool cancel)
+{
+    auto* controls = session.Tactical().controls.get();
+    if (!controls || !controls->hudFocus) return false;
+    if (session.Tactical().ending || MercenaryTacticsOpen(*controls)
+        || OtherPanelInFront(session, false, false, true)) {
+        controls->hudFocus.reset();
+        return false;
+    }
+    if (cancel) {
+        controls->hudFocus.reset();
+        return true;
+    }
+    const auto buttons = BattleHudButtons(session);
+    const int count = static_cast<int>(buttons.size());
+    const int current = static_cast<int>(*controls->hudFocus);
+    int choice = current;
+    if (vertical || !buttons[current].enabled) {
+        const int direction = vertical < 0 ? -1 : 1;
+        for (int i = 0; i < count; ++i) {
+            choice = (choice + direction + count) % count;
+            if (buttons[choice].enabled) break;
+        }
+        if (choice != current && !buttons[current].enabled && !vertical) confirm = false;
+    }
+    if (buttons[choice].enabled) {
+        controls->hudFocus = buttons[choice].action;
+        if (confirm) ActivateBattleHudButton(session, *controls, buttons[choice].action);
+    }
+    return true;
+}
+
 void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
 {
     auto& battle = session.Tactical();
@@ -3982,9 +4126,21 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         const int inspectedAlly = sameWave ? controls.inspectedAlly : -1;
         const int statusUnit = sameWave ? controls.statusUnit : -1;
         const int statusScroll = sameWave ? controls.statusScroll : 0;
-        auto tactics = controls.lease == display.lease ? std::move(controls.mercenaryAuto) : nullptr;
+        const bool sameLease = controls.lease == display.lease;
+        auto tactics = sameLease ? std::move(controls.mercenaryAuto) : nullptr;
+        const auto hudFocus = sameLease ? controls.hudFocus : std::nullopt;
+        const auto hudPressed = sameLease ? controls.hudPressed : std::nullopt;
+        const auto hudPressedLabel = controls.hudPressedLabel;
+        const auto hudActivated = sameLease ? controls.hudActivated : std::nullopt;
+        const auto hudPressUntil = controls.hudPressUntil;
         controls = {};
         controls.mercenaryAuto = std::move(tactics);
+        controls.hudFocus = hudFocus;
+        controls.hudPressed = hudPressed;
+        controls.hudPressedLabel = hudPressedLabel;
+        controls.hudActivated = hudActivated;
+        controls.hudPressUntil = hudPressUntil;
+        controls.pointerCaptured = hudPressed.has_value();
         controls.lease = display.lease;
         controls.wave = display.wave;
         controls.sequence = display.sequence;
@@ -4021,8 +4177,32 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         controls.pointerCaptured = false;
     }
     RefreshTactics(session, controls, display);
+    // A committed action still owns its turn. Window and menu input never reserve it.
+    const auto runAuto = [&] {
+        if (session.GetBattleAutomation() != Automation::Running) return false;
+        if (auto* source = CommandSession(session)) {
+            const auto& state = *source->Tactical().latest;
+            if (state.inputPending) (void)AcknowledgeInputReady(session);
+            else if (const auto* unit = FindUnit(state, state.active))
+                return RunMercenaryTactics(session, controls, state, *unit);
+        }
+        return false;
+    };
+    if (!platform::IsSessionInputTarget(session) || !platform::IsClientWindowForeground()) {
+        controls.hudHovered.reset();
+        controls.hudPressed.reset();
+        controls.hudFocus.reset();
+        runAuto();
+        return;
+    }
+    if (UpdateBattleHudPointer(session, controls, mouse, edges)) {
+        runAuto();
+        return;
+    }
     if (UpdateTacticsInput(session, controls, display)) {
+        if (session.Tactical().controls.get() != &controls) return;
         if (controls.ready && display.inputPending) (void)AcknowledgeInputReady(session);
+        runAuto();
         if (session.Tactical().controls.get() != &controls) return;
         HideMenus(session, controls);
         return;
@@ -4096,10 +4276,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
             && !ui::WindowRuntime_PointerDragBlocksMouse(session)
             && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
-            if (controls.ShowCommandToggle() && CommandToggleBounds().Contains(x, y) && CommandFrameReady(session)) {
-                controls.commandsCollapsed = !controls.commandsCollapsed;
-                controls.pointerCaptured = true;
-            } else if (const auto* member = PartyCardRecipient(controls.partyCards, display, x, y)) {
+            if (const auto* member = PartyCardRecipient(controls.partyCards, display, x, y)) {
                 InspectPartyMember(session, controls, display, *member);
                 controls.pointerCaptured = true;
             } else if (!controls.statusDetail.Contains(x, y)) {
@@ -4141,24 +4318,15 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             if (!keyPressed(digit) && !keyPressed(keypad)) continue;
             if (!platform::IsClientWindowForeground() || !platform::IsSessionInputTarget(session)
                 || !control.isController || OtherPanelInFront(session, false)) break;
-            // 换人演出与指令窗就绪之间，数字键只暂停托管，不能排队到下一位。
+            // 换人演出与指令窗就绪之间，不把数字键排队交给下一位。
             if (changed || !controls.commands || !VisibleNativeWindow(session, ui::WindowId_BattleCommand)
-                || !CommandFrameReady(session)) {
-                MarkTacticalManualInput(session);
-                break;
-            }
+                || !CommandFrameReady(session)) break;
             if (ui::detail::HandleTacticalMenuKey(session, digit)) {
                 clearPress(digit);
                 clearPress(keypad);
                 return;
             }
         }
-    }
-    if (!typing && !controls.selection && !controls.optionMenu && !controls.skills &&
-        keyPressed(VK_ESCAPE) && session.GetBattleAutomation() == Automation::Running &&
-        ToggleTacticalAutomation(session, controls)) {
-        clearPress(VK_ESCAPE);
-        return;
     }
     if (!battle.ending && !display.opening && !typing
         && !keyHeld(0x10) && !keyHeld(0x11) && !keyHeld(0x12) && keyPressed(0x74)) {
@@ -4190,6 +4358,7 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
             }
         }
     }
+    if (runAuto()) return;
     const auto* unit = CommandUnit(session);
     if (!unit || !ValidCell(unit->cell)) {
         controls.selection.reset();
@@ -4198,8 +4367,6 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
     }
     auto& sourceBattle = control.commandSession->Tactical();
     const auto& state = *sourceBattle.latest;
-    if (RunMercenaryTactics(session, controls, state, *unit, typing || keyPressed(VK_RETURN) || keyHeld(VK_CONTROL) ||
-        (edges & (platform::LegacyMouseEdge_LDown | platform::LegacyMouseEdge_RDown)))) return;
     if (controls.retryMenu && !sourceBattle.feedback.empty() && OptionMenuAvailable(session, *controls.retryMenu)) {
         const auto kind = *controls.retryMenu;
         controls.retryMenu.reset();
@@ -4324,17 +4491,16 @@ int TacticalPartyBottom() noexcept
 
 ControlBounds ResetCameraBounds() noexcept
 {
-    const auto chat = ui::detail::WindowBottomBar_TacticalRect();
-    const int top = chat.y + chat.height - kPartyCardHeight;
-    return {chat.x, top, chat.x + chat.width, top + chat.height};
+    return BattleHudBounds(BattleHudAction::Camera);
 }
 
-ControlBounds CommandToggleBounds() noexcept
+ControlBounds BattleHudBounds(BattleHudAction action) noexcept
 {
-    // Keep both persistent buttons aligned with the character row during targeting and playback.
-    const auto reset = ResetCameraBounds();
-    const int bottom = reset.top - kPartyRowGap;
-    return {reset.left, bottom - (reset.bottom - reset.top), reset.right, bottom};
+    constexpr int width = 80, height = 20, gap = 4, margin = 8;
+    const int right = platform::gWindowWidth - margin;
+    const int steps = static_cast<int>(BattleHudAction::Chat) - static_cast<int>(action);
+    const int bottom = TacticalPartyBottom() - steps * (height + gap);
+    return {right - width, bottom - height, right, bottom};
 }
 
 static bool HudOverlaps(session::ClientSession& session, const ControlBounds& rect)
@@ -4342,11 +4508,8 @@ static bool HudOverlaps(session::ClientSession& session, const ControlBounds& re
     const auto* controls = session.Tactical().controls.get();
     const int timerLeft = platform::gWindowWidth - 83;
     return controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
-            || (controls->mercenaryAuto && (MercenaryTacticsOpen(*controls) || MercenaryTacticsBounds().Overlaps(rect)))
-            || (controls->mercenaryAuto && !session.Tactical().ending && !TacticalAutomationToggleLabel(session).empty()
-                && TacticalAutomationToggleBounds().Overlaps(rect))
-            || (controls->ShowCommandToggle() && CommandToggleBounds().Overlaps(rect))
-            || (!session.Tactical().ending && ResetCameraBounds().Overlaps(rect))
+            || MercenaryTacticsOpen(*controls)
+            || BattleHudColumn().Overlaps(rect)
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
             || (!controls->selection && controls->statusDetail.Overlaps(rect))
             || controls->returnToController.Overlaps(rect) || controls->swapConsent.Overlaps(rect)
@@ -4492,7 +4655,7 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
     Box(x + 2, y + 2, width - 4, height - 4, 0xFF244A52u, 201);
     if (show) {
         text(x, y + 6, width, controls.mercenaryAuto ?
-            L"View  ↑ AT  ↓ 敌情  ← 人物  → 宠物  LB 接管  RB 主控  Start 战斗战术" :
+            L"View  ↑ AT  ↓ 敌情  ← 人物  → 宠物  LB 指令  RB 主控  R3 按钮列  Start 战斗战术" :
             L"View    ↑ AT    ↓ 敌情    ← 人物    → 宠物    LB 收放指令    RB 返回主控");
     }
     if (showSlots) {
