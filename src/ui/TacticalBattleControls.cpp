@@ -1,6 +1,7 @@
 #include "cg/tactical/TacticalBattleControls.hpp"
 #include "cg/tactical/TacticalLink.hpp"
 #include "cg/tactical/TacticalMovePaths.hpp"
+#include "cg/tactical/TacticalSpeciesGeometry.hpp"
 #include "cg/tactical/PetTraits.hpp"
 #include <windows.h>
 #include "cg/tactical/TacticalBattleView.hpp"
@@ -40,6 +41,7 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <limits>
 #include <map>
@@ -286,25 +288,45 @@ Selection ReadSelection(const Snapshot& state, const Unit& actor, ActionChoice c
     return result;
 }
 
-using Paths = battle_movement::Paths<kBoardWidth>;
+struct Paths : battle_movement::Paths<kBoardWidth> {
+    std::optional<battle_species::Paths<kBoardWidth>> species;
+
+    std::vector<int> path(int to) const {
+        return species ? species->path(to) : battle_movement::Paths<kBoardWidth>::path(to);
+    }
+};
 
 Paths FindPaths(const Snapshot& state, const Unit& actor, int limit, bool allowPassage)
 {
     Paths paths;
     auto occupied = state.blocked;
-    std::bitset<kBoardCells> friendly, available;
-    const bool pass = allowPassage && actor.size == 1;
+    std::bitset<kBoardCells> friendly, available, bodies;
+    const bool pass = allowPassage && actor.size == 1 && actor.speciesTravel == 0;
     for (const Unit& unit : state.units) {
         if (unit.id == actor.id || !EligibleRecipient(unit, false)) continue;
-        occupied |= Footprint(unit);
+        bodies |= Footprint(unit);
         if (pass && unit.size == 1 && unit.enemy == actor.enemy && !state.blocked.test(unit.cell))
             friendly.set(unit.cell);
+    }
+    occupied |= bodies;
+    std::bitset<kBoardCells> forbidden, transit;
+    if (actor.speciesTravel) {
+        for (int cell = 0; cell < kBoardCells; ++cell)
+            if (!battle_species::traversable(actor.speciesTravel, state.blocked.test(cell),
+                    state.lowObstacles.test(cell), bodies.test(cell) && !state.blocked.test(cell))) forbidden.set(cell);
     }
     for (int cell = 0; cell < kBoardCells; ++cell) {
         const auto [x, y] = Grid(cell);
         available.set(cell, CanPlaceFootprint(x, y, actor.size, occupied));
+        if (actor.speciesTravel) transit.set(cell, CanPlaceFootprint(x, y, actor.size, forbidden));
     }
-    paths.search(actor.cell, limit, available, friendly);
+    if (actor.speciesTravel) {
+        auto& species = paths.species.emplace();
+        species.search(actor.cell, limit, actor.speciesTravel, available, transit);
+        paths.distance = species.distance;
+    } else {
+        paths.search(actor.cell, limit, available, friendly);
+    }
     return paths;
 }
 
@@ -458,6 +480,34 @@ void HighlightVolley(Highlight& highlight, const Snapshot& state, const Unit& ac
     highlight.affected = highlight.guaranteed | highlight.possible;
 }
 
+constexpr std::array<std::wstring_view, 6> kSpeciesShapes{
+    L"单体", L"横扫", L"贯穿", L"十字溅射", L"周身", L"扇形"};
+constexpr std::array<std::wstring_view, 6> kSpeciesTravel{
+    L"步行", L"飞行", L"漂浮", L"灵体", L"跳跃", L"钻地"};
+constexpr std::array<std::wstring_view, 6> kSpeciesPassage{
+    L"", L"越过低障和单位", L"越过低障", L"穿过墙壁和单位", L"越过一格低障或单位", L"穿过至多两格墙壁或单位"};
+constexpr std::array<int, 6> kSpeciesSecondaryPct{0, 60, 70, 50, 45, 50};
+
+void HighlightSpeciesAttack(Highlight& highlight, const Snapshot& state, const Unit& actor, const Unit& target)
+{
+    highlight.areaCenter = target.cell;
+    highlight.targetCells = Footprint(target);
+    highlight.area = highlight.targetCells;
+    for (int cell = 0; cell < kBoardCells; ++cell)
+        if (battle_species::covers<kBoardWidth>(actor.speciesShape, highlight.originCell, target.cell, cell))
+            highlight.area.set(cell);
+    highlight.affected.reset();
+    highlight.shotsMax = 0;
+    for (const auto& candidate : state.units) {
+        if (candidate.enemy == actor.enemy || !EligibleRecipient(candidate, false)) continue;
+        const auto cells = Footprint(candidate);
+        if ((cells & highlight.area).none()) continue;
+        ++highlight.shotsMax;
+        highlight.affected |= cells;
+    }
+    highlight.guaranteed = highlight.affected;
+}
+
 void HighlightKnife(Highlight& highlight, const Snapshot& state, const Unit& actor, int reach)
 {
     highlight.guaranteed = highlight.targetCells;
@@ -570,6 +620,19 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             }
         }
         if (selected >= 0) highlight.hoverCell = hover;
+        // 天性可改写走位，使用服务端最终出手格。追击等追加行动不触发物种范围。
+        if (petPath && selected >= 0 && actor.speciesMove >= 0) {
+            if (highlight.ground) {
+                highlight.originCell = selected;
+            } else if (const auto* target = FindUnit(state, selected)) {
+                const auto found = std::ranges::find(state.traitAttacks, selected);
+                const auto slot = static_cast<std::size_t>(found - state.traitAttacks.begin());
+                if (slot < state.traitAttackOrigins.size()) {
+                    highlight.originCell = state.traitAttackOrigins[slot];
+                    HighlightSpeciesAttack(highlight, state, actor, *target);
+                }
+            }
+        }
         return selected;
     }
     const Selection selection = ReadSelection(state, actor, choice);
@@ -701,6 +764,8 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
                 }
             } else if (volley) {
                 HighlightVolley(highlight, state, actor, *volley);
+            } else if (choice.kind == Kind::Attack && actor.speciesShape && selectedUnit) {
+                HighlightSpeciesAttack(highlight, state, actor, *selectedUnit);
             } else if (choice.kind == Kind::Attack && actor.knife && selectedUnit) {
                 HighlightKnife(highlight, state, actor, reach);
             } else if (choice.kind == Kind::Attack && actor.boomerang) {
@@ -1647,6 +1712,75 @@ std::wstring ProtectionMoveHint(const Snapshot& state, const Unit& mover, int ce
     return hint;
 }
 
+const Unit* HoveredBoardUnit(session::ClientSession& session, const Snapshot& state, const ControlsState& controls,
+    int mouseX, int mouseY)
+{
+    if (!controls.ready || !platform::IsSessionInputTarget(session) || !platform::IsClientWindowForeground()
+        || !platform::IsPointerInGameClient() || ControlsCover(session, mouseX, mouseY)) return nullptr;
+    return PointerBattleRecipient(session, state, CommandUnit(session), controls.selection,
+        mouseX, mouseY, controls.inspectCell);
+}
+
+// 只投影普通攻击，不推算 AI 的选招或伤害。金色轮廓是可选主目标，橙色表示当前站位可能波及的单位。
+void PreviewSpeciesThreat(Highlight& highlight, const Snapshot& state, const Unit& actor)
+{
+    if (!actor.enemy || actor.speciesMove < 0 || !ValidCell(actor.cell)
+        || !EligibleRecipient(actor, false) || actor.range <= 0) return;
+    const auto paths = FindPaths(state, actor, actor.speciesMove, false);
+    if (paths.distance[actor.cell] < 0) return;
+    highlight = {};
+    highlight.speciesThreat = true;
+    auto excluded = state.blocked;
+    for (const auto& unit : state.units)
+        if (unit.enemy == actor.enemy && EligibleRecipient(unit, false)) excluded |= Footprint(unit);
+    for (int origin = 0; origin < kBoardCells; ++origin) {
+        if (paths.distance[origin] < 0) continue;
+        if (origin != actor.cell) highlight.movement.set(origin);
+        if (actor.speciesPassive) continue;
+        // 大型单位的占格锚点与 Footprint 一致，展开其四边即可得到可选单格的并集。
+        const auto [x, y] = Grid(origin);
+        const int before = (actor.size - 1) / 2 + actor.range, after = actor.size / 2 + actor.range;
+        for (int row = std::max(0, y - before); row <= std::min(kBoardWidth - 1, y + after); ++row)
+            for (int col = std::max(0, x - before); col <= std::min(kBoardWidth - 1, x + after); ++col)
+                highlight.range.set(row * kBoardWidth + col);
+    }
+    if (actor.speciesPassive) return;
+    highlight.range &= ~excluded;
+    std::bitset<kBoardCells> outside;
+    for (const auto& unit : state.units) {
+        if (unit.enemy == actor.enemy || !EligibleRecipient(unit, false)) continue;
+        const auto cells = Footprint(unit);
+        if ((cells & highlight.range).none()) outside |= cells;
+        else {
+            highlight.range |= cells;
+            highlight.area |= cells;
+        }
+    }
+    // 怪物可为多打几个目标改选侧翼出手格。只检查尚未被主射程覆盖的友方占格。
+    if (actor.speciesShape && outside.any()) {
+        std::vector<int> candidates;
+        for (int cell = 0; cell < kBoardCells; ++cell)
+            if (outside.test(cell)) candidates.push_back(cell);
+        for (const auto& main : state.units) {
+            if (main.enemy == actor.enemy || !EligibleRecipient(main, false)
+                || (Footprint(main) & highlight.range).none()) continue;
+            for (int origin = 0; origin < kBoardCells; ++origin) {
+                if (paths.distance[origin] < 0 ||
+                    FootprintDistance(origin, actor.size, main.cell, main.size) > actor.range) continue;
+                for (const int cell : candidates)
+                    if (battle_species::covers<kBoardWidth>(actor.speciesShape, origin, main.cell, cell))
+                        highlight.area.set(cell);
+            }
+        }
+        for (const auto& unit : state.units) {
+            if (unit.enemy == actor.enemy || !EligibleRecipient(unit, false)) continue;
+            const auto cells = Footprint(unit);
+            if ((cells & highlight.area).any()) highlight.area |= cells;
+        }
+    }
+    highlight.affected = highlight.area;
+}
+
 void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
     auto* controls = session.Tactical().controls.get();
@@ -1678,22 +1812,17 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         : gamepadTarget ? FindUnit(visual, controls->gamepadAimUnit) : partyUnit;
     if (inspecting && !unit) return;
     if (!unit && pinned) unit=FindUnit(visual,controls->statusUnit);
-    if (!unit && controls->ready && platform::IsSessionInputTarget(session)
-        && platform::IsClientWindowForeground() && platform::IsPointerInGameClient()
-        && !ControlsCover(session, mouseX, mouseY)) {
-        unit = PointerBattleRecipient(session, visual, CommandUnit(session), controls->selection,
-            mouseX, mouseY, controls->inspectCell);
-    }
+    if (!unit) unit = HoveredBoardUnit(session, visual, *controls, mouseX, mouseY);
     if (!unit) return;
     const auto trait = PetTrait(unit->petTrait);
     const bool showElements = unit->showRates && unit->elementRates.has_value();
-    if (trait.name.empty() && !unit->wallState && !inspecting && !gamepadTarget && !partyUnit && !pinned && !unit->enemy
+    if (unit->speciesMove < 0 && trait.name.empty() && !unit->wallState && !inspecting && !gamepadTarget && !partyUnit && !pinned && !unit->enemy
         && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
         !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->level && !unit->race && !unit->statusResistances &&
         !showElements && (!unit->unifiedStatus || (unit->effects.empty() && unit->statusExtras.empty()))) return;
     const auto statuses = OrderedStatuses(*unit);
     const int spend = PartySpend(*unit, active, cost);
-    const int preferredWidth = visual.statusV2 ? 254 : showElements ? 246 : (!trait.name.empty() || unit->wallState) ? 230
+    const int preferredWidth = (visual.statusV2 || unit->speciesMove >= 0) ? 254 : showElements ? 246 : (!trait.name.empty() || unit->wallState) ? 230
         : statuses.empty() && !unit->intel ? 168 : 202;
     const int width = std::min(platform::gWindowWidth - 16, preferredWidth);
     constexpr int meterPitch = 15;
@@ -1719,6 +1848,18 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
         if (known && value != 0) stats[statCount++] = {kAilmentNames[i], std::to_wstring(value)};
     }
     std::vector<std::wstring> notes;
+    if (unit->speciesMove >= 0) {
+        const int travel = unit->speciesTravel, shape = unit->speciesShape;
+        if (unit->speciesPassive)
+            notes.push_back(std::format(L"{} {} 格  ·  不主动攻击", kSpeciesTravel[travel], unit->speciesMove));
+        else
+            notes.push_back(std::format(L"{} {} 格  ·  {} {} 格  ·  {}", kSpeciesTravel[travel], unit->speciesMove,
+                unit->speciesProjectile ? L"投射" : L"射程", unit->range, kSpeciesShapes[shape]));
+        if (travel) notes.emplace_back(kSpeciesPassage[travel]);
+        if (unit->enemy && !unit->speciesPassive && controls->highlight.speciesThreat)
+            notes.emplace_back(L"蓝格移动 · 黄线普攻 · 橙格受威胁");
+    }
+    const auto speciesRows = notes.size();
     if (!trait.name.empty()) {
         notes.push_back(std::format(L"天性 · {}", trait.name));
         std::wstring line;
@@ -1770,8 +1911,11 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     if (unit->intel) {
         const auto& intel = *unit->intel;
         notes.push_back(std::format(L"攻击 {}  防御 {}  敏捷 {}", intel.attack, intel.defense, intel.agility));
-        notes.push_back(std::format(L"移动{} 射程{} 行动{}次{}", intel.movement, unit->range, unit->actions,
-            unit->pushImmune ? L" 免击退" : L""));
+        if (unit->speciesMove < 0)
+            notes.push_back(std::format(L"移动{} 射程{} 行动{}次{}", intel.movement, unit->range, unit->actions,
+                unit->pushImmune ? L" 免击退" : L""));
+        else if (unit->actions != 1 || unit->pushImmune)
+            notes.push_back(std::format(L"行动{}次{}", unit->actions, unit->pushImmune ? L" 免击退" : L""));
     }
     if (visual.statusV2) {
         if (unit->mechanicWard) notes.emplace_back(L"机制保护 · 不可打断或控制");
@@ -1827,6 +1971,13 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     constexpr int elementRows = 4;
     const int elementHeight = showElements ? 6 + (2 + elementRows) * statsPitch : 0;
     const int noteTop = elementsTop + elementHeight;
+    // 小窗口优先保留移动、射程和形状，避免新增说明把已有状态卡挤出战场。
+    for (auto rows = speciesRows; rows > 1; --rows) {
+        const int needed = noteTop + static_cast<int>(notes.size()) * statsPitch + 56
+            + (statuses.empty() ? 0 : effectPitch);
+        if (needed <= TacticalPartyTop()) break;
+        notes.erase(notes.begin() + static_cast<std::ptrdiff_t>(rows - 1));
+    }
     const int effectTop = noteTop + static_cast<int>(notes.size()) * statsPitch;
     const int count = static_cast<int>(statuses.size());
     const int room = std::max(0, (TacticalPartyTop() - effectTop - 56) / effectPitch);
@@ -2891,6 +3042,12 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
     if (const auto* volley = SpiracleVolley(*actor, choice))
         return std::format(L"可移动 · 射程 {} · 圆 {} · {}～{} 发", selection.reach, selection.area.diameter,
             volley->shotsMin, volley->shotsMax);
+    if (choice.kind == Kind::Attack && actor->speciesMove >= 0 && source->Tactical().latest->traitChoices.empty()) {
+        auto hint = std::format(L"{} · 移动 {} · 射程 {} · {}", kSpeciesTravel[actor->speciesTravel],
+            actor->speciesMove, selection.reach, kSpeciesShapes[actor->speciesShape]);
+        if (actor->speciesShape) hint += std::format(L" · 副目标 {}%", kSpeciesSecondaryPct[actor->speciesShape]);
+        return hint;
+    }
     if (choice.kind == Kind::Attack && actor->knife)
         return std::format(L"纵列最多 2 人 · 射程 {} · 共用 50%～80% 倍率", selection.reach);
     if (choice.kind == Kind::Attack && actor->boomerang)
@@ -4240,6 +4397,20 @@ const Highlight& CurrentHighlight(session::ClientSession& session)
     }
     const auto* actor = CommandUnit(session);
     const auto focused = FocusedAction(*controls);
+    if (!focused && controls->ready && battle.latest && controls->linkTarget < 0 && controls->inspectedAlly < 0
+        && !controls->pointerCaptured && !MercenaryTacticsOpen(*controls) && !controls->highlight.speciesThreat) {
+        const auto& state = *battle.latest;
+        const Unit* inspected = nullptr;
+        if (controls->gamepadEnemy >= 0) {
+            inspected = FindUnit(state, controls->gamepadEnemy);
+        } else if (const auto* mouse = session.UiFrame().mouse.state.get()) {
+            const int x = mouse->mouseX.Peek(), y = mouse->mouseY.Peek();
+            if (!NativeWindowsObscure(session, x, y, x + 1, y + 1))
+                inspected = controls->statusDetail.Contains(x, y) ? FindUnit(state, controls->statusUnit)
+                    : HoveredBoardUnit(session, state, *controls, x, y);
+        }
+        if (inspected) PreviewSpeciesThreat(controls->highlight, state, *inspected);
+    }
     if (actor && !controls->selection && focused && focused->kind == Kind::Skill) {
         const auto& state = *ResolveControl(session).commandSession->Tactical().latest;
         const auto selection = ReadSelection(state, *actor, *focused);
@@ -4547,7 +4718,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
             if (battle.latest && actor && ReadSelection(*battle.latest, *actor, *controls->selection).melee) {
                 if (battle.latest->openingSteps)
                     hint += L" · 开场突进 +" + std::to_wstring(battle.latest->openingSteps) + L" 格";
-                if (!target && battle.latest->strikePass) hint += L" · 可借过一名友军";
+                if (!target && !actor->speciesTravel && battle.latest->strikePass) hint += L" · 可借过一名友军";
             }
             if (controls->selection->kind == Kind::Skill) {
                 if (const int tech = controls->selection->tech; IsNewCraft(tech)) {
@@ -4696,6 +4867,13 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                         : L"点敌人自动走位，或先点可走格指定出手位置";
                 }
                 if (volley->shotsEstimated) hint += L" · 弹数为预估";
+            } else if (aimingActor && aimingActor->speciesShape && controls->selection->kind == Kind::Attack) {
+                const int shape = aimingActor->speciesShape;
+                hint = target && highlight.shotsMax > 0
+                    ? std::format(L"{} · 选中 {} 名敌人 · 主目标 100% · 副目标 {}%",
+                        kSpeciesShapes[shape], highlight.shotsMax, kSpeciesSecondaryPct[shape])
+                    : std::format(L"选择主目标 · 射程 {} 格 · {} · 副目标 {}%",
+                        aimingActor->range, kSpeciesShapes[shape], kSpeciesSecondaryPct[shape]);
             } else if (aimingActor && aimingActor->knife && controls->selection->kind == Kind::Attack) {
                 hint = target ? std::format(L"纵列选中 {} 名敌人 · 整次投掷共用 50%～80% 倍率", highlight.shotsMax)
                     : L"选主目标 · 穿透射程内后方最近的 1 名敌人";
@@ -4739,6 +4917,17 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     const auto label = rate < 0 ? std::format(L"吸收{}%", -rate)
                         : rate == 0 ? std::wstring(L"免疫") : std::format(L"{}%", rate);
                     hint = std::format(L"{}系 {} · {}", MagicSchoolName(school - 1), label, hint);
+                }
+            }
+            if (!extra && battle.latest && aimingActor && controls->selection->kind == Kind::Move) {
+                const int travel = aimingActor->speciesTravel;
+                if (travel) hint = std::format(L"{} · {} · 只可落在空格", kSpeciesTravel[travel], kSpeciesPassage[travel]);
+                const int cell = controls->inspectCell;
+                if (ValidCell(cell) && battle.latest->blocked.test(cell)) {
+                    const bool low = battle.latest->lowObstacles.test(cell);
+                    const bool cross = battle_species::traversable(travel, true, low, false);
+                    hint = std::format(L"{} · {} · {}", low ? L"低矮障碍" : L"高墙或封闭地形",
+                        kSpeciesTravel[travel], cross ? L"可穿越，不能停留" : L"无法穿越");
                 }
             }
             if (!extra && battle.latest && aimingActor && ValidCell(highlight.hoverCell)

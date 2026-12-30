@@ -201,16 +201,18 @@ MercenaryAutoRole InferRole(const Unit& actor, MercenaryAutoRole hint)
     if (magic > physical || (magic && actor.combatAttributes && actor.intel
         && actor.combatAttributes->magicAttack > actor.intel->attack)) return MercenaryAutoRole::Caster;
     if (support > physical && support > magic) return MercenaryAutoRole::Support;
-    return actor.range > 1 ? MercenaryAutoRole::Ranged : MercenaryAutoRole::Frontline;
+    const bool ranged = actor.speciesMove >= 0 ? actor.speciesProjectile : actor.range > 1;
+    return ranged ? MercenaryAutoRole::Ranged : MercenaryAutoRole::Frontline;
 }
 
 double Threat(const Snapshot& state, const Unit& actor, int cell)
 {
     double result = 0;
     for (const auto& enemy : state.units) {
-        if (enemy.enemy == actor.enemy || !EligibleRecipient(enemy, false)) continue;
+        if (enemy.enemy == actor.enemy || enemy.speciesPassive || !EligibleRecipient(enemy, false)) continue;
         const int distance = FootprintDistance(cell, actor.size, enemy.cell, enemy.size);
-        const int movement = enemy.intel ? std::max(0, enemy.intel->movement) : 2;
+        const int movement = enemy.speciesMove >= 0 ? enemy.speciesMove
+            : enemy.intel ? std::max(0, enemy.intel->movement) : 2;
         const double power = enemy.intel && actor.maxHp > 0
             ? std::clamp(4.0 * enemy.intel->attack / actor.maxHp, 0.5, 2.0) : 1.0;
         if (distance <= std::max(1, enemy.range)) result += power;

@@ -36,6 +36,7 @@ struct Highlight {
     bool centeredOnUnit = false;
     float circleRadius = -1.0f;
     int beamWidth = 0;
+    bool speciesThreat = false; // 仅在未选招的悬停检查中使用，不改变发令候选。
     bool mobileVolley = false; // 仅服务端提供弹数预览时显示出手格。
 };
 

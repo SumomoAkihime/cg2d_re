@@ -762,6 +762,14 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.melee = Boolean(node, "melee");
     unit.boomerang = Boolean(node, "boomerang");
     unit.knife = Boolean(node, "knife");
+    if (node["speciesMove"] || node["speciesShape"] || node["speciesTravel"] || node["speciesProjectile"]
+        || node["speciesPassive"]) {
+        unit.speciesMove = InRange(Integer(node, "speciesMove"), 0, kBoardWidth - 1);
+        unit.speciesShape = InRange(Integer(node, "speciesShape"), 0, 5);
+        unit.speciesTravel = InRange(Integer(node, "speciesTravel"), 0, 5);
+        unit.speciesProjectile = InRange(Integer(node, "speciesProjectile"), 0, 1) != 0;
+        unit.speciesPassive = InRange(Integer(node, "speciesPassive", 0), 0, 1) != 0;
+    }
     if (node["linkLearned"]) {
         unit.linkLearned = InRange(Integer(node, "linkLearned"), 0, 4);
         Require(unit.linkLearned != 1);
@@ -2175,6 +2183,13 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
         snapshot.blocked.set(static_cast<std::size_t>(InRange(Decimal<int>(entry), 0, kBoardCells - 1)));
     }
 
+    if (root["lowObstacles"]) {
+        for (const auto& entry : Sequence(root, "lowObstacles", kBoardCells)) {
+            const int cell = InRange(Decimal<int>(entry), 0, kBoardCells - 1);
+            Require(snapshot.blocked.test(cell) && !snapshot.lowObstacles.test(cell));
+            snapshot.lowObstacles.set(cell);
+        }
+    }
     const auto areas = root["areaTemplates"];
     Require(!areas || areas.IsMap());
     std::bitset<kBattleSlots> identifiers;

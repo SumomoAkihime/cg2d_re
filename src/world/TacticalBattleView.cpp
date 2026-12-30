@@ -1962,6 +1962,13 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
     }
     const bool finishCombo = play.after.sixSeatRules && action.command == 16 && action.effectCommand == 0
         && actor && IsBattleCharacter(*actor);
+    // 一次横扫、喷吐等只播一次出手。出现代挡、反击或反射时，保持服务器给出的接触顺序。
+    const bool speciesArea = action.kind == Kind::Attack && actor && actor->speciesShape
+        && contacts.size() > 1 && contacts.front().unit == action.target && play.contacts.empty()
+        && std::ranges::none_of(contacts, [&](const Contact& hit) {
+            return HasSpecialContact(hit) || hit.linked || hit.oathGuard || hit.barrierBlocked
+                || (hit.source >= 0 && hit.source != action.unit);
+        });
     bool targetPushed = false;
     int primaryImpact = -1;
     for (const auto& contact : contacts) {
@@ -1983,21 +1990,24 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
         const int approachCell = HasGuard(contact) ? intendedCell : cell;
         const int direction = Direction(sourceCell, approachCell, play.direction);
         const bool linked = contact.linked;
+        const bool secondary = speciesArea && !play.contacts.empty() && contact.unit != action.target;
+        const bool speciesShot = !secondary && action.kind == Kind::Attack && attacker && attacker->id == action.unit
+            && attacker->speciesProjectile && !contact.counter && !linked;
         const bool projectile = !contact.counter
-            && (action.command == 24 || (action.command < 0 && physical == BattleSkill_RandomShot));
+            && (speciesShot || action.command == 24 || (action.command < 0 && physical == BattleSkill_RandomShot));
         // 原弓动作 18 使用攻击姿势。播放率 33 表示每帧持续原时长的 33%。
         const int pose = CharacterAnimation_Attack;
         const auto* anime = attacker && !linked ? Animation(attacker->graphic, direction, pose, false) : nullptr;
-        const float speed = projectile ? 100.0f / 33.0f : 1.0f;
+        const float speed = projectile && !speciesShot ? 100.0f / 33.0f : 1.0f;
         const int length = std::max(projectile ? 100 : 250, static_cast<int>(std::ceil(Duration(anime) / speed)));
         const int mark = AnimationMark(anime, projectile);
         const int windup = mark >= 0 ? static_cast<int>(std::lround(mark / speed)) : length / 2;
-        const int start = linked ? (primaryImpact >= 0 ? primaryImpact : cursor)
+        const int start = secondary ? play.contacts.front().start : linked ? (primaryImpact >= 0 ? primaryImpact : cursor)
             : std::max(cursor, GuardReady(contact, cursor) - windup);
         // 按原动作 209，在首目标受击后退时播放追击。
-        const int launch = linked ? std::max(start + kLinkedImpactDelay, GuardReady(contact, start))
-            : start + windup;
-        int impact = launch;
+        const int launch = secondary ? play.contacts.front().launch
+            : linked ? std::max(start + kLinkedImpactDelay, GuardReady(contact, start)) : start + windup;
+        int impact = secondary ? play.contacts.front().impact : launch;
         if (linked && primaryImpact >= 0 && BoardCell(play.targetCell) && BoardCell(approachCell)) {
             const auto recoil = (CellPoint(approachCell) - CellPoint(play.targetCell)) * 0.42f;
             play.linkedStrike = ViewLinkedStrike{action.target, start, impact, recoil};
@@ -2014,12 +2024,13 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
             }
             impact += flightTime;
         }
-        const int end = linked ? impact : std::max(start + length, impact);
+        const int end = secondary ? play.contacts.front().end : linked ? impact : std::max(start + length, impact);
         ViewContact visual {contact.unit, cell, direction, pose, start, launch, impact, end,
             MarkSound(anime, mark), contact.hit, speed};
         if (projectile) visual.hitSound = 142;
         visual.ailment = contact.ailment;
-        visual.attackPose = !linked;
+        visual.attackPose = !linked && !secondary;
+        if (secondary) visual.sound = 0;
         if (physical == kWattackCommand && primaryImpact < 0 && !contact.counter && !linked
             && (recipient == action.target || contact.intended == action.target)) {
             primaryImpact = impact;
@@ -2060,7 +2071,7 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
         if (!finishCombo && action.push && action.push->unit == contact.unit && contact.hit
             && contact.reaction == Reaction::Reflect) targetPushed = true;
         // 乱射在射出帧后即可搭下一箭，护卫、反射和击退仍等待受击动作结算。
-        if (projectile && !HasSpecialContact(contact) && !pushedUnit) {
+        if (projectile && !speciesShot && !HasSpecialContact(contact) && !pushedUnit) {
             cursor = launch + kAnimationTick;
             play.duration = std::max(play.duration, end);
         } else {
@@ -5655,7 +5666,9 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
             }
         }
         if (BoardCell(highlight.originCell) && controls && controls->selection
-            && controls->selection->kind == Kind::Skill && highlight.mobileVolley && shown.sixSeatRules) {
+            && ((controls->selection->kind == Kind::Skill && highlight.mobileVolley && shown.sixSeatRules)
+                || (controls->selection->kind == Kind::Attack && actor && actor->speciesMove >= 0
+                    && highlight.targetUnit >= 0 && highlight.originCell != actor->cell))) {
             const auto origin = ScreenCell(view, board, highlight.originCell);
             AddRing(lines, origin, halfW * 0.92f, halfH * 0.92f, 0xffa5e3ffu);
         }
@@ -6107,6 +6120,23 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
                 pose.pose = CharacterAnimation_Walk;
                 pose.elapsed = walking;
                 pose.loop = true;
+                if (!exiting && unit.speciesTravel && play.travel > 0 && !PresentationOptions().reducedMotion
+                    && (action.kind == Kind::Move || action.kind == Kind::Attack)) {
+                    const float t = std::clamp(static_cast<float>(walking) / play.travel, 0.0f, 1.0f);
+                    const float lift = 4.0f * t * (1.0f - t);
+                    switch (unit.speciesTravel) {
+                    case 1: pose.point.y -= 12.0f * lift; break;
+                    case 2: pose.point.y -= 6.0f * lift; break;
+                    case 3: pose.opacity = static_cast<std::uint8_t>(255.0f - 100.0f * lift); break;
+                    case 4: pose.point.y -= 24.0f * lift; break;
+                    case 5:
+                        pose.point.y += 5.0f * lift;
+                        pose.scale *= 1.0f - 0.35f * lift;
+                        pose.opacity = static_cast<std::uint8_t>(255.0f - 155.0f * lift);
+                        break;
+                    default: break;
+                    }
+                }
                 if ((action.tech == 97101 || action.tech == 97104) && play.travel > 0) {
                     const float t = static_cast<float>(elapsed) / play.travel;
                     pose.point = Between(CellPoint(play.startCell), CellPoint(play.endCell), t);
@@ -8181,7 +8211,9 @@ bool DrawTacticalBattle(session::ClientSession& session)
     const auto covered = FindObstacleCoverage(view);
     const auto adjusted = view.playback ? std::optional(RenderSnapshot(view)) : std::nullopt;
     const auto& shown = adjusted ? *adjusted : view.visual;
-    DrawBoardMarks(session, view, board, shown, CurrentHighlight(session), covered, CommandFrameReady(session));
+    const auto& boardHighlight = CurrentHighlight(session);
+    DrawBoardMarks(session, view, board, shown, boardHighlight, covered,
+        CommandFrameReady(session) || (ready && boardHighlight.speciesThreat));
     DrawElementField(view, board, shown, now);
     DrawBarriers(view, board, shown);
     DrawActors(session, view, board, fullClient, shown, now);

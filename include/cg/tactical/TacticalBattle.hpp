@@ -658,6 +658,9 @@ struct Unit {
     bool showRates = false; // 仅服务端确认的友方、洞察或专场可展开全部倍率。
     bool knife = false; // 普攻沿纵列最多穿透一名敌人。
     int wallState = 0; // 铜墙铁壁，1 未分担，2 已分担，3 主人与操作者不同。
+    // -1 为未下发物种特性，0 为禁足等真实零移动。与原有宠物天性分别生效。
+    int speciesMove = -1, speciesShape = 0, speciesTravel = 0;
+    bool speciesProjectile = false, speciesPassive = false;
 };
 
 std::bitset<kBoardCells> Footprint(int cell, int size);
@@ -1002,6 +1005,7 @@ struct Snapshot {
     std::optional<ElementField> elementField;
     std::array<std::optional<Barrier>, 2> barriers;
     std::bitset<kBoardCells> blocked;
+    std::bitset<kBoardCells> lowObstacles; // 仅含服务器明确标出的低障，不能落脚。
     std::vector<Unit> units;
     std::vector<Cast> casts;
     std::optional<Preview> preview;
