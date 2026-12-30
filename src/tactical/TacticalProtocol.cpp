@@ -3315,11 +3315,12 @@ void AcceptFieldTactics(ProtocolState& state, const std::string& payload)
 {
     state.fieldTacticsPending = false;
     state.fieldTacticsParts = {};
-    if (payload != "ERR") {
-        auto snapshot = ReadFieldTactics(payload);
-        snapshot.revision = ++state.fieldTacticsRevision;
-        state.fieldTactics = std::move(snapshot);
-    }
+    state.fieldTactics.reset();
+    ++state.fieldTacticsRevision;
+    if (payload == "ERR") return;
+    auto snapshot = ReadFieldTactics(payload);
+    snapshot.revision = state.fieldTacticsRevision;
+    state.fieldTactics = std::move(snapshot);
 }
 
 void ReceiveFieldTacticsPart(network::CgConnection& connection, ProtocolState& state, std::string_view slice)

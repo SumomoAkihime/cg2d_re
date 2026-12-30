@@ -1212,8 +1212,9 @@ void CopyPickerTactics(ControlsState& controls, MercenaryAutoState& data, bool p
     member.draftLimits = data.clipboard->second;
     bool missing = false;
     for (auto& rule : member.draft.rules) {
-        if ((rule.choice.kind == Kind::Skill && !FindSkill(*actor, rule.choice.tech)) ||
-            (rule.choice.kind == Kind::Interrupt && !actor->hasInterrupt)) {
+        const bool missingSkill = rule.choice.kind == Kind::Skill && !FindSkill(*actor, rule.choice.tech) &&
+            std::ranges::find(actor->tacticsSkills, rule.choice.tech, &TacticsSkill::tech) == actor->tacticsSkills.end();
+        if (missingSkill || (rule.choice.kind == Kind::Interrupt && !actor->hasInterrupt)) {
             rule.choice = {Kind::Wait};
             missing = true;
         }
@@ -1646,8 +1647,9 @@ void DrawTacticsEditor(session::ClientSession& session, const MercenaryAutoState
     else if (data.field) {
         const auto& protocol = session.TacticalProtocol();
         const bool loading = protocol.fieldTacticsPending && platform::ReadTickCount64() - protocol.fieldTacticsRequestedAt < 2500;
-        center(44, 450, 562, loading ? L"正在读取当前队伍的战术资料…" : data.fieldRosterRevision ?
-            L"可在开战前设置招式，出手时按实际技能和资源校验。" : hasUnits ?
+        center(44, 450, 562, loading ? L"正在读取当前队伍的战术资料…" : protocol.fieldTactics ?
+            L"可在开战前设置招式，出手时按实际技能和资源校验。" : data.fieldRosterRevision ?
+            L"当前队伍资料读取失败，请重新打开战前战术。" : hasUnits ?
             L"已读取上次参战资料，出手时重新校验。" : L"暂无单位资料，可先编辑队伍保护。");
     }
     else if (AnyTacticsEnabled(data)) center(44, 450, 562, L"自动战斗待启动");
@@ -1710,10 +1712,11 @@ ControlsState& FieldEditor(ui::WindowInstance& window)
     const bool opening = !controls.mercenaryAuto;
     if (opening) controls.mercenaryAuto = std::make_shared<MercenaryAutoState>();
     auto& data = *controls.mercenaryAuto;
-    const auto& fresh = session.TacticalProtocol().fieldTactics;
-    if (fresh && data.fieldRosterRevision != fresh->revision) {
-        ReadFieldTacticsEntries(session, data, *fresh);
-        data.fieldRosterRevision = fresh->revision;
+    const auto& protocol = session.TacticalProtocol();
+    if (data.fieldRosterRevision != protocol.fieldTacticsRevision) {
+        if (protocol.fieldTactics) ReadFieldTacticsEntries(session, data, *protocol.fieldTactics);
+        else ReadFieldTacticsEntries(session, data, Snapshot{});
+        data.fieldRosterRevision = protocol.fieldTacticsRevision;
     } else if (opening) {
         const auto cached = fieldTacticsRosters.find(TacticsFolder(session));
         ReadFieldTacticsEntries(session, data, cached != fieldTacticsRosters.end() ? cached->second : Snapshot{});
