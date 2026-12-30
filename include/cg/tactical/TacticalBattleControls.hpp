@@ -189,7 +189,7 @@ bool NavigateMercenaryTactics(session::ClientSession& session, int dx, int dy, i
 void RecordTacticalAction(BattleSession& battle, const Snapshot& next);
 void MarkTacticalManualInput(session::ClientSession& session);
 void PauseTacticalAutomationOnSwitch();
-void PauseRejectedTacticalAutomation(session::ClientSession& source);
+bool HandleRejectedTacticalAutomation(session::ClientSession& source, std::string_view reason, bool correlated);
 ControlBounds ResetCameraBounds() noexcept;
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom);
 bool ControlsCover(session::ClientSession& session, int x, int y);

@@ -2892,8 +2892,9 @@ void ReceiveRejection(session::ClientSession& session, const std::string& payloa
 {
     auto& battle = session.Tactical();
     std::string reason;
+    const bool correlated = payload.starts_with('{');
     bool settleSubmission = !battle.latest || battle.latest->serverInstance.front() == '\0';
-    if (payload.starts_with('{')) {
+    if (correlated) {
         Require(session.TacticalProtocol().capability >= kCentralControlCapability
             && JsonSyntax(payload).CompleteObject());
         const auto root = YAML::Load(payload);
@@ -2907,9 +2908,10 @@ void ReceiveRejection(session::ClientSession& session, const std::string& payloa
         reason = String(root["reason"]);
         settleSubmission = true;
     }
-    auto feedback = RejectMessage(payload.starts_with('{') ? reason : payload);
+    const auto code = correlated ? std::string_view(reason) : std::string_view(payload);
+    bool retry = false;
     if (settleSubmission) {
-        PauseRejectedTacticalAutomation(session);
+        retry = HandleRejectedTacticalAutomation(session, code, correlated);
         battle.submitted = false;
         const auto submission = std::exchange(battle.pendingSubmission, std::nullopt);
         if (submission && battle.latest) {
@@ -2917,7 +2919,7 @@ void ReceiveRejection(session::ClientSession& session, const std::string& payloa
             if (submission->kind == Kind::Pet) battle.latest->pets.reset();
         }
     }
-    battle.feedback = std::move(feedback);
+    battle.feedback = retry ? std::wstring{} : RejectMessage(code);
     if (!battle.latest) world::AppendChatMessage_44B050(session, battle.feedback, 4, 3);
 }
 

@@ -1136,6 +1136,7 @@ struct BattleSession {
         Kind kind;
         int tech, target;
         std::uint64_t key;
+        bool operator==(const SubmittedAction&) const = default;
     };
 
     struct ConfirmedAction {

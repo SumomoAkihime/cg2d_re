@@ -568,20 +568,35 @@ private:
     }
 };
 
+bool CanChooseAction(const Snapshot& state, const Unit& actor, const MercenaryAutoConfig& config,
+    const MercenaryAutoHooks& hooks)
+{
+    if (config.mode == MercenaryAutoMode::Manual || !hooks.candidates ||
+        state.inputPending || state.opening || state.leftBattle || actor.id != state.active ||
+        actor.enemy || actor.owner != state.owner || !EligibleRecipient(actor, false) ||
+        actor.cell < 0 || actor.cell >= kBoardCells) return false;
+    if (IsBattleCharacter(actor)) return true;
+    const auto* master = FindUnit(state, PetMaster(actor));
+    return master && IsBattleCharacter(*master) && master->owner == actor.owner;
+}
+
+std::optional<MercenaryAutoAction> ChooseFallback(Decision& decision, MercenaryAutoFallback fallback)
+{
+    switch (fallback) {
+    case MercenaryAutoFallback::Smart: return decision.Smart();
+    case MercenaryAutoFallback::Attack: return decision.Smart(true);
+    case MercenaryAutoFallback::Defend: return decision.Choose({Kind::Defend}, MercenaryAutoTarget::Smart);
+    case MercenaryAutoFallback::Manual: return std::nullopt;
+    }
+    return std::nullopt;
+}
 } // namespace
 
 std::optional<MercenaryAutoAction> ChooseMercenaryAction(const Snapshot& state,
     const Unit& actor, const MercenaryAutoConfig& config,
     const std::optional<MercenaryAutoPrevious>& previous, const MercenaryAutoHooks& hooks)
 {
-    if (config.mode == MercenaryAutoMode::Manual || !hooks.candidates ||
-        state.inputPending || state.opening || state.leftBattle || actor.id != state.active ||
-        actor.enemy || actor.owner != state.owner || !EligibleRecipient(actor, false) ||
-        actor.cell < 0 || actor.cell >= kBoardCells) return std::nullopt;
-    if (!IsBattleCharacter(actor)) {
-        const auto* master = FindUnit(state, PetMaster(actor));
-        if (!master || !IsBattleCharacter(*master) || master->owner != actor.owner) return std::nullopt;
-    }
+    if (!CanChooseAction(state, actor, config, hooks)) return std::nullopt;
     Decision decision(state, actor, config, hooks);
     if (config.mode == MercenaryAutoMode::Smart) return decision.Smart();
     if (config.mode == MercenaryAutoMode::Custom) {
@@ -593,13 +608,19 @@ std::optional<MercenaryAutoAction> ChooseMercenaryAction(const Snapshot& state,
         for (const auto& candidate : decision.Candidates(previous->action.choice))
             if (candidate.action.target == previous->action.target) return candidate.action;
     }
-    switch (config.fallback) {
-    case MercenaryAutoFallback::Smart: return decision.Smart();
-    case MercenaryAutoFallback::Attack: return decision.Smart(true);
-    case MercenaryAutoFallback::Defend: return decision.Choose({Kind::Defend}, MercenaryAutoTarget::Smart);
-    case MercenaryAutoFallback::Manual: return std::nullopt;
+    return ChooseFallback(decision, config.fallback);
+}
+
+std::optional<MercenaryAutoAction> ChooseMercenaryMpFallback(const Snapshot& state,
+    const Unit& actor, const MercenaryAutoConfig& config, const MercenaryAutoHooks& hooks)
+{
+    if (!CanChooseAction(state, actor, config, hooks)) return std::nullopt;
+    Decision decision(state, actor, config, hooks);
+    const auto fallback = config.mode == MercenaryAutoMode::Smart ? MercenaryAutoFallback::Attack : config.fallback;
+    if (fallback == MercenaryAutoFallback::Attack) {
+        if (auto attack = decision.Choose({Kind::Attack}, config.target)) return attack;
     }
-    return std::nullopt;
+    return ChooseFallback(decision, fallback);
 }
 
 std::optional<MercenaryAutoLink> ChooseMercenaryLink(const Snapshot& state, const Unit& actor, int target)
