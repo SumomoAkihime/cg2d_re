@@ -49,6 +49,11 @@ bool OrdinaryJobCraft(int tech)
     }
 }
 
+bool Healing(const Skill& skill)
+{
+    return skill.command == 45 || skill.command == 60 || skill.tech == kQuickPrayerTech;
+}
+
 bool SmartSkillAllowed(const Skill& skill, bool allowSpecial)
 {
     if (allowSpecial) return true;
@@ -61,7 +66,8 @@ bool SmartSkillAllowed(const Skill& skill, bool allowSpecial)
         && skill.command != kStealCommand && skill.command != kSummonCommand
         && skill.command != kUltimateAttackCommand && skill.tech != kBloodOathTech
         && skill.tech != kReturnOriginTech && skill.tech != kSacredSwapTech
-        && (skill.aim != Aim::Automatic || skill.recipients == Recipients::Self);
+        && (skill.aim != Aim::Automatic || skill.recipients == Recipients::Self ||
+            (skill.recipients == Recipients::Ally && (Healing(skill) || TargetsFallenAlly(skill))));
 }
 
 const Skill* SkillFor(const Unit& actor, ActionChoice choice)
@@ -76,11 +82,6 @@ bool SpecialGuard(const Skill& skill)
     // 圣盾系是防御姿态，单独学会它不代表这只宠物是辅助型。
     return skill.tech >= 800 && skill.tech <= 850 && skill.aim == Aim::Automatic
         && skill.recipients == Recipients::Self;
-}
-
-bool Healing(const Skill& skill)
-{
-    return skill.command == 45 || skill.command == 60 || skill.tech == kQuickPrayerTech;
 }
 
 bool Cleansing(const Skill& skill)
@@ -244,10 +245,11 @@ double ResourcePenalty(const Snapshot& state, const Unit& actor, const Skill* sk
     const int payerId = prediction ? prediction->cpOwner : skill->cpOwner;
     const Unit* payer = cp && payerId >= 0 ? FindUnit(state, payerId) : &actor;
     const int available = payer ? (cp ? payer->cp : payer->mp) : 0;
-    const int reserve = cp ? std::max(0, config.reserveCp)
-        : static_cast<int>(static_cast<std::int64_t>(actor.maxMp) * std::clamp(config.reserveMpPercent, 0, 100) / 100);
+    const int remaining = available - amount;
+    const bool belowReserve = cp ? remaining < std::max(0, config.reserveCp)
+        : 100LL * remaining < static_cast<std::int64_t>(actor.maxMp) * std::clamp(config.reserveMpPercent, 0, 100);
     double penalty = static_cast<double>(amount) * 16 / std::max(1, available);
-    if (available - amount < reserve) penalty += urgent ? 8 : 38;
+    if (belowReserve) penalty += urgent ? 8 : 38;
     if (skill->cast > 0) penalty += 4 + (Below(actor, 30) ? 15 : 0);
     return penalty;
 }
@@ -379,15 +381,27 @@ private:
     {
         if (!rule) return true;
         const auto* skill = SkillFor(actor_, candidate.action.choice);
-        // An enemy attack may intentionally be triggered by an ally's health.
-        if (!skill || (!Healing(*skill) && !TargetsFallenAlly(*skill))) return true;
-        if (rule->condition == MercenaryAutoCondition::SelfHpBelow) return Affects(candidate, actor_);
-        if (rule->condition != MercenaryAutoCondition::AllyHpBelow && rule->condition != MercenaryAutoCondition::AllyFallen) return true;
+        // Revival already selects fallen recipients. A living ally's HP can
+        // gate that rule without making the living ally the revival target.
+        if (!skill || TargetsFallenAlly(*skill) || !Healing(*skill)) return true;
+        auto condition = rule->condition;
+        int hpPercent = rule->hpPercent;
+        // A primary recipient condition keeps priority. When both conditions
+        // set an ally HP threshold, the heal must cover someone below both.
+        if (condition == MercenaryAutoCondition::AllyHpBelow && rule->additionalCondition == condition) {
+            hpPercent = std::min(hpPercent, rule->additionalHpPercent);
+        } else if (condition == MercenaryAutoCondition::Always || condition == MercenaryAutoCondition::EnemyCasting ||
+            (condition == MercenaryAutoCondition::AllyFallen && (rule->additionalCondition == MercenaryAutoCondition::SelfHpBelow ||
+                rule->additionalCondition == MercenaryAutoCondition::AllyHpBelow))) {
+            condition = rule->additionalCondition;
+            hpPercent = rule->additionalHpPercent;
+        }
+        if (condition == MercenaryAutoCondition::SelfHpBelow) return Affects(candidate, actor_);
+        if (condition == MercenaryAutoCondition::AllyFallen) return false;
+        if (condition != MercenaryAutoCondition::AllyHpBelow) return true;
         for (const auto& ally : state_.units) {
             if (ally.enemy != actor_.enemy || !Affects(candidate, ally)) continue;
-            if (rule->condition == MercenaryAutoCondition::AllyFallen && EligibleRecipient(ally, true)) return true;
-            if (rule->condition == MercenaryAutoCondition::AllyHpBelow && EligibleRecipient(ally, false)
-                && Below(ally, rule->hpPercent)) return true;
+            if (EligibleRecipient(ally, false) && Below(ally, hpPercent)) return true;
         }
         return false;
     }
