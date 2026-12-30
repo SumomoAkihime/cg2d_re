@@ -36,13 +36,15 @@ struct MercenaryAutoState {
     std::wstring status;
     std::uint64_t sentSequence = 0;
     std::uint64_t wave = 0, modeEpoch = 0, lastUpdate = 0, sequence = 0, start = 0;
+    std::uint64_t fieldRosterRevision = 0;
     std::vector<ControlIdentity> owners;
     int selected = 0, row = 1, dragX = 0, dragY = 0, picker = -1;
-    bool open = false, dragging = false, seen = false, attempted = false, paused = false, armed = false;
+    bool open = false, dragging = false, seen = false, attempted = false, issuedAutomaticAction = false;
     bool teamPage = false, teamLoaded = false;
 };
 
 namespace {
+using Automation = session::BattleAutomation;
 using AutoMode = MercenaryAutoMode;
 using AutoEntry = MercenaryAutoState::Entry;
 namespace skin = ui::detail::mercenaryTacticsSkin;
@@ -297,8 +299,7 @@ void RememberFieldTacticsRoster(session::ClientSession& owner, const Snapshot& a
         if (!TacticsMaster(actual, actor)) continue;
         const auto old = std::ranges::find(cached.units, actor.id, &Unit::id);
         if (old == cached.units.end()) cached.units.push_back(actor);
-        else if (old->name != actor.name || old->petTag != actor.petTag || old->mercenaryTacticsId != actor.mercenaryTacticsId ||
-            (old->skills.empty() && !actor.skills.empty())) *old = actor;
+        else *old = actor;
     }
 }
 
@@ -337,8 +338,13 @@ void RefreshTactics(session::ClientSession& session, ControlsState& controls, co
         if (pages[i] && !conflicting[i]) owners.push_back(*identities[i]);
 
     if (!newTurn && data.lastUpdate == state.revision && data.owners == owners && data.modeEpoch == context.modeEpoch) return;
-    if (data.seen && (data.modeEpoch != context.modeEpoch || data.owners != owners)) {
-        data.paused = true;
+    const bool lostOwner = std::ranges::any_of(data.owners, [&](const auto& owner) {
+        return std::ranges::find(owners, owner) == owners.end();
+    });
+    // 集中主控的其他分页可能比本分页晚收到开场快照。
+    if (data.seen && session.GetBattleAutomation() == Automation::Running &&
+        (data.modeEpoch != context.modeEpoch || lostOwner || (data.issuedAutomaticAction && data.owners != owners))) {
+        session.SetBattleAutomation(Automation::Paused);
         data.status = L"队伍或主控变化，请确认后恢复自动";
     }
     if (newTurn) {
@@ -346,7 +352,7 @@ void RefreshTactics(session::ClientSession& session, ControlsState& controls, co
         data.sent.reset();
         data.sentLinkAttack.reset();
         data.start = 0;
-        if (!data.paused) data.status.clear();
+        if (session.GetBattleAutomation() != Automation::Paused) data.status.clear();
     }
     data.wave = state.wave;
     data.sequence = state.sequence;
@@ -552,10 +558,10 @@ bool RunMercenaryTactics(session::ClientSession& session, ControlsState& control
     const Snapshot& state, const Unit& actor, bool interacting)
 {
     const auto ptr = controls.mercenaryAuto;
-    if (!ptr || !ptr->armed || ptr->open || ptr->paused || ptr->attempted || state.inputPending || state.opening ||
+    if (!ptr || session.GetBattleAutomation() != Automation::Running || ptr->open || ptr->attempted || state.inputPending || state.opening ||
         actor.id < 0 || actor.id >= kBattleSlots || !platform::IsSessionInputTarget(session)) return false;
     if (!ptr->savedTeam.background && !platform::IsClientWindowForeground()) {
-        ptr->paused = true;
+        session.SetBattleAutomation(Automation::Paused);
         TacticsNotice(controls, *ptr, L"离开游戏窗口，已暂停自动战斗");
         return false;
     }
@@ -593,7 +599,7 @@ bool RunMercenaryTactics(session::ClientSession& session, ControlsState& control
     if (now - ptr->start < 550 && remaining > 600) return false;
     ptr->attempted = true;
     if (const auto* reason = TeamProtection(ptr->savedTeam, state)) {
-        ptr->paused = true;
+        session.SetBattleAutomation(Automation::Paused);
         TacticsNotice(controls, *ptr, reason);
         return false;
     }
@@ -640,7 +646,7 @@ bool RunMercenaryTactics(session::ClientSession& session, ControlsState& control
     }
     const auto action = ChooseMercenaryAction(state, actor, *config, previous, hooks);
     if (rescue && !action) {
-        ptr->paused = true;
+        session.SetBattleAutomation(Automation::Paused);
         TacticsNotice(controls, *ptr, L"达到自保线，当前无法自救，已暂停自动战斗");
         return false;
     }
@@ -668,6 +674,7 @@ bool RunMercenaryTactics(session::ClientSession& session, ControlsState& control
     ptr->status.clear();
     ptr->sent = identity;
     ptr->sentSequence = sequence;
+    ptr->issuedAutomaticAction = true;
     return true;
 }
 } // namespace
@@ -734,7 +741,7 @@ void MarkTacticalManualInput(session::ClientSession& session)
     auto& tactics = *battle.controls->mercenaryAuto;
     if (tactics.wave == battle.latest->wave && tactics.sequence == battle.latest->sequence) {
         tactics.attempted = true;
-        if (tactics.armed && !tactics.open && !tactics.paused)
+        if (session.GetBattleAutomation() == Automation::Running && !tactics.open)
             TacticsNotice(*battle.controls, tactics, L"本回合交给手动操作");
     }
 }
@@ -744,13 +751,11 @@ void PauseTacticalAutomationOnSwitch()
     for (auto& tab : session::GetClientHost().Sessions()) {
         if (!tab.initialized) continue;
         auto* controls = tab.session.Tactical().controls.get();
-        if (controls && controls->mercenaryAuto) {
-            auto& data = *controls->mercenaryAuto;
-            if (data.armed) {
-                data.paused = true;
-                data.status = L"已切换分页或主控，请确认后恢复自动";
-            }
-        }
+        if (!controls || !controls->mercenaryAuto || tab.session.GetBattleAutomation() != Automation::Running) continue;
+        auto& data = *controls->mercenaryAuto;
+        if (GetControlIdentity(tab.session) != data.controller) continue;
+        tab.session.SetBattleAutomation(Automation::Paused);
+        data.status = L"已切换分页或主控，请确认后恢复自动";
     }
 }
 
@@ -764,8 +769,9 @@ void PauseRejectedTacticalAutomation(session::ClientSession& source)
         auto* controls = tab.session.Tactical().controls.get();
         if (!controls || !controls->mercenaryAuto) continue;
         auto& data = *controls->mercenaryAuto;
-        if (data.sent == identity && data.sentSequence == pending->sequence) {
-            data.paused = true;
+        if (data.sent == identity && data.sentSequence == pending->sequence &&
+            tab.session.GetBattleAutomation() == Automation::Running && GetControlIdentity(tab.session) == data.controller) {
+            tab.session.SetBattleAutomation(Automation::Paused);
             TacticsNotice(*controls, data, L"引擎拒绝自动指令，请确认后恢复自动");
         }
     }
@@ -778,15 +784,25 @@ ControlBounds MercenaryTacticsBounds() noexcept
     return {rect.left, rect.top - offset, rect.right, rect.bottom - offset};
 }
 
+ControlBounds TacticalAutomationToggleBounds() noexcept
+{
+    const auto editor = MercenaryTacticsBounds();
+    const int right = editor.left - 6;
+    return {right - (editor.right - editor.left), editor.top, right, editor.bottom};
+}
+
 bool MercenaryTacticsOpen(const ControlsState& controls)
 {
     return controls.mercenaryAuto && controls.mercenaryAuto->open;
 }
 
-std::wstring_view TacticalAutomationLabel(const ControlsState& controls) noexcept
+std::wstring_view TacticalAutomationToggleLabel(const session::ClientSession& session) noexcept
 {
-    if (!controls.mercenaryAuto || !controls.mercenaryAuto->armed) return L"战斗战术";
-    return controls.mercenaryAuto->paused ? L"自动已暂停" : L"自动已启用";
+    switch (session.GetBattleAutomation()) {
+    case Automation::Running: return L"暂停自动";
+    case Automation::Paused: return L"恢复自动";
+    default: return {};
+    }
 }
 
 namespace {
@@ -804,14 +820,16 @@ std::wstring TacticActionName(const Unit& actor, ActionChoice choice)
     case Kind::Attack: return L"普通攻击";
     case Kind::Move: return L"移动";
     case Kind::Interrupt: return L"打断施法";
-    case Kind::Skill:
-        if (auto* skill = FindSkill(actor, choice.tech)) {
-            if (choice.tech == kDualFormTech) return skill->name + (choice.key == 1 ? L" · 攻" : L" · 守");
-            const bool hasLevel = skill->name.find(L"LV") != std::wstring::npos
-                || skill->name.find(L"Lv") != std::wstring::npos;
-            return skill->name + (skill->level > 0 && !hasLevel ? L"  Lv." + std::to_wstring(skill->level) : L"");
-        }
-        return L"技能不可用";
+    case Kind::Skill: {
+        const auto* skill = FindSkill(actor, choice.tech);
+        const auto catalog = std::ranges::find(actor.tacticsSkills, choice.tech, &TacticsSkill::tech);
+        if (!skill && catalog == actor.tacticsSkills.end()) return L"技能资料未确认";
+        const auto& name = skill ? skill->name : catalog->name;
+        const int level = skill ? skill->level : catalog->level;
+        if (choice.tech == kDualFormTech) return name + (choice.key == 1 ? L" · 攻" : L" · 守");
+        const bool hasLevel = name.find(L"LV") != std::wstring::npos || name.find(L"Lv") != std::wstring::npos;
+        return name + (level > 0 && !hasLevel ? L"  Lv." + std::to_wstring(level) : L"");
+    }
     default: return L"不可重复的操作";
     }
 }
@@ -935,14 +953,21 @@ void ChangeTactic(MercenaryAutoState& data, int step)
     case TacticField::Action: {
         std::vector<ActionChoice> choices{{Kind::Wait}, {Kind::Attack}, {Kind::Defend}};
         if (actor->hasInterrupt) choices.push_back({Kind::Interrupt});
-        for (const auto& skill : actor->skills) {
-            if (skill.command == kGoldAttackCommand || skill.command == kSelfDestructCommand
-                || skill.command == kSacrificeCommand) continue;
+        const auto firstSkill = choices.size();
+        const auto addSkill = [&](const auto& skill) {
+            if (skill.command == kGoldAttackCommand || skill.command == kSelfDestructCommand ||
+                skill.command == kSacrificeCommand) return;
             if (skill.tech == kDualFormTech) {
                 choices.push_back({Kind::Skill, skill.tech, 1});
                 choices.push_back({Kind::Skill, skill.tech, 2});
             } else choices.push_back({Kind::Skill, skill.tech});
-        }
+        };
+        for (const auto& skill : actor->skills) addSkill(skill);
+        for (const auto& skill : actor->tacticsSkills) addSkill(skill);
+        std::sort(choices.begin() + firstSkill, choices.end(), [](const auto& a, const auto& b) {
+            return std::tie(a.tech, a.key) < std::tie(b.tech, b.key);
+        });
+        choices.erase(std::unique(choices.begin(), choices.end()), choices.end());
         auto& old = cfg.rules[entry.rule].choice;
         const auto found = std::ranges::find_if(choices, [&](const ActionChoice& choice) {
             return choice.kind == old.kind && choice.tech == old.tech && choice.key == old.key;
@@ -967,7 +992,14 @@ void ChangeTactic(MercenaryAutoState& data, int step)
     }
 }
 
-void CloseTactics(ControlsState& controls, bool apply, bool stopAll = false)
+bool AnyTacticsEnabled(const MercenaryAutoState& data)
+{
+    return std::ranges::any_of(data.members, [&](const AutoEntry& row) {
+        return row.saved.mode != AutoMode::Manual || (data.open && row.draft.mode != AutoMode::Manual);
+    });
+}
+
+void CloseTactics(session::ClientSession& session, ControlsState& controls, bool apply, bool stopAll = false)
 {
     auto& data = *controls.mercenaryAuto;
     bool saved = true;
@@ -1004,10 +1036,11 @@ void CloseTactics(ControlsState& controls, bool apply, bool stopAll = false)
             data.savedTeam = data.draftTeam;
             if (!StoreTeamTactics(data)) saved = false;
         } else {
-            data.armed = data.paused = false;
+            session.SetBattleAutomation(Automation::Stopped);
         }
         TacticsNotice(controls, data, !saved ? L"本次更改生效，部分设置未写入本地" : stopAll ?
-            L"全部参战伙伴已改为手动" : data.field || data.armed ? L"战斗战术已保存" : L"战术已保存，按 Y 启用本场自动");
+            L"全部参战伙伴已改为手动" : session.GetBattleAutomation() == Automation::Stopped && AnyTacticsEnabled(data) ?
+            L"战术已保存，按 Y 启动自动" : L"战斗战术已保存");
     }
     if (!apply) data.draftTeam = data.savedTeam;
     if (!data.field) ui::WindowRuntime_RememberPopupPosition(data.window);
@@ -1020,7 +1053,7 @@ void ToggleTactics(session::ClientSession& session, ControlsState& controls)
 {
     if (!controls.mercenaryAuto || !session.Tactical().latest) return;
     auto& data = *controls.mercenaryAuto;
-    if (data.open) { CloseTactics(controls, false); return; }
+    if (data.open) { CloseTactics(session, controls, false); return; }
     if (OtherPanelInFront(session, false)) return;
     controls.selection.reset();
     controls.inspectedAlly = -1;
@@ -1059,7 +1092,7 @@ std::wstring TacticsHint(const MercenaryAutoState& data, const AutoEntry& entry,
         const int selected = data.row - 2;
         return selected >= 0 && selected < int(fields.size()) && fields[selected].field == TacticField::AutoLink
             ? L"普通攻击可升级为连携；依照成员授权，无法连携时照常攻击。"
-            : L"所有自动模式共用队伍保护。每场战斗由你确认启用。";
+            : L"所有自动模式共用队伍保护。启动后，后续战斗沿用自动状态。";
     }
     if (!actor) return L"参加一场战棋战斗后，可以在这里编辑上次参战单位。";
     if (entry.awaitingBinding) return L"这是按旧资料读到的佣兵战术。确认当前单位后保存。";
@@ -1084,24 +1117,18 @@ struct TacticButton {
     std::wstring_view shortcut{};
 };
 
-bool AnyTacticsEnabled(const MercenaryAutoState& data)
-{
-    return std::ranges::any_of(data.members, [&](const AutoEntry& row) {
-        return row.saved.mode != AutoMode::Manual || (data.open && row.draft.mode != AutoMode::Manual);
-    });
-}
-
-bool ToggleTacticalAutomation(ControlsState& controls)
+bool ToggleTacticalAutomation(session::ClientSession& session, ControlsState& controls)
 {
     if (!controls.mercenaryAuto) return false;
     auto& data = *controls.mercenaryAuto;
-    if (data.field || (!data.armed && !AnyTacticsEnabled(data))) return false;
-    const bool resume = !data.armed || data.paused;
-    data.armed = true;
-    data.paused = !resume;
+    if (!data.field && !ResolveControl(session).isController) return false;
+    const auto mode = session.GetBattleAutomation();
+    if (mode == Automation::Stopped && !AnyTacticsEnabled(data)) return false;
+    const bool pause = mode == Automation::Running;
+    session.SetBattleAutomation(pause ? Automation::Paused : Automation::Running);
     data.start = 0;
-    if (!data.paused && (!data.sent || data.sentSequence != data.sequence)) data.attempted = false;
-    TacticsNotice(controls, data, data.paused ? L"自动战斗已暂停" : L"已启用本场自动战斗");
+    if (!pause && (!data.sent || data.sentSequence != data.sequence)) data.attempted = false;
+    TacticsNotice(controls, data, pause ? L"自动战斗已暂停" : L"自动战斗已启动，后续战斗继续自动");
     return true;
 }
 
@@ -1195,7 +1222,7 @@ void CopyPickerTactics(ControlsState& controls, MercenaryAutoState& data, bool p
     TacticsNotice(controls, data, missing ? L"已粘贴草稿，缺少的技能规则已停用" : L"已粘贴草稿，返回战术面板后可保存");
 }
 
-std::vector<TacticButton> TacticButtons(const MercenaryAutoState& data, const Snapshot& state, int fields,
+std::vector<TacticButton> TacticButtons(const session::ClientSession& session, const MercenaryAutoState& data, const Snapshot& state, int fields,
     std::vector<std::wstring>& pickerLabels)
 {
     constexpr int width = 106;
@@ -1225,9 +1252,10 @@ std::vector<TacticButton> TacticButtons(const MercenaryAutoState& data, const Sn
         buttons.push_back({28, kFooterY, width, 29, kAllManual, 0, L"全部手动", L"X"});
         buttons.push_back({272, kFooterY, width, 29, kTeamPage, 0, data.teamPage ? L"单位战术" : L"队伍设置"});
     }
-    if (!data.field && (data.armed || AnyTacticsEnabled(data)))
+    const auto mode = session.GetBattleAutomation();
+    if (mode != Automation::Stopped || AnyTacticsEnabled(data))
         buttons.push_back({150, kFooterY, width, 29, kToggleAuto, 0,
-            !data.armed ? L"启用本场" : data.paused ? L"恢复自动" : L"暂停自动", L"Y"});
+            mode == Automation::Stopped ? L"启动自动" : mode == Automation::Paused ? L"恢复自动" : L"暂停自动", L"Y"});
     if (!data.teamPage && data.members[data.selected].actor >= 0)
         for (int i = 0; i < int(kModes.size()); ++i)
             buttons.push_back({28 + i * 149, 96, 137, 30, 1, i, kModes[i]});
@@ -1242,7 +1270,7 @@ std::vector<TacticButton> TacticButtons(const MercenaryAutoState& data, const Sn
     return buttons;
 }
 
-bool NavigateTacticsEditor(ControlsState& controls, MercenaryAutoState& data, int dx, int dy, int cycle,
+bool NavigateTacticsEditor(session::ClientSession& session, ControlsState& controls, MercenaryAutoState& data, int dx, int dy, int cycle,
     bool apply, bool cancel, bool stop, bool pause)
 {
     if (!data.open) return false;
@@ -1258,9 +1286,9 @@ bool NavigateTacticsEditor(ControlsState& controls, MercenaryAutoState& data, in
     if (stop && !HasTacticsUnits(data)) return true;
     const auto& entry = data.members[data.selected];
     const auto* actor = TacticsUnit(data, entry);
-    if (cancel || stop || (apply && (data.row != 0 || !HasTacticsUnits(data)))) CloseTactics(controls, !cancel, stop);
+    if (cancel || stop || (apply && (data.row != 0 || !HasTacticsUnits(data)))) CloseTactics(session, controls, !cancel, stop);
     else if (apply) OpenTacticsPicker(data);
-    else if (pause) ToggleTacticalAutomation(controls);
+    else if (pause) ToggleTacticalAutomation(session, controls);
     else if (cycle) {
         data.teamPage = false;
         data.row = 0;
@@ -1281,7 +1309,7 @@ bool TacticsEditorClick(session::ClientSession& session, ControlsState& controls
     const int x = mx - w.x, y = my - w.y;
     if (ControlBounds{w.width - skin::CloseInset, skin::CloseY, w.width - skin::CloseInset + skin::CloseSize,
         skin::CloseY + skin::CloseSize}.Contains(x, y)) {
-        CloseTactics(controls, false);
+        CloseTactics(session, controls, false);
         return true;
     }
     if (x >= 0 && x < w.width && y >= 0 && y < 35 && data.picker < 0) {
@@ -1296,7 +1324,7 @@ bool TacticsEditorClick(session::ClientSession& session, ControlsState& controls
     const auto& entry = data.members[data.selected];
     std::vector<std::wstring> pickerLabels;
     const auto fields = TacticLines(data, entry, TacticsUnit(data, entry));
-    for (const auto& b : TacticButtons(data, state, int(fields.size()), pickerLabels)) {
+    for (const auto& b : TacticButtons(session, data, state, int(fields.size()), pickerLabels)) {
         if (!ControlBounds{b.x, b.y, b.x + b.width, b.y + b.height}.Contains(x, y)) continue;
         if (b.row <= kPickerItem) {
             data.picker = kPickerItem - b.row;
@@ -1305,12 +1333,12 @@ bool TacticsEditorClick(session::ClientSession& session, ControlsState& controls
             CopyPickerTactics(controls, data, b.row == kPasteTactics);
         } else if (b.row == kSelectTactics) SelectTacticsPicker(data);
         else if (b.row == kCancelTactics && data.picker >= 0) data.picker = -1;
-        else if (b.row == kToggleAuto) ToggleTacticalAutomation(controls);
+        else if (b.row == kToggleAuto) ToggleTacticalAutomation(session, controls);
         else if (b.row == kTeamPage) {
             data.teamPage = !data.teamPage || data.members[data.selected].actor < 0;
             data.row = data.teamPage ? 2 : 1;
-        } else if (b.row < 0) CloseTactics(controls, b.row != kCancelTactics, b.row == kAllManual);
-        else if (b.row == 0) NavigateTacticsEditor(controls, data, 0, 0, b.step, false, false, false, false);
+        } else if (b.row < 0) CloseTactics(session, controls, b.row != kCancelTactics, b.row == kAllManual);
+        else if (b.row == 0) NavigateTacticsEditor(session, controls, data, 0, 0, b.step, false, false, false, false);
         else {
             data.row = b.row;
             if (b.row == 1) {
@@ -1334,7 +1362,7 @@ bool TacticsEditorInput(session::ClientSession& session, ControlsState& controls
     if ((validMouse && (edges & platform::LegacyMouseEdge_RDown)) ||
         (foreground && (platform::ReadSessionKeyState(session, VK_ESCAPE) & 4u))) {
         frame.keyStates[VK_ESCAPE] &= static_cast<std::uint8_t>(~4u);
-        return NavigateTacticsEditor(controls, data, 0, 0, 0, false, true, false, false);
+        return NavigateTacticsEditor(session, controls, data, 0, 0, 0, false, true, false, false);
     }
     const int mx = validMouse && mouse ? mouse->mouseX.Peek() : -1;
     const int my = validMouse && mouse ? mouse->mouseY.Peek() : -1;
@@ -1352,7 +1380,7 @@ bool TacticsEditorInput(session::ClientSession& session, ControlsState& controls
             if (down) frame.keyStates[key] &= static_cast<std::uint8_t>(~4u);
             return down;
         };
-        NavigateTacticsEditor(controls, data, pressed(VK_RIGHT) - pressed(VK_LEFT), pressed(VK_DOWN) - pressed(VK_UP),
+        NavigateTacticsEditor(session, controls, data, pressed(VK_RIGHT) - pressed(VK_LEFT), pressed(VK_DOWN) - pressed(VK_UP),
             pressed(VK_NEXT) - pressed(VK_PRIOR), pressed(VK_RETURN), false, false, pressed('Y'));
     }
     return true;
@@ -1364,13 +1392,13 @@ bool NavigateMercenaryTactics(session::ClientSession& session, int dx, int dy, i
 {
     auto* controls = session.Tactical().controls.get();
     if (!controls || !MercenaryTacticsOpen(*controls) || !session.Tactical().latest) return false;
-    return NavigateTacticsEditor(*controls, *controls->mercenaryAuto, dx, dy, cycle, apply, cancel, stop, pause);
+    return NavigateTacticsEditor(session, *controls, *controls->mercenaryAuto, dx, dy, cycle, apply, cancel, stop, pause);
 }
 
 namespace {
 bool UpdateTacticsInput(session::ClientSession& session, ControlsState& controls, const Snapshot& state)
 {
-    if (!controls.mercenaryAuto || state.opening || session.Tactical().ending) return false;
+    if (!controls.mercenaryAuto || session.Tactical().ending) return false;
     auto& data = *controls.mercenaryAuto;
     auto& frame = session.UiFrame();
     const auto* mouse = frame.mouse.state.get();
@@ -1379,6 +1407,13 @@ bool UpdateTacticsInput(session::ClientSession& session, ControlsState& controls
     const int mx = validMouse ? mouse->mouseX.Peek() : -1, my = validMouse ? mouse->mouseY.Peek() : -1;
     const bool click = validMouse && (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown)
         && !controls.pointerCaptured;
+    if (!data.open && click && !TacticalAutomationToggleLabel(session).empty() &&
+        TacticalAutomationToggleBounds().Contains(mx, my) && !ui::WindowRuntime_PointerDragBlocksMouse(session) &&
+        !NativeWindowsObscure(session, mx, my, mx + 1, my + 1) && ToggleTacticalAutomation(session, controls)) {
+        controls.pointerCaptured = true;
+        return true;
+    }
+    if (state.opening) return false;
     const bool f6 = foreground && frame.focusedInput.winId < 0 && frame.ime.composition.empty()
         && !frame.ime.candidateList && frame.native.inputs.chat.empty() && (platform::ReadSessionKeyState(session, VK_F6) & 4u);
     if (f6 || (click && MercenaryTacticsBounds().Contains(mx, my) && !NativeWindowsObscure(session, mx, my, mx + 1, my + 1))) {
@@ -1558,7 +1593,8 @@ void DrawTacticsEditor(session::ClientSession& session, const MercenaryAutoState
     };
     render::ClearTextQueueTail_456D50(4);
     skin::DrawIvoryFrame(w);
-    skin::DrawPanelTitle(w, data.field ? L"战前战术" : data.paused ? L"战斗战术 · 自动已暂停" : L"战斗战术");
+    const auto mode = session.GetBattleAutomation();
+    skin::DrawPanelTitle(w, data.field ? L"战前战术" : mode == Automation::Paused ? L"战斗战术 · 自动已暂停" : L"战斗战术");
     const auto name = data.teamPage ? std::wstring(L"队伍设置") :
         actor ? TacticsUnitLabel(data, entry, state) : std::wstring(L"参战单位");
     const bool hasUnits = HasTacticsUnits(data);
@@ -1592,7 +1628,7 @@ void DrawTacticsEditor(session::ClientSession& session, const MercenaryAutoState
         center(42, 157, 566, data.field ? L"上次参战名单" : L"选择单位或队伍设置");
     }
     std::vector<std::wstring> pickerLabels;
-    for (const auto& b : TacticButtons(data, state, int(fields.size()), pickerLabels)) {
+    for (const auto& b : TacticButtons(session, data, state, int(fields.size()), pickerLabels)) {
         const bool hover = ControlBounds{b.x, b.y, b.x + b.width, b.y + b.height}.Contains(mx, my);
         const bool selected = b.row <= kPickerItem ? data.picker == kPickerItem - b.row
             : b.row == 1 && int(entry.draft.mode) == b.step;
@@ -1605,9 +1641,16 @@ void DrawTacticsEditor(session::ClientSession& session, const MercenaryAutoState
     if (!data.status.empty()) center(51, 450, 548, data.status, skin::PanelTitleInk);
     else if (data.picker < 0 && (manual || repeat) && entry.awaitingBinding)
         center(51, 450, 548, TacticsHint(data, entry, actor), skin::PanelTitleInk);
-    else if (data.field) center(44, 450, 562, hasUnits ? L"技能资料来自上次参战，进战后重新校验。" :
-        L"暂无参战记录，可先编辑队伍保护。");
-    else if (!data.armed) center(44, 450, 562, L"本场自动战斗待启用");
+    else if (mode == Automation::Running) center(44, 450, 562, L"自动战斗已启用，后续战斗继续自动");
+    else if (mode == Automation::Paused) center(44, 450, 562, L"自动战斗已暂停，按 Y 恢复自动");
+    else if (data.field) {
+        const auto& protocol = session.TacticalProtocol();
+        const bool loading = protocol.fieldTacticsPending && platform::ReadTickCount64() - protocol.fieldTacticsRequestedAt < 2500;
+        center(44, 450, 562, loading ? L"正在读取当前队伍的战术资料…" : data.fieldRosterRevision ?
+            L"可在开战前设置招式，出手时按实际技能和资源校验。" : hasUnits ?
+            L"已读取上次参战资料，出手时重新校验。" : L"暂无单位资料，可先编辑队伍保护。");
+    }
+    else if (AnyTacticsEnabled(data)) center(44, 450, 562, L"自动战斗待启动");
     center(33, 532, 584, data.picker >= 0 ? L"方向键选择单位或队伍设置" : hasUnits ?
         L"LB/RB 切换单位   ↑↓ 选择   ←→ 调整   名牌上按 A 打开名单" : L"↑↓ 选择   ←→ 调整");
     const auto closeX = w.width - skin::CloseInset;
@@ -1627,32 +1670,57 @@ void DrawTactics(session::ClientSession& session, ControlsState& controls, const
 
 std::map<session::ClientSession*, ControlsState> fieldTacticsEditors;
 
-ControlsState& FieldEditor(ui::WindowInstance& window)
+void ReadFieldTacticsEntries(session::ClientSession& session, MercenaryAutoState& data, const Snapshot& roster)
 {
-    auto& session = *window.ownerSession;
-    auto& controls = fieldTacticsEditors[&session];
-    if (controls.mercenaryAuto) return controls;
-    controls.mercenaryAuto = std::make_shared<MercenaryAutoState>();
-    auto& data = *controls.mercenaryAuto;
-    data.open = true;
-    const auto cached = fieldTacticsRosters.find(TacticsFolder(session));
-    data.field.emplace();
-    if (cached != fieldTacticsRosters.end()) *data.field = cached->second;
-    auto id = GetControlIdentity(session).value_or(ControlIdentity{});
-    id.sessionId = session::GetClientHost().CurrentId();
-    id.owner = data.field->owner;
+    const bool hadUnits = HasTacticsUnits(data);
+    const auto previousIdentity = data.members[data.selected].identity;
+    const auto previousFile = data.members[data.selected].file;
+    data.field = roster;
+    ControlIdentity id;
+    id.connectionId = session.Connection().Id();
+    id.bindingEpoch = session.TacticalProtocol().bindingEpoch;
+    std::array<AutoEntry, kBattleSlots> members{};
     for (const auto& actor : data.field->units) {
         if (actor.id < 0 || actor.id >= kBattleSlots) continue;
         const auto* master = TacticsMaster(*data.field, actor);
         if (!master) continue;
-        auto& entry = data.members[actor.id];
+        auto& entry = members[actor.id];
         entry = ReadTacticsEntry(session, id, *data.field, actor, *master, data);
         PrepareRules(entry);
     }
-    const auto first = std::ranges::find_if(data.members, [](const AutoEntry& entry) { return entry.actor >= 0; });
-    data.teamPage = first == data.members.end();
+    data.members = std::move(members);
+    const auto selected = std::ranges::find_if(data.members, [&](const auto& entry) {
+        return entry.actor >= 0 && entry.identity == previousIdentity && entry.file == previousFile;
+    });
+    if (selected != data.members.end()) {
+        data.selected = static_cast<int>(selected - data.members.begin());
+        return;
+    }
+    const auto first = std::ranges::find_if(data.members, [](const auto& entry) { return entry.actor >= 0; });
+    data.teamPage = first == data.members.end() || (hadUnits && data.teamPage);
     data.row = data.teamPage ? 2 : 1;
-    if (!data.teamPage) data.selected = static_cast<int>(first - data.members.begin());
+    data.picker = -1;
+    data.selected = first == data.members.end() ? 0 : static_cast<int>(first - data.members.begin());
+}
+
+ControlsState& FieldEditor(ui::WindowInstance& window)
+{
+    auto& session = *window.ownerSession;
+    auto& controls = fieldTacticsEditors[&session];
+    const bool opening = !controls.mercenaryAuto;
+    if (opening) controls.mercenaryAuto = std::make_shared<MercenaryAutoState>();
+    auto& data = *controls.mercenaryAuto;
+    const auto& fresh = session.TacticalProtocol().fieldTactics;
+    if (fresh && data.fieldRosterRevision != fresh->revision) {
+        ReadFieldTacticsEntries(session, data, *fresh);
+        data.fieldRosterRevision = fresh->revision;
+    } else if (opening) {
+        const auto cached = fieldTacticsRosters.find(TacticsFolder(session));
+        ReadFieldTacticsEntries(session, data, cached != fieldTacticsRosters.end() ? cached->second : Snapshot{});
+    }
+    if (!opening) return controls;
+    data.open = true;
+    (void)RequestFieldTactics(session);
     ReadTeamOrDefaults(data, session);
     window.x = (platform::gWindowWidth - window.width) / 2;
     window.y = (platform::gWindowHeight - window.height) / 2;
@@ -1700,5 +1768,5 @@ bool NavigateFieldTactics(session::ClientSession& session, int dx, int dy, int c
     const auto editor = fieldTacticsEditors.find(&session);
     if (editor == fieldTacticsEditors.end()) return true;
     auto& controls = editor->second;
-    return NavigateTacticsEditor(controls, *controls.mercenaryAuto, dx, dy, cycle, apply, cancel, stop, pause);
+    return NavigateTacticsEditor(session, controls, *controls.mercenaryAuto, dx, dy, cycle, apply, cancel, stop, pause);
 }

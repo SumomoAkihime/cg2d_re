@@ -14,6 +14,8 @@
 
 namespace cg::session {
 
+enum class BattleAutomation { Stopped, Running, Paused };
+
 // 一个账号会话的稳定 owner；尚未隔离的世界/UI/Yobi 状态不得并行调度。
 class ClientSession final {
 public:
@@ -27,6 +29,8 @@ public:
     [[nodiscard]] network::CgConnection& Connection() noexcept { return connection_; }
     [[nodiscard]] tactical::BattleSession& Tactical() noexcept { return tactical_; }
     [[nodiscard]] tactical::ProtocolState& TacticalProtocol() noexcept { return tacticalProtocol_; }
+    [[nodiscard]] BattleAutomation GetBattleAutomation() const noexcept { return battleAutomation_; }
+    void SetBattleAutomation(BattleAutomation mode) noexcept { battleAutomation_ = mode; }
     [[nodiscard]] world::WorldSceneRuntimeState& WorldScene() noexcept { return worldScene_; }
     [[nodiscard]] yobi::YobiSessionState& Yobi() noexcept { return yobi_; }
     [[nodiscard]] script::LuaSessionState& Lua() noexcept { return lua_; }
@@ -51,6 +55,7 @@ private:
     // 连接关闭时会清理战棋数据，战棋状态须晚于连接析构。
     tactical::BattleSession tactical_;
     tactical::ProtocolState tacticalProtocol_;
+    BattleAutomation battleAutomation_ = BattleAutomation::Stopped;
     network::CgConnection connection_;
     world::WorldSceneRuntimeState worldScene_;
     yobi::YobiSessionState yobi_;

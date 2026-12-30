@@ -122,6 +122,11 @@ struct ProtocolState {
     LinkConsentState linkConsent;
     SnapshotParts parts;
     SnapshotParts arcaneParts;
+    SnapshotParts fieldTacticsParts;
+    std::optional<Snapshot> fieldTactics;
+    std::uint64_t fieldTacticsRequestedAt = 0;
+    std::uint64_t fieldTacticsRevision = 0;
+    bool fieldTacticsPending = false;
     cg::arcane::State arcane;
     RecoveryVisuals recoveryVisuals;
 };
@@ -140,6 +145,7 @@ void UpdateProtocol(session::ClientSession& session);
 // 只在初次进入及属性窗口可见时请求，窗口内请求间隔至少两秒。
 bool RequestStatusResistances(session::ClientSession& session);
 bool RequestRoster(session::ClientSession& session);
+bool RequestFieldTactics(session::ClientSession& session);
 bool SaveRoster(session::ClientSession& session);
 bool LearnLink(session::ClientSession& session, int member, int slot);
 bool SetPetReserve(session::ClientSession& session, int slot, std::uint64_t key, bool selected);
