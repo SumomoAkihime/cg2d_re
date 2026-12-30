@@ -1932,6 +1932,25 @@ bool NewAtBonusAward(const Snapshot& before, const Snapshot& after)
     return oldUnit && newUnit && EligibleRecipient(*oldUnit, false) && SameSacrificeUnit(*oldUnit, *newUnit);
 }
 
+std::vector<TacticsSkill> ReadTacticsSkills(const YAML::Node& rows)
+{
+    Require(rows.IsSequence() && rows.size() <= 1024);
+    std::vector<TacticsSkill> skills;
+    skills.reserve(rows.size());
+    for (const auto& row : rows) {
+        Require(row.IsSequence() && row.size() == 4);
+        TacticsSkill skill;
+        skill.tech = Decimal<int>(row[0]);
+        skill.command = Decimal<int>(row[1]);
+        skill.level = InRange(Decimal<int>(row[2]), 0, 999);
+        const auto name = String(row[3]);
+        Require(skill.tech >= 0 && name.size() <= 255);
+        skill.name = text::FromUtf8Wide(name);
+        skills.push_back(std::move(skill));
+    }
+    return skills;
+}
+
 Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capability)
 {
     Require(JsonSyntax(text).CompleteObject());
@@ -2153,6 +2172,22 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
         identifiers.set(id);
         if (alive) occupied |= cells;
         snapshot.units.push_back(std::move(unit));
+    }
+    if (root["tacticsSkills"]) {
+        // 可选的编辑资料解析失败时，仍保留本帧正常战斗快照和原有技能。
+        try {
+            for (const auto& row : Sequence(root, "tacticsSkills", kBattleSlots)) {
+                Require(row.IsSequence() && row.size() == 2);
+                const int id = InRange(Decimal<int>(row[0]), 0, kBattleSlots - 1);
+                auto unit = std::ranges::find(snapshot.units, id, &Unit::id);
+                Require(unit != snapshot.units.end() && !unit->enemy && unit->owner == snapshot.owner);
+                unit->tacticsSkills = ReadTacticsSkills(row[1]);
+            }
+        } catch (const InvalidSnapshot&) {
+            for (auto& unit : snapshot.units) unit.tacticsSkills.clear();
+        } catch (const YAML::Exception&) {
+            for (auto& unit : snapshot.units) unit.tacticsSkills.clear();
+        }
     }
     if (root["enemyIntel"]) {
         for (const auto& row : Sequence(root, "enemyIntel", kBattleSlots)) {
@@ -3228,13 +3263,103 @@ Roster ReadRoster(const std::string& payload)
     return roster;
 }
 
+Snapshot ReadFieldTactics(const std::string& payload)
+{
+    Require(JsonSyntax(payload).CompleteObject());
+    const auto root = YAML::Load(payload);
+    Snapshot snapshot;
+    snapshot.owner = 0;
+    snapshot.multiPet = Boolean(root, "multiPet");
+    std::bitset<10> ids;
+    for (const auto& row : Sequence(root, "units", ids.size())) {
+        Require(row.IsMap());
+        auto& unit = snapshot.units.emplace_back();
+        unit.id = InRange(Integer(row, "id"), 0, static_cast<int>(ids.size()) - 1);
+        Require(!ids.test(unit.id));
+        ids.set(unit.id);
+        unit.owner = snapshot.owner;
+        unit.name = text::FromUtf8Wide(String(row["name"]));
+        unit.graphic = Integer(row, "graphic", 0);
+        Require(unit.graphic >= 0);
+        unit.maxHp = std::max(0, Integer(row, "maxHp", 0));
+        unit.maxMp = std::max(0, Integer(row, "maxMp", 0));
+        unit.hp = std::clamp(Integer(row, "hp", 0), 0, unit.maxHp);
+        unit.mp = std::clamp(Integer(row, "mp", 0), 0, unit.maxMp);
+        unit.level = InRange(Integer(row, "level", 0), 0, 999);
+        unit.hasInterrupt = Boolean(row, "hasInterrupt");
+        if (unit.id >= 5) {
+            unit.master = InRange(Integer(row, "master"), 0, 4);
+            unit.petSlot = InRange(Integer(row, "petSlot"), 0, 4);
+            if (snapshot.multiPet) {
+                unit.petTag = String(row["petTag"]);
+                Require(ValidPetTag(unit.petTag));
+            }
+        } else if (unit.id != snapshot.owner) {
+            unit.mercenary = true;
+            unit.mercenarySlot = InRange(Integer(row, "mercenarySlot"), 1, 4);
+            unit.mercenaryJob = Integer(row, "mercenaryJob", -1);
+            if (row["mercenaryTacticsId"]) {
+                unit.mercenaryTacticsId = Decimal<std::uint64_t>(row["mercenaryTacticsId"]);
+                Require(unit.mercenaryTacticsId != 0);
+            }
+        }
+        unit.tacticsSkills = ReadTacticsSkills(row["skills"]);
+    }
+    Require(ids.test(snapshot.owner));
+    for (const auto& unit : snapshot.units)
+        if (unit.id >= 5) Require(ids.test(static_cast<std::size_t>(unit.master)));
+    return snapshot;
+}
+
+void AcceptFieldTactics(ProtocolState& state, const std::string& payload)
+{
+    state.fieldTacticsPending = false;
+    state.fieldTacticsParts = {};
+    state.fieldTactics.reset();
+    ++state.fieldTacticsRevision;
+    if (payload == "ERR") return;
+    auto snapshot = ReadFieldTactics(payload);
+    snapshot.revision = state.fieldTacticsRevision;
+    state.fieldTactics = std::move(snapshot);
+}
+
+void ReceiveFieldTacticsPart(network::CgConnection& connection, ProtocolState& state, std::string_view slice)
+{
+    auto& parts = state.fieldTacticsParts;
+    std::array<std::string_view, 3> fields;
+    for (auto& field : fields) {
+        const auto delimiter = slice.find('|');
+        if (delimiter == slice.npos) { parts = {}; return; }
+        field = slice.substr(0, delimiter);
+        slice.remove_prefix(delimiter + 1);
+    }
+    std::size_t index = 0, count = 0;
+    if (fields[0] != "1" || !ParseDecimal(fields[1], index) || !ParseDecimal(fields[2], count) ||
+        count > kMaxStateParts || index >= count || slice.empty() || slice.size() > kMaxStatePartBytes) {
+        parts = {};
+        return;
+    }
+    const auto id = connection.Id();
+    if (index == 0) parts = {id, 1, 0, count, {}};
+    if (parts.connection != id || parts.count != count || parts.next != index ||
+        slice.size() > kMaxStateBytes - parts.text.size()) {
+        parts = {};
+        return;
+    }
+    parts.text.append(slice);
+    if (++parts.next == count) {
+        auto complete = std::exchange(parts, {});
+        AcceptFieldTactics(state, complete.text);
+    }
+}
+
 std::string_view ProtocolHeader(std::string_view line) noexcept
 {
     const auto header = line.substr(0, line.find_first_of(std::string_view(" \r\n\0", 4)));
     if (header == "TcState" || header == "TcStatePart" || header == "TcReject" || header == "TcEnd"
         || header == "TcPassive" || header == "TcRes" || header == "TcReserve" || header == "TcBond"
         || header == "TcRosterV" || header == "TcRoster" || header == "TcRosterSet" || header == "TcRosterCompat" || header == "TcRosterShort"
-        || header == "TcNpcV" || header == "TcNpcL" || header == "TcMercV"
+        || header == "TcNpcV" || header == "TcNpcL" || header == "TcMercV" || header == "TcTactics" || header == "TcTacticsPart"
         || header == "ArWear" || header == "ArState" || header == "ArStatePart") return header;
     return {};
 }
@@ -3255,6 +3380,22 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
     auto& session = connection.Owner();
     auto& battle = session.Tactical();
     auto& state = session.TacticalProtocol();
+    if (header == "TcTactics" || header == "TcTacticsPart") {
+        if (!state.fieldTacticsPending || !ReadyWorld(session) || battle.Active() ||
+            line.size() <= separator + 3 || line[separator] != ' ' || !line.ends_with(" \n")) return true;
+        const auto token = line.substr(separator + 1, line.size() - separator - 3);
+        const auto limit = header == "TcTacticsPart" ? kMaxStatePartTokenBytes : kMaxStateBytes * 2;
+        if (token.size() > limit || !ValidToken(token, true)) return true;
+        try {
+            const auto text = connection.UnescapeText(std::string(token).c_str());
+            if (header == "TcTacticsPart") ReceiveFieldTacticsPart(connection, state, text);
+            else AcceptFieldTactics(state, text);
+        } catch (const InvalidSnapshot&) {
+        } catch (const YAML::Exception&) {
+        } catch (const std::system_error&) {
+        }
+        return true;
+    }
     if (header == "TcMercV") return true; // The server gates the catalogue payload on this probe.
     if (header == "TcNpcV" || header == "TcNpcL") {
         if (!ConnectedWorld(session) || !WorldSession(session) || !state.npcDialogueProbeSent
@@ -3856,6 +3997,22 @@ bool RequestRoster(session::ClientSession& session)
     return false;
 }
 
+bool RequestFieldTactics(session::ClientSession& session)
+{
+    auto& state = session.TacticalProtocol();
+    const auto now = platform::ReadTickCount64();
+    if (!TacticalRoleReady(session) || session.Tactical().Active() ||
+        (state.fieldTacticsPending && now - state.fieldTacticsRequestedAt < 2500)) return false;
+    state.fieldTacticsPending = true;
+    state.fieldTacticsRequestedAt = now;
+    state.fieldTacticsParts = {};
+    const auto binding = state.bindingEpoch;
+    if (SendCommand(session.Connection(), "TcTactics Q \n") == network::SendResult::Queued)
+        return binding == state.bindingEpoch;
+    if (binding == state.bindingEpoch) state.fieldTacticsPending = false;
+    return false;
+}
+
 bool LearnLink(session::ClientSession& session, int memberId, int slot)
 {
     auto& state = session.TacticalProtocol();
@@ -4233,6 +4390,7 @@ void ResetProtocol(session::ClientSession& session) noexcept
 {
     auto& state = session.TacticalProtocol();
     auto& battle = session.Tactical();
+    session.SetBattleAutomation(session::BattleAutomation::Stopped);
     auto binding = state.bindingEpoch;
     if (state.capability != 0 || battle.latest || battle.ending) {
         binding = binding == std::numeric_limits<std::uint64_t>::max() ? 1 : binding + 1;
