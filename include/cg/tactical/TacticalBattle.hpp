@@ -561,6 +561,13 @@ struct Skill {
     bool comboAim = false; // 扇区只约束附加目标。
 };
 
+struct TacticsSkill {
+    int tech = 0;
+    int command = -1;
+    int level = 0;
+    std::wstring name;
+};
+
 struct Stance {
     int command = -1;
     int target = -1;
@@ -617,6 +624,7 @@ struct Unit {
     bool revivable = false;
     Timing timing;
     std::vector<Skill> skills;
+    std::vector<TacticsSkill> tacticsSkills; // 仅供编辑，不参与战斗指令资格与预览。
     bool transformed = false;
     int transformMode = -1;
     std::optional<AilmentResistances> statusResistances;

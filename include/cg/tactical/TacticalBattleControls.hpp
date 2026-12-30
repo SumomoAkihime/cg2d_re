@@ -181,8 +181,9 @@ int TacticalPartyTop() noexcept;
 int TacticalPartyBottom() noexcept;
 ControlBounds CommandToggleBounds() noexcept;
 ControlBounds MercenaryTacticsBounds() noexcept;
+ControlBounds TacticalAutomationToggleBounds() noexcept;
 bool MercenaryTacticsOpen(const ControlsState& controls);
-std::wstring_view TacticalAutomationLabel(const ControlsState& controls) noexcept;
+std::wstring_view TacticalAutomationToggleLabel(const session::ClientSession& session) noexcept;
 bool NavigateMercenaryTactics(session::ClientSession& session, int dx, int dy, int cycle,
     bool apply, bool cancel, bool stop, bool pause);
 void RecordTacticalAction(BattleSession& battle, const Snapshot& next);

@@ -140,8 +140,11 @@ void WindowBottomBar_RenderTactical(WindowInstance& window)
 
     // 指令窗在战斗输入阶段切换，此处只负责与聊天按钮相同的原生三态绘制。
     const auto& controls = session.Tactical().controls;
-    if (controls && controls->mercenaryAuto && !session.Tactical().ending)
-        drawButton(tactical::MercenaryTacticsBounds(), tactical::TacticalAutomationLabel(*controls), tactical::MercenaryTacticsOpen(*controls));
+    if (controls && controls->mercenaryAuto && !session.Tactical().ending) {
+        drawButton(tactical::MercenaryTacticsBounds(), L"战斗战术", tactical::MercenaryTacticsOpen(*controls));
+        const auto label = tactical::TacticalAutomationToggleLabel(session);
+        if (!label.empty()) drawButton(tactical::TacticalAutomationToggleBounds(), label, false);
+    }
     if (controls && controls->ShowCommandToggle() && tactical::CommandFrameReady(session)) {
         drawButton(tactical::CommandToggleBounds(), controls->commandsCollapsed ? L"展开指令" : L"收起指令", false);
     }
@@ -562,6 +565,24 @@ static std::int32_t WindowBottomBar_Update(WindowInstance& callbackWindow, const
     auto& session = *callbackWindow.ownerSession;
     const bool fieldBar = phase != -1 && session.WorldScene().sceneType == 9
         && session.WorldScene().npcDialog.type == -1 && !session.Tactical().Active();
+    if (fieldBar && tactical::TacticalRoleReady(session) && !session.Tactical().view) {
+        constexpr int width = 80, height = 20;
+        const int x = platform::gWindowWidth - width - 8;
+        const int y = callbackWindow.y - height - 4;
+        const auto* mouse = uiFrame.mouse.state.get();
+        const bool hover = uiFrame.windowHasFocus == 0 && mouse && platform::IsSessionInputTarget(session)
+            && !WindowRuntime_PointerDragBlocksMouse(session) && platform::IsPointerInGameClient()
+            && tactical::ControlBounds{x, y, x + width, y + height}.Contains(mouse->mouseX.Peek(), mouse->mouseY.Peek());
+        const bool held = hover && (platform::ReadSessionMouseHeldButtons(session) & platform::LegacyMouseButton_Left);
+        if (hover) {
+            uiFrame.windowHasFocus = 1;
+            uiFrame.mouse.state->valueD68DB4 = component_detail::MES_CAPTURED;
+            if (platform::ReadSessionMouseEdgeButtons(session) & platform::LegacyMouseEdge_LDown)
+                static_cast<void>(WindowRuntime_ToggleFieldTactics(session));
+        }
+        arcaneButtonSkin::DrawTextButton(x, y, width, height, L"战前战术", hover,
+            WindowRuntime_FindInstance(session, WindowId_FieldTactics) != nullptr, held);
+    }
     const int selected = fieldBar ? platform::GamepadBottomBarSelection(session) : -1;
     const bool gamepadHelp = fieldBar && (selected >= 0 || !platform::GamepadBottomBarShortcutHint(session, 0).empty());
     if (fieldBar) {

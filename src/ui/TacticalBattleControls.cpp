@@ -3555,11 +3555,21 @@ bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, 
 void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShortcut shortcut)
 {
     auto& battle = session.Tactical();
+    using Shortcut = GamepadBattleShortcut;
+    if (shortcut == Shortcut::ToggleCommands && battle.latest && !battle.ending &&
+        session.GetBattleAutomation() == Automation::Running && ResolveControl(session).isController) {
+        if (battle.controls && battle.controls->mercenaryAuto) {
+            ToggleTacticalAutomation(session, *battle.controls);
+            battle.controls->commandsCollapsed = false;
+        } else {
+            session.SetBattleAutomation(Automation::Paused);
+        }
+        return;
+    }
     if (!battle.latest || !battle.controls || battle.ending || !battle.view
         || battle.view->stage != ViewState::Stage::Playing) return;
     auto& controls = *battle.controls;
     const auto& state = *battle.latest;
-    using Shortcut = GamepadBattleShortcut;
     if (shortcut == Shortcut::MercenaryTactics) {
         if (!state.opening && controls.mercenaryAuto) ToggleTactics(session, controls);
         else GamepadNotice(controls, L"当前没有可设置的参战单位");
@@ -3576,7 +3586,7 @@ void UseGamepadBattleShortcut(session::ClientSession& session, GamepadBattleShor
         if (!RequestReturnToController(session)) GamepadNotice(controls, L"当前无需返回主控");
         return;
     }
-    if (shortcut == Shortcut::ToggleCommands && ToggleTacticalAutomation(controls)) {
+    if (shortcut == Shortcut::ToggleCommands && ToggleTacticalAutomation(session, controls)) {
         controls.commandsCollapsed = false;
         return;
     }
@@ -3988,8 +3998,8 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         }
     }
     if (!typing && !controls.selection && !controls.optionMenu && !controls.skills &&
-        keyPressed(VK_ESCAPE) && controls.mercenaryAuto && !controls.mercenaryAuto->paused &&
-        ToggleTacticalAutomation(controls)) {
+        keyPressed(VK_ESCAPE) && session.GetBattleAutomation() == Automation::Running &&
+        ToggleTacticalAutomation(session, controls)) {
         clearPress(VK_ESCAPE);
         return;
     }
@@ -4176,6 +4186,8 @@ static bool HudOverlaps(session::ClientSession& session, const ControlBounds& re
     const int timerLeft = platform::gWindowWidth - 83;
     return controls && ((controls->ready && ControlBounds{timerLeft, 8, timerLeft + 72, 33}.Overlaps(rect))
             || (controls->mercenaryAuto && (MercenaryTacticsOpen(*controls) || MercenaryTacticsBounds().Overlaps(rect)))
+            || (controls->mercenaryAuto && !session.Tactical().ending && !TacticalAutomationToggleLabel(session).empty()
+                && TacticalAutomationToggleBounds().Overlaps(rect))
             || (controls->ShowCommandToggle() && CommandToggleBounds().Overlaps(rect))
             || (!session.Tactical().ending && ResetCameraBounds().Overlaps(rect))
             || controls->timeline.Overlaps(rect) || controls->timelineDetail.Overlaps(rect)
