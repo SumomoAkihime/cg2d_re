@@ -49,10 +49,12 @@ inline SkillMenuLayout ReadSkillMenuLayout(int width, int height, int count = kS
     const bool hd = width >= 1000 && height >= 700;
     const auto layout = [hd, count](int panelWidth, int fullHeight, int margin, int capacity) {
         constexpr int rowY = 65;
+        constexpr int nativeFrameHeight = 293;
         const int rowHeight = hd ? 25 : 23;
         constexpr int font = 12;
         const int rows = std::clamp(count, hd ? 2 : 4, capacity);
-        const int panelHeight = fullHeight - (capacity - rows) * rowHeight;
+        // 空筛选仍须容纳原生边框的上下装饰。
+        const int panelHeight = std::max(nativeFrameHeight, fullHeight - (capacity - rows) * rowHeight);
         return SkillMenuLayout{panelWidth, panelHeight, font, font, 1,
             margin, 39, 20, rowY, rowHeight, rows, rowY + rows * rowHeight + 7, panelHeight - 41};
     };
