@@ -624,9 +624,9 @@ std::wstring RowDescription(session::ClientSession& source, const tactical::Unit
         case tactical::kReliefBladeTech:
             return L"持小刀，原地选定友军或自己。对紧邻该友军的敌人造成 70% 物理伤害，包括斜角。造成实际伤害后，基础 80% 概率使敌人攻击降低 15%，持续 1 次行动。";
         case tactical::kBloodOathTech:
-            return L"持剑，可先接近。造成 130% 物理伤害。出手时支付最大生命的 8%，向下取整且至少消耗 1 HP，必须保留 1 HP。未命中也扣除，自损不回 CP。";
+            return L"持剑或枪，可先接近。造成 130% 物理伤害。出手时支付最大生命的 8%，向下取整且至少消耗 1 HP，必须保留 1 HP。未命中也扣除，自损不回 CP。";
         case tactical::kSoulReturnTech:
-            return L"持剑，可先接近。造成 110% 物理伤害，将实际扣血的 45% 转为自身生命。回复上限为最大生命的 20%，出手时生命不高于一半则提高到 30%。过量伤害、免疫和反伤不计入。";
+            return L"持剑或枪，可先接近。造成 110% 物理伤害，将实际扣血的 45% 转为自身生命。回复上限为最大生命的 20%，出手时生命不高于一半则提高到 30%。过量伤害、免疫和反伤不计入。";
         case tactical::kHomeHymnTech:
             return L"原地锁定一名可复苏的倒地队友。蓄力结束时复核目标，复苏至最大生命的 20%，至少 1 HP。按正常复苏规则安排站位及行动。";
         case tactical::kLeafWardTech:

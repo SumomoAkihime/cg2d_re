@@ -168,13 +168,11 @@ struct CraftBoard {
         if (profile.landing && !Landing(result,center,distance)) return false;
         if (profile.pattern == CraftPattern::Charge) return Charge(result,center,dx,dy,distance);
         std::array<int,kBoardCells> sides{};
-        const int radius = profile.span/2;
+        const int span = profile.pattern == CraftPattern::Circle ? skill.area.diameter : profile.span;
+        const int radius = span/2;
         if (profile.pattern == CraftPattern::Pierce) {
-            if (!distance) return false;
-            for (int n=1;n<=skill.range;++n) {
-                const int cell = CraftOffset(actor.cell,n*dx,n*dy);
-                if (ValidCell(cell)) result.area.set(cell);
-            }
+            result.area = TacticalAreaCells(skill.area, actor.cell, center, skill.range);
+            if (!result.area.test(center)) return false;
         } else if (profile.pattern == CraftPattern::Row || profile.pattern == CraftPattern::Wings) {
             result.area.set(center);
             const bool wings = profile.pattern == CraftPattern::Wings;
@@ -191,9 +189,9 @@ struct CraftBoard {
             }
         } else {
             const bool circle = profile.pattern == CraftPattern::Circle;
-            if (circle) result.circleRadius = static_cast<float>(radius);
+            if (circle) result.circleRadius = TacticalCircleRadius(skill.area);
             for (int y=-radius; y<=radius; ++y) for (int x=-radius; x<=radius; ++x) {
-                if (circle && x*x+y*y > radius*radius) continue;
+                if (circle && !CircleContainsOffset(span,x,y,skill.area.extended)) continue;
                 const int cell = CraftOffset(center,x,y);
                 if (!ValidCell(cell)) continue;
                 result.area.set(cell);

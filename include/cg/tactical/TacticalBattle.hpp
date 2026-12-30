@@ -491,11 +491,13 @@ struct Area {
     bool gridLength = false;
     bool centeredRow = false;
     std::optional<std::array<std::vector<std::pair<int, int>>, 8>> offsetsByDirection;
+    bool extended = false;
 };
 
-inline bool CircleContainsOffset(int diameter, int dx, int dy)
+inline bool CircleContainsOffset(int diameter, int dx, int dy, bool extended = false)
 {
-    return diameter > 0 && 4 * (dx * dx + dy * dy) <= (diameter - 1) * (diameter - 1);
+    const int span = extended ? diameter : diameter - 1;
+    return diameter > 0 && 4 * (dx * dx + dy * dy) <= span * span;
 }
 
 struct Timing {
@@ -511,6 +513,13 @@ enum class MagicSchool { Unknown = -1, Earth, Water, Fire, Wind, Time, Space, Mi
 inline constexpr int kMagicSchoolCount = static_cast<int>(MagicSchool::Mirage) + 1;
 inline constexpr int kAllMagicSchools = kMagicSchoolCount;
 inline constexpr int kMagicFilterCount = kMagicSchoolCount + 1;
+
+inline constexpr bool IsKnifeVolleyTech(int tech) { return tech >= 170 && tech <= 184; }
+inline constexpr bool IsBowVolleyTech(int tech) { return (tech >= 9500 && tech <= 9514) || tech == 9551; }
+inline constexpr bool IsMobileVolleyTech(int tech) {
+    return IsKnifeVolleyTech(tech) || (tech >= 400 && tech <= 414) || tech == 432
+        || tech == 450 || tech == 451 || IsBowVolleyTech(tech);
+}
 
 struct Skill {
     int tech = 0;
@@ -546,14 +555,16 @@ struct Skill {
     MagicSchool school = MagicSchool::Unknown;
     bool melee = false;
     bool shotsEstimated = false;
-    int shotsMin = 0, shotsMax = 0; // 仅服务端确认的常规气功弹，含主目标。
+    int shotsMin = 0, shotsMax = 0; // 服务端确认的气功弹或飞刀乱舞，含主目标。
     int statusIdentity = -1, statusChance = 0, statusTurns = 0;
     int hitSchool = -1; // 未提供、无属性 0 或单系 1..7。
+    bool comboAim = false; // 扇区只约束附加目标。
 };
 
 struct Stance {
     int command = -1;
     int target = -1;
+    int guardReach = 1;
 };
 
 struct StatusEffect {
@@ -637,6 +648,8 @@ struct Unit {
     std::optional<std::array<int, 7>> elementRates; // 地水火风时空幻，当前实际受伤百分比。
     int attackSchool = 0, enchantTurns = 0;
     bool showRates = false; // 仅服务端确认的友方、洞察或专场可展开全部倍率。
+    bool knife = false; // 普攻沿纵列最多穿透一名敌人。
+    int wallState = 0; // 铜墙铁壁，1 未分担，2 已分担，3 主人与操作者不同。
 };
 
 std::bitset<kBoardCells> Footprint(int cell, int size);
@@ -838,6 +851,7 @@ struct Action : Effect {
     int rollPct = 0;       // 回力标整次出手共用的倍率。
     int retargetFrom = -1; // 释放前死亡的原目标，失效时无新目标。
     std::array<int, kBattleSlots> overkill{}; // 只供致死飘字与回顾使用，不参与生命同步。
+    int knifePct = 0;
 };
 
 inline bool IsEnemyEscape(const Action& action)
@@ -1017,6 +1031,7 @@ struct Snapshot {
     std::vector<int> traitMoves,traitAttacks;
     std::vector<int> traitMoveSteps,traitAttackSteps,traitAttackOrigins;
     std::vector<int> traitEvents;  // 此次修订实际触发的天性原型。
+    std::int64_t wallShared = 0; // 同一动作已成功分担的合计。
 };
 
 inline constexpr bool IsPurifySpell(int tech) { return tech == 96078 || tech == 96079; }

@@ -260,6 +260,7 @@ Area ReadArea(const YAML::Node& node)
     result.unitTarget = Boolean(node, "unitTarget");
     result.gridLength = Boolean(node, "gridLength");
     result.centeredRow = Boolean(node, "centeredRow");
+    result.extended = Boolean(node, "extended");
     Require(!result.gridLength || result.shape == Shape::Line);
     const bool directed = result.shape == Shape::Line || result.shape == Shape::Fan;
     Require(!result.unitTarget || directed);
@@ -269,6 +270,8 @@ Area ReadArea(const YAML::Node& node)
 
     const auto offsets = node["offsetsByDirection"];
     Require(!result.centeredRow || (result.shape == Shape::Line && result.length > 0 && !offsets));
+    Require(!result.extended || (!offsets && !result.centeredRow && !result.gridLength
+        && (result.shape == Shape::Circle || result.shape == Shape::Line)));
     if (offsets) {
         constexpr std::array directions{"E", "SE", "S", "SW", "W", "NW", "N", "NE"};
         Require((directed || result.shape == Shape::Circle) && offsets.IsMap());
@@ -383,6 +386,19 @@ bool ValidAttributeDanceTargeting(const Targeting& value, int command)
 }
 
 template<class Targeting>
+bool ValidDanceReach(const Targeting& value)
+{
+    if (!value.area.extended) return value.unlimitedRange;
+    if (value.unlimitedRange) return false;
+    switch (value.area.diameter) {
+    case 5: return value.range == 9;
+    case 7: return value.range == 8;
+    case 11: return value.range == 7;
+    default: return false;
+    }
+}
+
+template<class Targeting>
 bool ValidDanceTargeting(const Targeting& value)
 {
     return value.aim == Aim::Automatic && value.recipients == Recipients::All && value.area.shape == Shape::All;
@@ -410,31 +426,31 @@ struct CraftTargeting {
 
 constexpr std::array<CraftTargeting, kRadiantVerdictTech - kGaleSlashTech + 1> kCraftTargeting{{
     {Aim::Enemy, 0, true},        // 疾风斩
-    {Aim::Enemy, 3, true, true},  // 剑刃风暴
-    {Aim::Ground, 5, false, true}, // 箭雨
-    {Aim::Ally, 5, false},        // 集结号令
+    {Aim::Enemy, 5, true, true},  // 剑刃风暴
+    {Aim::Ground, 7, false, true}, // 箭雨
+    {Aim::Ally, 7, false},        // 集结号令
     {Aim::Enemy, 0, false},       // 钉足箭
-    {Aim::Ally, 9, false},        // 急行令
+    {Aim::Ally, 7, false},        // 急行令
     {Aim::Ally, 0, true},         // 誓约守护
     {Aim::Enemy, 0, true},        // 凿甲
     {Aim::Enemy, 0, true, true},  // 断岳
     {Aim::Enemy, 0, true},        // 推山掌
-    {Aim::Ally, 3, false},        // 烟遁
+    {Aim::Ally, 5, false},        // 烟遁
     {Aim::Enemy, 0, true},        // 追命飞刀
     {Aim::Ally, 0, false},        // 急祷
-    {Aim::Ground, 3, false},      // 缚影咒
-    {Aim::Ally, 3, false},        // 不落枪阵
+    {Aim::Ground, 5, false},      // 缚影咒
+    {Aim::Ally, 5, false},        // 不落枪阵
     {Aim::Ground, 0, false},      // 隔山劲，单独校验直线模板。
     {Aim::Enemy, 0, true},        // 夹影袭
     {Aim::Ally, 3, false},        // 解围刃，选友方、打相邻敌方。
     {Aim::Enemy, 0, true},        // 血誓斩
     {Aim::Enemy, 0, true},        // 归魂刃
     {Aim::Ally, 0, false, true},  // 归途圣歌
-    {Aim::Ally, 3, false},        // 一叶结界
+    {Aim::Ally, 7, false},        // 一叶结界
     {Aim::Enemy, 0, false},       // 无相弹
-    {Aim::Enemy, 3, false, true}, // 七曜共鸣
+    {Aim::Enemy, 7, false, true}, // 七曜共鸣
     {Aim::Ally, 0, false},        // 两仪化身
-    {Aim::Ally, 5, false},        // 返璞归真
+    {Aim::Ally, 7, false},        // 返璞归真
     {Aim::Enemy, 0, false},       // 洞察破绽
     {Aim::Enemy, 0, false},       // 抢先示警，选敌人，支援其公开落区内的友军。
     {Aim::Ally, 0, false},        // 圣援换位
@@ -521,11 +537,14 @@ std::optional<ProfessionGuide> ReadProfessionGuide(const YAML::Node& node)
                 Require(entry.minimumRank == 1 && entry.weapon != 3 && entry.cp > 0 && entry.recovery > 0
                     && (entry.cast > 0) == NewCraftCharged(entry.tech)
                     && (entry.range == 0) == IsSelfCenteredCraft(entry.tech)
-                    && entry.span == (entry.tech == kPurifyTech && guide.rank < 3 ? 0 : line ? -profile.span : profile.span));
+                    && entry.span == (entry.tech == kPurifyTech && guide.rank < 3 ? 0 : entry.tech == 97106 && guide.rank >= 3 ? 7 : line ? -profile.span : profile.span));
                 entry.aim = NewCraftAim(entry.tech);
             } else {
                 Require(IsJobCraftTech(entry.tech) && entry.weapon != 3 && entry.cp > 0);
-                Require((entry.tech == kRadiantVerdictTech) == (entry.weapon == -3));
+                if (entry.tech == kBloodOathTech || entry.tech == kSoulReturnTech)
+                    Require(entry.weapon == 0 || entry.weapon == -3); // 兼容旧服的持剑条件
+                else
+                    Require((entry.tech == kRadiantVerdictTech) == (entry.weapon == -3));
                 const auto& profile = kCraftTargeting[entry.tech - kGaleSlashTech];
                 Require((entry.cast > 0) == profile.charge && (!IsSelfCenteredCraft(entry.tech) || !entry.range));
                 Require(entry.tech == kPiercingFistTech ? entry.span < 0 : entry.span == profile.diameter);
@@ -577,7 +596,7 @@ void ValidateJobCraft(const Entry& value)
         if (value.tech == kPurifyTech && value.level < 3)
             Require(value.area.fromTemplate && value.area.shape == Shape::Single);
         else if (profile.pattern == CraftPattern::Circle)
-            Require(value.area.fromTemplate && value.area.shape == Shape::Circle && value.area.diameter == profile.span);
+            Require(value.area.fromTemplate && value.area.shape == Shape::Circle && value.area.diameter == (value.tech == 97106 && value.level >= 3 ? 7 : profile.span));
         else if (profile.pattern == CraftPattern::Charge || profile.pattern == CraftPattern::Pierce)
             Require(value.area.fromTemplate && value.area.shape == Shape::Line && value.area.gridLength
                 && value.area.unitTarget && value.area.width == 1 && value.area.length == profile.span
@@ -600,7 +619,7 @@ void ValidateJobCraft(const Entry& value)
     // 既有 line 共用 unitAreaTemplate 序列化；点地还是点人看 aim，不能从模板名推断。
     if (value.tech == kPiercingFistTech)
         Require(value.area.shape == Shape::Line && value.area.gridLength && value.area.width == 1
-            && value.area.length == 4 && value.area.unitTarget && !value.area.centeredRow);
+            && value.area.length == 5 && value.area.unitTarget && !value.area.centeredRow);
     else if (profile.diameter == 0) Require(value.area.shape == Shape::Single);
     else Require(value.area.shape == Shape::Circle && value.area.diameter == profile.diameter);
 }
@@ -646,19 +665,28 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& uni
     skill.push = InRange(Integer(node, "push"), 0, kBoardWidth - 1);
     skill.move = Boolean(node, "move");
     skill.melee = Boolean(node, "melee");
+    skill.comboAim = Boolean(node, "comboAim");
+    Require(!skill.comboAim || (skill.command == 16 && skill.effectCommand == 0 && IsBattleCharacter(unit)));
     skill.moveBonus = InRange(Integer(node, "moveBonus", 0), 0, 16);
     skill.unlimitedRange = Boolean(node, "unlimitedRange");
     ReadCost(node, skill);
     ReadTargeting(node, areas, skill);
     skill.prepare = ReadPreparation(node);
-    if (node["shotsMin"] || node["shotsMax"]) {
-        Require(IsBattleCharacter(unit) && skill.tech >= 400 && skill.tech <= 414
-            && skill.command == 18 && skill.aim == Aim::Enemy && skill.recipients == Recipients::Enemy
+    const auto knifeVolley = node["knifeVolley"];
+    if (knifeVolley || node["shotsMin"] || node["shotsMax"]) {
+        const bool knives = IsKnifeVolleyTech(skill.tech);
+        Require(IsBattleCharacter(unit) && IsMobileVolleyTech(skill.tech)
+            && skill.command == (IsBowVolleyTech(skill.tech) ? 24 : 18) && skill.aim == Aim::Enemy && skill.recipients == Recipients::Enemy
             && skill.move && skill.area.shape == Shape::Circle && !skill.unlimitedRange
-            && (skill.area.diameter == 5 || skill.area.diameter == 7));
-        skill.shotsEstimated = Boolean(node, "shotsEstimated");
-        skill.shotsMin = InRange(Integer(node, "shotsMin"), 1, 40);
-        skill.shotsMax = InRange(Integer(node, "shotsMax"), skill.shotsMin, 40);
+            && (skill.area.extended ? skill.area.diameter == (skill.level <= 5 ? 7 : 11)
+                : skill.area.diameter == 5 || skill.area.diameter == 7));
+        Require(knives == static_cast<bool>(knifeVolley));
+        if (knives) Require(skill.effectCommand == 400 && knifeVolley.IsMap()
+            && !node["shotsMin"] && !node["shotsMax"]);
+        const auto& shots = knives ? knifeVolley : node;
+        skill.shotsEstimated = Boolean(shots, "shotsEstimated");
+        skill.shotsMin = InRange(Integer(shots, "shotsMin"), 1, 40);
+        skill.shotsMax = InRange(Integer(shots, "shotsMax"), skill.shotsMin, 40);
     }
     ValidateJobCraft(skill);
     if (IsJobCraftTech(skill.tech)) {
@@ -688,7 +716,7 @@ Skill ReadSkill(const YAML::Node& node, const YAML::Node& areas, const Unit& uni
     }
     if (IsAttributeDance(skill.command) || IsAttributeDance(AttributeDanceCommand(skill.tech))) {
         Require(skill.command == AttributeDanceCommand(skill.tech) && ValidAttributeDanceTargeting(skill, skill.command)
-            && skill.unlimitedRange && !skill.move && skill.push == 0);
+            && ValidDanceReach(skill) && !skill.move && skill.push == 0);
     }
     return skill;
 }
@@ -704,6 +732,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     }
     if (node["petCapacity"]) unit.petCapacity = InRange(Integer(node, "petCapacity"), 1, 5);
     unit.petTrait = Integer(node, "petTrait", 0);
+    unit.wallState = InRange(Integer(node, "wallState", 0), 0, 3);
     unit.petShield = InRange(Integer(node, "petShield", 0), 0, (std::numeric_limits<int>::max)());
     unit.id = InRange(Integer(node, "id"), 0, kBattleSlots - 1);
     unit.owner = InRange(Integer(node, "owner"), -1, kBattleSlots - 1);
@@ -732,6 +761,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.hasInterrupt = Boolean(node, "hasInterrupt");
     unit.melee = Boolean(node, "melee");
     unit.boomerang = Boolean(node, "boomerang");
+    unit.knife = Boolean(node, "knife");
     if (node["linkLearned"]) {
         unit.linkLearned = InRange(Integer(node, "linkLearned"), 0, 4);
         Require(unit.linkLearned != 1);
@@ -827,7 +857,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
         if (command == 40) {
             const int target = InRange(Integer(stance, "target"), 0, kBattleSlots - 1);
             Require(target != unit.id);
-            unit.stance = Stance{command, target};
+            unit.stance = Stance{command, target, InRange(Integer(stance, "guardReach", 1), 0, kBoardCells)};
         } else {
             Require(!stance["target"]);
             unit.stance = Stance{command};
@@ -1145,6 +1175,11 @@ Action ReadAction(const YAML::Node& node, const YAML::Node& areas, int capabilit
     if (node["rollPct"]) {
         action.rollPct = InRange(Integer(node, "rollPct"), 10, 60);
         Require(capability >= kSixSeatRulesCapability && action.rollPct % 10 == 0
+            && action.kind == Kind::Attack && action.phase == Phase::Instant && action.tech == 0);
+    }
+    if (node["knifePct"]) {
+        action.knifePct = InRange(Integer(node, "knifePct"), 50, 80);
+        Require(capability >= kSixSeatRulesCapability && !action.rollPct && action.knifePct % 10 == 0
             && action.kind == Kind::Attack && action.phase == Phase::Instant && action.tech == 0);
     }
     if (node["retargetFrom"]) {
@@ -1688,7 +1723,7 @@ Prediction ReadPrediction(const YAML::Node& node, const YAML::Node& areas)
     if (result.tech == kSelfDestructTech) Require(ValidSelfDestructTargeting(result) && result.push == 0);
     if (IsDanceTech(result.tech)) Require(ValidDanceTargeting(result) && result.push == 0);
     if (const int command = AttributeDanceCommand(result.tech); IsAttributeDance(command)) {
-        Require(ValidAttributeDanceTargeting(result, command) && result.unlimitedRange && result.push == 0);
+        Require(ValidAttributeDanceTargeting(result, command) && ValidDanceReach(result) && result.push == 0);
     }
     return result;
 }
@@ -2134,14 +2169,19 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
         }
         if (unit.enemy || unit.mercenary || unit.master >= 0 || unit.id == unit.owner
             || PetTrait(unit.petTrait).name.empty()) unit.petTrait = 0;
+        if (unit.wallState) {
+            Require(!unit.enemy && !IsBattleCharacter(unit));
+            Require(unit.wallState == 3 ? unit.master >= 0 : unit.petTrait == 722);
+        }
         if (unit.marchReady) Require(snapshot.professionCrafts2 && snapshot.active >= 0 && unit.id != snapshot.active);
         if (unit.lanceCharges > 0) Require(snapshot.professionCrafts3);
         if (unit.dualForm || unit.insightTurns) Require(snapshot.professionCrafts4);
         Require(!unit.boomerang || snapshot.sixSeatRules);
+        Require(!unit.knife || (snapshot.sixSeatRules && !unit.boomerang && IsBattleCharacter(unit)));
         Require(unit.linkLearned < 0 || (snapshot.linkEnabled && !unit.enemy));
         if (unit.linkState == 3) Require(unit.cp == 0);
         for (const auto& skill : unit.skills) {
-            Require(!skill.shotsMin || snapshot.sixSeatRules);
+            Require((!skill.shotsMin && !skill.comboAim) || snapshot.sixSeatRules);
             if (IsJobCraftTech(skill.tech)) Require(JobCraftEnabled(snapshot, skill.tech));
         }
         for (const auto& effect : unit.effects)
@@ -2204,6 +2244,10 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
             const int base = Decimal<int>(entry);
             if (!PetTrait(base).name.empty()) snapshot.traitEvents.push_back(base);
         }
+    }
+    if (const auto shared = root["wallShared"]) {
+        snapshot.wallShared = Decimal<std::int64_t>(shared);
+        Require(snapshot.wallShared > 0 && std::ranges::find(snapshot.traitEvents, 722) != snapshot.traitEvents.end());
     }
     if (root["traitMoves"] && root["traitAttacks"]) {
         const auto* mover=FindUnit(snapshot,snapshot.active);
@@ -2292,6 +2336,7 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
                 && prediction.area.width == skill->area.width && prediction.area.length == skill->area.length
                 && prediction.area.gridLength == skill->area.gridLength && prediction.area.unitTarget == skill->area.unitTarget
                 && prediction.area.centeredRow == skill->area.centeredRow
+                && prediction.area.extended == skill->area.extended
                 && prediction.cpKnown && !prediction.free && prediction.cpOwner == active->id
                 && prediction.cp == skill->cp && prediction.timing.releaseAt.has_value() == (skill->cast > 0));
         }
@@ -2321,7 +2366,7 @@ Snapshot ReadSnapshot(const std::string& text, const Snapshot* prior, int capabi
     if (const auto action = root["action"]) {
         snapshot.action = ReadAction(action, areas, capability);
         const auto& effect = *snapshot.action;
-        Require(snapshot.sixSeatRules || (!effect.rollPct && effect.retargetFrom < 0));
+        Require(snapshot.sixSeatRules || (!effect.rollPct && !effect.knifePct && effect.retargetFrom < 0));
         Require(effect.kind != Kind::Link || snapshot.linkEnabled);
         const auto* actor = FindUnit(snapshot, effect.unit);
         const bool wind = IsMonWindRelease(effect);
@@ -2716,7 +2761,19 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
     const bool supportedExit = snapshot.leftBattle && snapshot.action
         && (snapshot.action->command == kSacrificeCommand || snapshot.action->command == kSelfDestructCommand
             || snapshot.action->command == kDanceCommand);
-    if (!prior && ((!supportedExit && snapshot.leftBattle) || !ReadyWorld(session))) return;
+    auto& deferred = session.TacticalProtocol().deferredOpening;
+    if (!prior) {
+        if (snapshot.lease < deferred.lease || (!supportedExit && snapshot.leftBattle)) return;
+        if (!ReadyWorld(session)) {
+            // pg 的转场状态 200..205 及最后一帧 20 仍处理网络。此时不能抢占地图演出。
+            const auto scene = session.WorldScene().sceneState;
+            if (ConnectedWorld(session) && (scene == 20 || (scene >= 200 && scene <= 205))
+                && snapshot.ground && !snapshot.leftBattle && snapshot.lease > deferred.lease) {
+                deferred = {snapshot.lease, session.Connection().Id(), 0};
+            }
+            return;
+        }
+    }
     if (prior) {
         if (prior->lease != snapshot.lease || prior->owner != snapshot.owner || prior->revision > snapshot.revision
             || (prior->serverInstance.front() != '\0' && prior->serverInstance != snapshot.serverInstance)
@@ -2737,6 +2794,7 @@ void AcceptSnapshot(session::ClientSession& session, Snapshot snapshot)
         FinishPresentation(session);
     }
     if (!prior) {
+        deferred = {};
         session.TacticalProtocol().roster.reset(); // 进战作废未提交草稿，不能在战后沿用旧队伍令牌。
         session.TacticalProtocol().linkConsent = {};
     }
@@ -2958,7 +3016,11 @@ void AcknowledgeExit(session::ClientSession& session)
 void EndLease(session::ClientSession& session, bool acknowledge) noexcept
 {
     auto& battle = session.Tactical();
-    battle.closedLease = battle.latest->lease;
+    auto& deferred = session.TacticalProtocol().deferredOpening;
+    // 尚未展示就结束的战斗也要回 eL，但没有需要播放的战斗尾帧。
+    battle.ending = battle.ending || battle.latest.has_value();
+    battle.closedLease = battle.latest ? battle.latest->lease : deferred.lease;
+    deferred = {};
     battle.latest.reset();
     battle.pendingBagPage.reset();
     battle.submitted = false;
@@ -2966,7 +3028,6 @@ void EndLease(session::ClientSession& session, bool acknowledge) noexcept
     battle.confirmedActions = {};
     battle.inputReady.reset();
     battle.feedback.clear();
-    battle.ending = true;
     auto& state = session.TacticalProtocol();
     state.parts = {};
     state.linkConsent = {};
@@ -3504,7 +3565,9 @@ bool ReceiveProtocolLine(network::CgConnection& connection, std::string_view lin
             ReceiveStatePart(connection, text);
         } else if (header == "TcEnd") {
             std::uint64_t lease = 0;
-            if (ParseDecimal(text, lease) && battle.latest && battle.latest->lease == lease) {
+            if (ParseDecimal(text, lease) && lease != 0 &&
+                (battle.latest ? battle.latest->lease == lease :
+                    state.deferredOpening.connection == connection.Id() && state.deferredOpening.lease == lease)) {
                 EndLease(session, true);
                 AcknowledgeExit(session);
             }
@@ -3528,7 +3591,7 @@ void ObserveMapChange(session::ClientSession& session) noexcept
         session.TacticalProtocol().parts = {};
         session.TacticalProtocol().recoveryVisuals = {};
         auto& battle = session.Tactical();
-        if (battle.latest) EndLease(session, false);
+        if (battle.latest || session.TacticalProtocol().deferredOpening.lease) EndLease(session, false);
         if (battle.ending || battle.view || !battle.frames.empty() || battle.controls)
             FinishPresentation(session);
     }
@@ -3584,7 +3647,7 @@ bool SubmitAction(session::ClientSession& presentation, Kind kind, int target, i
 
     const bool dualForm = kind == Kind::Skill && tech == kDualFormTech;
     const bool option=key==86 && snapshot->traitChoices.empty() && PetTraitOption(active->petTrait,kind,tech);
-    const bool firingCell = kind == Kind::Skill && snapshot->sixSeatRules && tech >= 400 && tech <= 414
+    const bool firingCell = kind == Kind::Skill && snapshot->sixSeatRules && IsMobileVolleyTech(tech)
         && key > 0 && key <= kBoardCells && std::ranges::any_of(active->skills, [tech](const Skill& skill) {
             return skill.tech == tech && skill.shotsMin > 0;
         });
@@ -3965,6 +4028,7 @@ void UpdateProtocol(session::ClientSession& session)
     if (!connection.TacticalEndpoint()) {
         // Close 已清网络状态，宿主在同一帧关闭窗口后再释放界面对象。
         session.TacticalProtocol().parts = {};
+        session.TacticalProtocol().deferredOpening = {};
         auto& battle = session.Tactical();
         if (battle.controls || battle.view) { audio::StopFileSounds(session); ResetBattlePresentation(battle); }
         return;
@@ -3979,10 +4043,21 @@ void UpdateProtocol(session::ClientSession& session)
         ResetBattlePresentation(session.Tactical());
         return;
     }
+    auto& deferred = state.deferredOpening;
+    if (deferred.lease && (deferred.connection != connection.Id() || sceneType != 9)) deferred = {};
     AcknowledgeExit(session);
     if (!ReadyWorld(session)) return;
     const auto id = connection.Id();
     const auto binding = state.bindingEpoch;
+    if (deferred.lease && !session.Tactical().latest && !state.acknowledgeExit) {
+        const auto now = platform::ReadTickCount64();
+        if (!deferred.requestedAt || now - deferred.requestedAt >= 2000) {
+            // 原 TcSync 只对当前角色仍在该场时回全量快照。普通增量缺地形不能单独接管。
+            deferred.requestedAt = now;
+            static_cast<void>(SendCommand(connection, std::format("TcSync {} \n", deferred.lease)));
+            if (connection.Id() != id || state.bindingEpoch != binding) return;
+        }
+    }
     // 本项目服务端只要求先绑定版本 1，随后取已支持版本的最大值。保持 FIFO，
     // 先保留旧端全部声明和独立探测的顺序，再通告六席规则版本。
     for (const int version : {1, kProfessionCraftCapability4, kMercenaryCapability, kKnightCapability}) {

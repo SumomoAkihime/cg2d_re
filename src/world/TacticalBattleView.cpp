@@ -187,6 +187,30 @@ ViewPoint CellPoint(int cell)
     return TilePoint(static_cast<float>(cell % kBoardWidth), static_cast<float>(cell / kBoardWidth));
 }
 
+// 在棋盘坐标中裁剪，投影后再画。偏移量为光带中心线两侧的垂直格距。
+bool BeamSegment(int origin, int target, float offset, ViewPoint& start, ViewPoint& end)
+{
+    if (!BoardCell(origin) || !BoardCell(target) || origin == target) return false;
+    const float dx = static_cast<float>(target % kBoardWidth - origin % kBoardWidth);
+    const float dy = static_cast<float>(target / kBoardWidth - origin / kBoardWidth);
+    const float scale = offset / std::hypot(dx, dy);
+    const float x = static_cast<float>(origin % kBoardWidth) - scale * dy;
+    const float y = static_cast<float>(origin / kBoardWidth) + scale * dx;
+    float nearT = 0.0f, farT = static_cast<float>(kBoardWidth);
+    const auto clip = [&](float coord, float velocity) {
+        constexpr float low = -0.5f, high = kBoardWidth - 0.5f;
+        if (velocity == 0.0f) return coord >= low && coord <= high;
+        const float a = (low - coord) / velocity, b = (high - coord) / velocity;
+        nearT = std::max(nearT, std::min(a, b));
+        farT = std::min(farT, std::max(a, b));
+        return nearT < farT;
+    };
+    if (!clip(x, dx) || !clip(y, dy)) return false;
+    start = TilePoint(x + nearT * dx, y + nearT * dy);
+    end = TilePoint(x + farT * dx, y + farT * dy);
+    return true;
+}
+
 ViewPoint UnitCenterOffset(int size)
 {
     const float shift = size % 2 == 0 ? 0.5f : 0.0f;
@@ -1035,8 +1059,9 @@ bool IsMissileLine(const Effect& effect)
 void PrepareMissileLine(ViewPlayback& play, const Snapshot& before, const Action& action, int release)
 {
     const int origin = action.origin;
-    const int dx = action.direction % 3 - 1;
-    const int dy = action.direction / 3 - 1;
+    const bool precise = action.area.extended && BoardCell(play.targetCell) && play.targetCell != origin;
+    const int dx = precise ? play.targetCell % kBoardWidth - origin % kBoardWidth : action.direction % 3 - 1;
+    const int dy = precise ? play.targetCell / kBoardWidth - origin / kBoardWidth : action.direction / 3 - 1;
     const int axis = dx * dx + dy * dy;
     const auto along = [origin, dx, dy](int cell) {
         return (cell % kBoardWidth - origin % kBoardWidth) * dx
@@ -1053,7 +1078,7 @@ void PrepareMissileLine(ViewPlayback& play, const Snapshot& before, const Action
         return static_cast<int>(std::lround(stepDuration * projection / axis));
     };
     // 以出手格为锚，偏移投射终点，让图档越过整条有效范围的末端。
-    const int end = farthest + axis;
+    const int end = farthest + (precise ? std::max(std::abs(dx), std::abs(dy)) : axis);
     const auto offset = step * (static_cast<float>(end) / axis);
     const int duration = std::max(1, timeAt(end));
     const int graphic = SkillLevel(action) < 12 ? 114177 : 114196;
@@ -1590,6 +1615,14 @@ void PrepareSoraPresentation(ViewPlayback& play, const Snapshot& before, const A
                 effect.unit = -1; effect.fixedAnchor = target; break;
             default: break;
             }
+            if (track->beam && action.area.extended && action.area.shape == Shape::Line) {
+                ViewPoint beamStart{}, beamEnd{};
+                if (BeamSegment(play.endCell, play.targetCell, 0.0f, beamStart, beamEnd)) {
+                    target = beamEnd;
+                    effect.unit = -1;
+                    effect.fixedAnchor = target;
+                }
+            }
             if (!track->followAnchor) effect.fixedAnchor = target;
             if (track->projectile || track->beam) {
                 const auto flight = source - target;
@@ -1669,23 +1702,37 @@ void PrepareLinkAttack(ViewPlayback& play, const Snapshot& before, const Action&
     play.duration = std::max({play.duration, cursor, play.impact + kHitHold});
 }
 
+// 原版远程素材的前 16 张是投影，弹体从基图号 + 16 开始，按实际飞行方向选帧。
+int WeaponProjectileGraphic(int base, ViewPoint flight)
+{
+    const auto angle = world::GetVectorAngleDegrees_46F970(-flight.x, -flight.y);
+    return base + 16 + (static_cast<int>((angle + 11.25) * (2.0 / 45.0)) + 16) % 16;
+}
+
 void PreparePhysicalProjectiles(ViewPlayback& play, const Snapshot& before, const Unit* actor, const Action& action)
 {
-    play.pose = CharacterAnimation_Attack;
+    // 飞刀乱舞和气功弹共用指令 18，只有 170～184 使用飞刀素材。
+    const bool knives = action.command == 18 && action.effectCommand == 400 && IsKnifeVolleyTech(action.tech);
+    play.pose = knives ? CharacterAnimation_Throw : CharacterAnimation_Attack;
     play.simultaneous = true;
     if (!action.contacts.empty()) {
         const auto& first = action.contacts.front();
         play.direction = Direction(play.endCell, UnitCell(before, HasGuard(first) ? first.intended : ContactTarget(first)), play.direction);
     }
     const auto* anime = actor ? Animation(actor->graphic, play.direction, play.pose, false) : nullptr;
+    if (knives && AnimationMark(anime, true) < 0) {
+        play.pose = CharacterAnimation_Attack;
+        anime = actor ? Animation(actor->graphic, play.direction, play.pose, false) : nullptr;
+    }
     const int length = std::max(250, Duration(anime));
-    const int mark = AnimationMark(anime);
+    const int mark = AnimationMark(anime, knives);
     const int launch = play.travel + (mark >= 0 ? mark : length / 2);
     const bool blastWave = action.command == 4000;
     const int level = SkillLevel(action);
     const int graphic = blastWave ? (level < 12 ? 104222 : 111030) : (level < 12 ? 110016 : 111055);
     if (!blastWave || !action.contacts.empty()) {
-        play.sounds.push_back({blastWave ? 268 : 254, play.endCell, launch});
+        const int sound = knives ? MarkSound(anime, mark) : (blastWave ? 268 : 254);
+        play.sounds.push_back({sound, play.endCell, launch});
     }
     int firstImpact = std::numeric_limits<int>::max();
     // 同一个攻击帧向全部实际受体发射，分别按飞行距离抵达。
@@ -1701,7 +1748,7 @@ void PreparePhysicalProjectiles(ViewPlayback& play, const Snapshot& before, cons
             + UnitCenterOffset(before, ContactTarget(contact));
         const auto flight = CellPoint(play.endCell) + UnitCenterOffset(before, action.unit) - (CellPoint(cell) + offset);
         const int flightTime = std::max(16, static_cast<int>(std::ceil(std::hypot(flight.x, flight.y) / 10.0f)) * 16);
-        int projectile = graphic;
+        int projectile = knives ? WeaponProjectileGraphic(22090, flight) : graphic;
         if (blastWave) {
             const auto angle = world::GetVectorAngleDegrees_46F970(-flight.x, -flight.y);
             projectile += (static_cast<int>((angle + 11.25) * (2.0 / 45.0)) + 16) % 16;
@@ -1709,15 +1756,16 @@ void PreparePhysicalProjectiles(ViewPlayback& play, const Snapshot& before, cons
         const int impact = special ? std::max({previousImpact, launch + flightTime, GuardReady(contact, guardSettled)})
             : launch + flightTime;
         const int depart = impact - flightTime;
-        if (AddEffect(play, projectile, -1, cell, depart, !blastWave, flight, flightTime) > 0) {
+        if (AddEffect(play, projectile, -1, cell, depart, !blastWave && !knives, flight, flightTime) > 0) {
             auto& effect = play.effects.back();
             effect.duration = flightTime;
             effect.loop = true;
             effect.offset = offset;
         }
         firstImpact = std::min(firstImpact, impact);
-        const ViewContact visual {contact.unit, cell, play.direction, play.pose, play.travel, depart, impact,
+        ViewContact visual {contact.unit, cell, play.direction, play.pose, play.travel, depart, impact,
             play.travel + length, 0, contact.hit};
+        if (knives) visual.hitSound = 141;
         if (special) {
             previousImpact = AddContact(play, before, contact, visual, false);
             if (HasGuard(contact)) guardSettled = ContactSettled(play, previousImpact);
@@ -1737,7 +1785,7 @@ void PreparePhysicalProjectiles(ViewPlayback& play, const Snapshot& before, cons
     play.duration = std::max({play.duration, play.travel + length, play.impact + kHitHold});
 }
 
-void AddBoomerangFlight(ViewPlayback& play, int graphic, ViewPoint from, int cell, ViewPoint offset,
+void AddThrownFlight(ViewPlayback& play, int graphic, ViewPoint from, int cell, ViewPoint offset,
     int start, int length)
 {
     if (length > 0 && AddEffect(play, graphic, -1, cell, start, true,
@@ -1749,15 +1797,16 @@ void AddBoomerangFlight(ViewPlayback& play, int graphic, ViewPoint from, int cel
     }
 }
 
-int BoomerangTravel(ViewPoint delta)
+int ThrownTravel(ViewPoint delta)
 {
     return std::max(80, static_cast<int>(std::ceil(std::hypot(delta.x, delta.y) / 10.0f)) * 16);
 }
 
-void PrepareBoomerang(ViewPlayback& play, const Snapshot& before, const Unit* actor, const Action& action)
+void PrepareThrownWeapon(ViewPlayback& play, const Snapshot& before, const Unit* actor, const Action& action)
 {
     if (!BoardCell(play.endCell)) return;
     const bool cycle = action.command == kKarmaCycleCommand;
+    const bool knife = action.knifePct > 0;
     const int graphic = cycle ? 111141 : 103000;
     const int level = std::clamp(action.level, 1, 15) - 1;
     const int hitGraphic = cycle ? 111136 + level / 3 : (level >= 12 ? 111028 : level >= 9 ? 110014 : -1);
@@ -1777,7 +1826,7 @@ void PrepareBoomerang(ViewPlayback& play, const Snapshot& before, const Unit* ac
     const auto cellOf = [&](int unit) { return unit == action.unit ? play.endCell : UnitCell(before, unit); };
     int cursor = launch;
     int flightCell = play.endCell;
-    ViewPoint flightOffset {};
+    ViewPoint flightOffset = knife ? UnitCenterOffset(before, action.unit) : ViewPoint{};
     bool thrown = false;
     for (const auto& contact : action.contacts) {
         const int cell = cellOf(ContactTarget(contact));
@@ -1802,41 +1851,47 @@ void PrepareBoomerang(ViewPlayback& play, const Snapshot& before, const Unit* ac
                 AddEffect(play, HitGraphic(-1, level), contact.unit, cell, strike, true);
             }
             const int resume = std::max({start + attackLength, impact + 80, ContactSettled(play, impact)});
-            if (thrown) {
-                AddBoomerangFlight(play, graphic, CellPoint(flightCell) + flightOffset,
+            if (thrown && !knife) {
+                AddThrownFlight(play, graphic, CellPoint(flightCell) + flightOffset,
                     flightCell, flightOffset, cursor, resume - cursor);
             }
             cursor = resume;
         } else {
             const auto from = CellPoint(flightCell) + flightOffset;
-            const auto offset = GuardOffset(before, play, contact, cell, intended);
-            const int travel = BoomerangTravel(CellPoint(cell) + offset - from);
+            const auto offset = GuardOffset(before, play, contact, cell, intended)
+                + (knife ? UnitCenterOffset(before, ContactTarget(contact)) : ViewPoint{});
+            const auto flight = from - (CellPoint(cell) + offset);
+            const int travel = ThrownTravel(flight);
             const int arrival = std::max(cursor + travel, GuardReady(contact, cursor));
-            AddBoomerangFlight(play, graphic, from, cell, offset, cursor, arrival - cursor);
+            AddThrownFlight(play, knife ? WeaponProjectileGraphic(22090, flight) : graphic,
+                from, cell, offset, cursor, arrival - cursor);
             const bool throwsNow = !thrown && !contact.returning;
             ViewContact visual {contact.unit, cell, play.direction, pose, throwsNow ? play.travel : cursor,
                 cursor, arrival, throwsNow ? play.travel + length : arrival, 0, contact.hit};
             visual.attackPose = throwsNow;
-            visual.hitSound = 143;
+            visual.hitSound = knife ? 141 : 143;
             impact = AddContact(play, before, contact, visual, false, intended);
             if (contact.hit && contact.reaction == Reaction::None) {
-                if (hitGraphic > 0) AddEffect(play, hitGraphic, contact.unit, cell, arrival, true);
-                if (!cycle) AddEffect(play, 110476, contact.unit, cell, arrival, true);
+                if (knife) AddEffect(play, HitGraphic(-1, level), contact.unit, cell, arrival, true);
+                else {
+                    if (hitGraphic > 0) AddEffect(play, hitGraphic, contact.unit, cell, arrival, true);
+                    if (!cycle) AddEffect(play, 110476, contact.unit, cell, arrival, true);
+                }
             }
-            cursor = std::max(impact + 80, ContactSettled(play, impact));
+            cursor = knife && !HasGuard(contact) ? impact : std::max(impact + 80, ContactSettled(play, impact));
             flightCell = cell;
             flightOffset = offset;
-            AddBoomerangFlight(play, graphic, CellPoint(cell) + offset, cell, offset, arrival, cursor - arrival);
+            if (!knife) AddThrownFlight(play, graphic, CellPoint(cell) + offset, cell, offset, arrival, cursor - arrival);
             thrown = true;
         }
         play.impact = std::max(play.impact, impact);
     }
-    if (thrown) {
+    if (thrown && !knife) {
         const auto from = CellPoint(flightCell) + flightOffset;
         const auto delta = CellPoint(play.endCell) - from;
         if (std::hypot(delta.x, delta.y) > 1.0f) {
-            const int travel = BoomerangTravel(delta);
-            AddBoomerangFlight(play, graphic, from, play.endCell, {}, cursor, travel);
+            const int travel = ThrownTravel(delta);
+            AddThrownFlight(play, graphic, from, play.endCell, {}, cursor, travel);
             cursor += travel;
         }
     }
@@ -1905,6 +1960,8 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
             cursor = motion.finish;
         }
     }
+    const bool finishCombo = play.after.sixSeatRules && action.command == 16 && action.effectCommand == 0
+        && actor && IsBattleCharacter(*actor);
     bool targetPushed = false;
     int primaryImpact = -1;
     for (const auto& contact : contacts) {
@@ -1921,22 +1978,19 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
             : (BoardCell(priorCell) ? priorCell : play.targetCell);
         const int intendedCell = action.push && targetPushed && action.push->unit == contact.intended
             ? action.push->to : UnitCell(before, contact.intended);
-        targetPushed = targetPushed || (!equipBreakPrimary && pushedUnit && contact.hit
+        targetPushed = targetPushed || (!finishCombo && !equipBreakPrimary && pushedUnit && contact.hit
             && contact.reaction == Reaction::None);
         const int approachCell = HasGuard(contact) ? intendedCell : cell;
         const int direction = Direction(sourceCell, approachCell, play.direction);
         const bool linked = contact.linked;
         const bool projectile = !contact.counter
             && (action.command == 24 || (action.command < 0 && physical == BattleSkill_RandomShot));
-        const int desired = projectile ? CharacterAnimation_Throw : CharacterAnimation_Attack;
-        const auto* anime = attacker && !linked ? Animation(attacker->graphic, direction, desired, false) : nullptr;
-        const int pose = anime ? desired : CharacterAnimation_Attack;
-        if (anime == nullptr && attacker != nullptr && !linked) {
-            anime = Animation(attacker->graphic, direction, pose, false);
-        }
-        const float speed = projectile ? 0.33f : 1.0f;
-        const int length = std::max(250, static_cast<int>(std::ceil(Duration(anime) / speed)));
-        const int mark = AnimationMark(anime);
+        // 原弓动作 18 使用攻击姿势。播放率 33 表示每帧持续原时长的 33%。
+        const int pose = CharacterAnimation_Attack;
+        const auto* anime = attacker && !linked ? Animation(attacker->graphic, direction, pose, false) : nullptr;
+        const float speed = projectile ? 100.0f / 33.0f : 1.0f;
+        const int length = std::max(projectile ? 100 : 250, static_cast<int>(std::ceil(Duration(anime) / speed)));
+        const int mark = AnimationMark(anime, projectile);
         const int windup = mark >= 0 ? static_cast<int>(std::lround(mark / speed)) : length / 2;
         const int start = linked ? (primaryImpact >= 0 ? primaryImpact : cursor)
             : std::max(cursor, GuardReady(contact, cursor) - windup);
@@ -1954,9 +2008,8 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
             const auto flight = CellPoint(sourceCell) + (attacker ? UnitCenterOffset(attacker->size) : ViewPoint{})
                 - (CellPoint(cell) + offset);
             const int flightTime = static_cast<int>(std::ceil(std::hypot(flight.x, flight.y) / 10.0f)) * 16;
-            const float angle = std::atan2(-flight.y, -flight.x) * (8.0f / std::numbers::pi_v<float>);
-            const int arrow = (static_cast<int>(std::lround(angle)) + 16) % 16;
-            if (AddEffect(play, 0x5632 + arrow, -1, cell, launch, false, flight, flightTime) > 0) {
+            if (AddEffect(play, WeaponProjectileGraphic(22050, flight), -1, cell, launch, false, flight, flightTime) > 0) {
+                play.effects.back().duration = flightTime;
                 play.effects.back().offset = offset;
             }
             impact += flightTime;
@@ -1964,6 +2017,7 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
         const int end = linked ? impact : std::max(start + length, impact);
         ViewContact visual {contact.unit, cell, direction, pose, start, launch, impact, end,
             MarkSound(anime, mark), contact.hit, speed};
+        if (projectile) visual.hitSound = 142;
         visual.ailment = contact.ailment;
         visual.attackPose = !linked;
         if (physical == kWattackCommand && primaryImpact < 0 && !contact.counter && !linked
@@ -2003,9 +2057,15 @@ void PreparePhysical(ViewPlayback& play, const Snapshot& before, const Unit* act
                 AddEffect(play, 110477, contact.unit, cell, impact, true);
             }
         }
-        if (action.push && action.push->unit == contact.unit && contact.hit
+        if (!finishCombo && action.push && action.push->unit == contact.unit && contact.hit
             && contact.reaction == Reaction::Reflect) targetPushed = true;
-        cursor = std::max({cursor, end, HasGuard(contact) ? ContactSettled(play, impact) : impact});
+        // 乱射在射出帧后即可搭下一箭，护卫、反射和击退仍等待受击动作结算。
+        if (projectile && !HasSpecialContact(contact) && !pushedUnit) {
+            cursor = launch + kAnimationTick;
+            play.duration = std::max(play.duration, end);
+        } else {
+            cursor = std::max({cursor, end, HasGuard(contact) ? ContactSettled(play, impact) : impact});
+        }
         play.impact = std::max(play.impact, impact);
     }
     if (action.steal && play.steal) {
@@ -2253,6 +2313,12 @@ const Push* UnitPush(const Action& action, int unit)
 
 int PushTime(const ViewPlayback& play, int unitId)
 {
+    const auto& action = *play.after.action;
+    if (play.after.sixSeatRules && action.command == 16 && action.effectCommand == 0
+        && action.push && action.push->unit == unitId) {
+        const auto* actor = FindUnit(play.after, action.unit);
+        if (actor && IsBattleCharacter(*actor)) return play.impact;
+    }
     const int hitAt = FirstHitTime(play, unitId);
     return hitAt < 0 ? play.impact : hitAt;
 }
@@ -3050,8 +3116,8 @@ ViewPlayback StartPlayback(const Snapshot& before, Snapshot next)
         } else if (action.command == 18 || action.command == 4000
             || (action.kind == Kind::Skill && action.command < 0 && AnimationGroup(action) == BattleSkill_SpiracleShot)) {
             PreparePhysicalProjectiles(play, before, actor, action);
-        } else if (action.rollPct || action.command == kMadmaxCommand || action.command == kKarmaCycleCommand) {
-            PrepareBoomerang(play, before, actor, action);
+        } else if (action.knifePct || action.rollPct || action.command == kMadmaxCommand || action.command == kKarmaCycleCommand) {
+            PrepareThrownWeapon(play, before, actor, action);
         } else if (action.command == 60 && (command == BattleSkill_Consentration
             || action.effectCommand == BattleSkill_Consentration)) {
             PrepareConcentration(play, actor, action);
@@ -3611,8 +3677,8 @@ void ConsumeFrames(session::ClientSession& session, ViewState& view, const Viewp
         const std::uint64_t hold = play.accelerated ? 350u : 500u;
         if (play.finalResultBoundary >= 0 && now - play.finalResultSeenAt < hold) return;
         const auto& action = *play.after.action;
-        if (play.accelerated || action.rollPct || action.retargetFrom >= 0 ||
-            (play.after.sixSeatRules && action.command == 18 && action.tech >= 400 && action.tech <= 414
+        if (play.accelerated || action.rollPct || action.knifePct || action.retargetFrom >= 0 ||
+            (play.after.sixSeatRules && action.command == 18 && IsMobileVolleyTech(action.tech)
                 && action.phase == Phase::Instant && action.unit < kBattleSlots / 2))
             RecordPlaybackSummary(session, view);
         if (action.kind != Kind::Wait && action.kind != Kind::Escape && action.phase != Phase::Fizzle) {
@@ -4810,6 +4876,17 @@ void AddLine(std::vector<CanvasShape>& shapes, ViewPoint from, ViewPoint to, std
     shapes.push_back(std::move(line));
 }
 
+void AddBeamEdges(std::vector<CanvasShape>& lines, const ViewState& view, const Viewport& board,
+    int origin, int target, int width, std::uint32_t color)
+{
+    if (width <= 0) return;
+    for (float side : {-0.5f, 0.5f}) {
+        ViewPoint start{}, end{};
+        if (BeamSegment(origin, target, side * static_cast<float>(width), start, end))
+            AddLine(lines, ScreenPoint(view, board, start), ScreenPoint(view, board, end), color, 2);
+    }
+}
+
 void QueueCanvas(const Viewport& board, std::uint8_t layer, std::span<const CanvasShape> shapes)
 {
     const render::CanvasRectangle clip {static_cast<std::int16_t>(board.left), static_cast<std::int16_t>(board.top),
@@ -5225,6 +5302,8 @@ void AddCastWarning(const ViewState& view, const Viewport& board, const Snapshot
     const auto end = recipient && cast.area.shape == Shape::Single
         ? ScreenPoint(view, board, UnitPoint(target, recipient->size)) : ScreenCell(view, board, target);
     const auto warning = ally ? 0xffb5e5ffu : 0xffffad68u;
+    if (cast.area.extended && cast.area.shape == Shape::Line)
+        AddBeamEdges(lines, view, board, origin, target, cast.area.width, warning);
     const auto span = end - start;
     const float length = std::hypot(span.x, span.y);
     for (float step = 0.0f; step < length; step += 11.0f) {
@@ -5576,11 +5655,11 @@ void DrawBoardMarks(session::ClientSession& session, const ViewState& view, cons
             }
         }
         if (BoardCell(highlight.originCell) && controls && controls->selection
-            && controls->selection->kind == Kind::Skill && controls->selection->tech >= 400
-            && controls->selection->tech <= 414 && shown.sixSeatRules) {
+            && controls->selection->kind == Kind::Skill && highlight.mobileVolley && shown.sixSeatRules) {
             const auto origin = ScreenCell(view, board, highlight.originCell);
             AddRing(lines, origin, halfW * 0.92f, halfH * 0.92f, 0xffa5e3ffu);
         }
+        AddBeamEdges(lines, view, board, highlight.originCell, highlight.areaCenter, highlight.beamWidth, 0xffffce59u);
         if (!highlight.earlyWarning && BoardCell(highlight.areaCenter) && highlight.circleRadius >= 0.0f) {
             const auto p = ScreenCell(view, board, highlight.areaCenter);
             const float radius = std::max(0.4f, highlight.circleRadius) * std::numbers::sqrt2_v<float>;
@@ -6415,11 +6494,14 @@ void RecordPlaybackSummary(session::ClientSession& session, const ViewState& vie
         }
         world::AppendChatMessage_44B050(session, ActionUnitName(view.visual,note.unit) + L" · " + label,4,3);
     }
+    if (action.knifePct) {
+        world::AppendChatMessage_44B050(session, std::format(L"小刀 · 整次投掷倍率 {}%", action.knifePct), 4, 3);
+    }
     if (action.rollPct) {
         world::AppendChatMessage_44B050(session, std::format(L"回力标 · 整次投掷倍率 {}%", action.rollPct), 4, 3);
     }
-    if (action.rollPct || (view.playback->after.sixSeatRules && action.command == 18
-        && action.tech >= 400 && action.tech <= 414 && action.phase == Phase::Instant
+    if (action.rollPct || action.knifePct || (view.playback->after.sixSeatRules && action.command == 18
+        && IsMobileVolleyTech(action.tech) && action.phase == Phase::Instant
         && action.unit < kBattleSlots / 2)) {
         for (const auto& contact : action.contacts) {
             if (contact.counter) continue;
@@ -6884,7 +6966,10 @@ void DrawActors(session::ClientSession& session, ViewState& view, const Viewport
     for (const auto& actor : actors) {
         const auto* guard = displayedUnit(*actor.unit);
         if (guard && guard->hp > 0 && !guard->escaped && guard->stance && guard->stance->command == 40) {
-            protectedTargets[guard->stance->target] = true;
+            const auto* original = FindUnit(shown, guard->stance->target);
+            const auto* ally = original ? displayedUnit(*original) : nullptr;
+            if (ally && FootprintDistance(guard->cell, guard->size, ally->cell, ally->size) <= guard->stance->guardReach)
+                protectedTargets[guard->stance->target] = true;
         }
     }
     struct DepthEntry {

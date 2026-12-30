@@ -120,6 +120,12 @@ struct ProtocolState {
     std::optional<Roster> roster; // 仅当前窗口的草稿。提交后必须再读服务端确认表。
     bool acknowledgeExit = false;
     LinkConsentState linkConsent;
+    // 转场中收到开战时只记本连接的租约，回图后按该租约重取带地形的当前帧。
+    struct DeferredOpening {
+        std::uint64_t lease = 0;
+        std::uint64_t connection = 0;
+        std::uint64_t requestedAt = 0;
+    } deferredOpening;
     SnapshotParts parts;
     SnapshotParts arcaneParts;
     cg::arcane::State arcane;

@@ -35,6 +35,8 @@ struct Highlight {
     bool ground = false;
     bool centeredOnUnit = false;
     float circleRadius = -1.0f;
+    int beamWidth = 0;
+    bool mobileVolley = false; // 仅服务端提供弹数预览时显示出手格。
 };
 
 struct ActionChoice {

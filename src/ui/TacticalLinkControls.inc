@@ -29,12 +29,13 @@ const Unit* LinkUnitAt(const Snapshot& state, int cell, int preferred)
 void LinkSplash(Highlight& h, const Snapshot& state, const Unit& target, int cell)
 {
     const int count = static_cast<int>(h.linkMembers.size());
-    const Area circle{.shape = Shape::Circle, .diameter = 2 * count - 1, .fromTemplate = true};
+    const Area circle{.shape = Shape::Circle, .diameter = count == 2 ? 5 : count == 3 ? 7 : 11,
+        .fromTemplate = true, .extended = true};
     h.areaCenter = h.hoverCell = cell;
     h.targetUnit = target.id;
     h.targetCells.set(cell);
     h.area = TacticalAreaCells(circle, cell, cell, 0);
-    h.circleRadius = static_cast<float>(count - 1);
+    h.circleRadius = TacticalCircleRadius(circle, 0);
     h.linkVictims.push_back(target.id);
     h.affected = Footprint(target);
     std::vector<std::tuple<int, int, int>> ranked;
@@ -54,13 +55,9 @@ void LinkSplash(Highlight& h, const Snapshot& state, const Unit& target, int cel
     for (const auto& row : ranked) {
         const auto id = std::get<2>(row);
         const auto cells = Footprint(*FindUnit(state, id));
-        if (static_cast<int>(h.linkVictims.size()) > count) {
-            h.possible |= cells;
-        } else {
-            h.linkVictims.push_back(id);
-            h.guaranteed |= cells;
-            h.affected |= cells;
-        }
+        h.linkVictims.push_back(id);
+        h.guaranteed |= cells;
+        h.affected |= cells;
     }
 }
 

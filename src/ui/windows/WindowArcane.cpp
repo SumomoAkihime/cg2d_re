@@ -487,7 +487,7 @@ std::wstring spellHint(const arcane::Spell& spell,const arcane::Snapshot* guide=
     auto area=spell.area;
     if(area==L"全场")area=L"全体";
     else if(area==L"地点圆"||area==L"目标圆")
-        area=spell.diameter<=3?L"小圆":spell.diameter<=5?L"中圆":L"大圆";
+        area=spell.diameter<=5?L"小圆":spell.diameter<=7?L"中圆":L"大圆";
     auto result=spell.name;
     if(!area.empty())result+=L" "+area;
     if(spell.mp>=0)result+=L"  "+std::to_wstring(spell.mp)+L" MP";

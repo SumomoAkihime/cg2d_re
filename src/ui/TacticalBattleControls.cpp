@@ -131,7 +131,7 @@ bool Contains(const Area& area, Point offset, int direction, int range)
         return std::ranges::find(offsets, std::pair{offset.x, offset.y}) != offsets.end();
     }
     if (area.shape == Shape::Circle) {
-        return CircleContainsOffset(std::max(1, area.diameter), offset.x, offset.y);
+        return CircleContainsOffset(std::max(1, area.diameter), offset.x, offset.y, area.extended);
     }
     const int squared = offset.x * offset.x + offset.y * offset.y;
     const auto [x, y] = kDirections[direction];
@@ -241,6 +241,7 @@ struct Selection {
     bool linkedStrike = false;
     int command = -1;
     bool melee = false;
+    bool comboAim = false;
 };
 
 Selection ReadSelection(const Snapshot& state, const Unit& actor, ActionChoice choice)
@@ -264,10 +265,10 @@ Selection ReadSelection(const Snapshot& state, const Unit& actor, ActionChoice c
         result = {skill->aim, skill->recipients, skill->area, skill->range,
             skill->radius, skill->unlimitedRange, skill->move, skill->moveBonus,
             skill->command == 45 || skill->command == 60, TargetsFallenAlly(*skill), skill->command == kWattackCommand,
-            skill->command, skill->melee};
+            skill->command, skill->melee, skill->comboAim};
     } else {
         result.melee = choice.kind == Kind::Attack && actor.melee;
-        result.reach = choice.kind == Kind::Attack ? actor.range : 0;
+        result.reach = (choice.kind == Kind::Attack || choice.kind == Kind::Interrupt) ? actor.range : 0;
         result.move = choice.kind == Kind::Move || choice.kind == Kind::Attack || choice.kind == Kind::Interrupt;
         result.aim = choice.kind == Kind::Move ? Aim::Ground : Aim::Enemy;
     }
@@ -312,8 +313,9 @@ bool InRange(int origin, int originSize, int target, int targetSize, const Selec
     if (!selection.unlimited && FootprintDistance(origin, originSize, target, targetSize) > selection.reach) {
         return false;
     }
-    if (!Directional(selection.area)) return true;
+    if (selection.comboAim || !Directional(selection.area)) return true;
     if (origin == target) return false;
+    if (selection.area.extended && selection.area.shape == Shape::Line) return true;
     if (selection.unlimited && (selection.command != kMagicMissileCommand || selection.area.shape != Shape::Line)) {
         return true;
     }
@@ -397,7 +399,7 @@ std::bitset<kBoardCells> PiercingFistRange(const Snapshot& state, const Unit& ac
     std::bitset<kBoardCells> result;
     for (const auto& [dx, dy] : kDirections) {
         auto [x, y] = Grid(actor.cell);
-        for (int step = 1; step <= reach; ++step) {
+        for (int step = 1; step <= (std::min)(reach, 5); ++step) {
             x += dx;
             y += dy;
             if (x < 0 || y < 0 || x >= kBoardWidth || y >= kBoardWidth) break;
@@ -441,29 +443,46 @@ const Skill* SpiracleVolley(const Unit& actor, ActionChoice choice)
 
 void HighlightVolley(Highlight& highlight, const Snapshot& state, const Unit& actor, const Skill& skill)
 {
-    // 在圆内取每个实体离中心最近的占格。先按距离，再按占格和战位，与服务端同序。
-    std::vector<std::tuple<int, int, int>> candidates;
+    int count = 0;
     for (const auto& unit : state.units) {
         if (unit.enemy == actor.enemy || !EligibleRecipient(unit, false)) continue;
-        const auto cells = Footprint(unit) & highlight.area;
-        if (cells.none()) continue;
-        auto nearest = std::pair{2 * kBoardCells, kBoardCells};
-        for (int cell = 0; cell < kBoardCells; ++cell) {
-            if (!cells.test(cell)) continue;
-            const auto [x, y] = Difference(highlight.areaCenter, cell);
-            nearest = std::min(nearest, std::pair{x * x + y * y, cell});
-        }
-        candidates.emplace_back(unit.id == highlight.targetUnit ? -1 : nearest.first, nearest.second, unit.id);
+        const auto occupied = Footprint(unit);
+        if ((occupied & highlight.area).none()) continue;
+        ++count;
+        if (unit.id == highlight.targetUnit) highlight.guaranteed |= occupied;
+        else if (skill.shotsMax > 1) highlight.possible |= occupied;
     }
-    std::ranges::sort(candidates);
-    highlight.shotsMin = std::min(skill.shotsMin, static_cast<int>(candidates.size()));
-    highlight.shotsMax = std::min(skill.shotsMax, static_cast<int>(candidates.size()));
-    for (int i = 0; i < highlight.shotsMax; ++i) {
-        const int id = std::get<2>(candidates[i]);
-        const auto occupied = Footprint(*FindUnit(state, id));
-        (i < highlight.shotsMin ? highlight.guaranteed : highlight.possible) |= occupied;
-    }
+    const bool repeat = IsBowVolleyTech(skill.tech);
+    highlight.shotsMin = repeat ? skill.shotsMin : std::min(skill.shotsMin, count);
+    highlight.shotsMax = repeat ? skill.shotsMax : std::min(skill.shotsMax, count);
     highlight.affected = highlight.guaranteed | highlight.possible;
+}
+
+void HighlightKnife(Highlight& highlight, const Snapshot& state, const Unit& actor, int reach)
+{
+    highlight.guaranteed = highlight.targetCells;
+    highlight.shotsMax = 1;
+    const auto [dx, dy] = kDirections[Direction(Difference(highlight.originCell, highlight.areaCenter))];
+    auto [x, y] = Grid(highlight.areaCenter);
+    for (int step = 1; step < kBoardWidth; ++step) {
+        x += dx;
+        y += dy;
+        if (x < 0 || y < 0 || x >= kBoardWidth || y >= kBoardWidth) break;
+        const int cell = y * kBoardWidth + x;
+        if (FootprintDistance(highlight.originCell, actor.size, cell, 1) > reach) break;
+        const Unit* second = nullptr;
+        for (const auto& unit : state.units) {
+            if (unit.id == highlight.targetUnit || unit.enemy == actor.enemy || !EligibleRecipient(unit, false)
+                || !Footprint(unit).test(cell)) continue;
+            if (!second || unit.id < second->id) second = &unit;
+        }
+        if (second) {
+            highlight.guaranteed |= Footprint(*second);
+            ++highlight.shotsMax;
+            break;
+        }
+    }
+    highlight.area = highlight.affected = highlight.guaranteed;
 }
 
 void HighlightThrownRow(Highlight& highlight, const Snapshot& state, const Unit& actor)
@@ -512,7 +531,7 @@ void HighlightBoomerang(Highlight& highlight, const Snapshot& state, const Unit&
             continue;
         }
         const bool guard = unit.stance && ((unit.stance->command == 40 && unit.stance->target == actor.id
-                && FootprintDistance(unit.cell, unit.size, highlight.originCell, actor.size) == 1)
+                && FootprintDistance(unit.cell, unit.size, highlight.originCell, actor.size) <= unit.stance->guardReach)
             || (unit.stance->command == 2502 && unit.hp > actor.hp));
         if (cycle ? (returning & footprint).any() : guard) highlight.returnRisk |= footprint;
     }
@@ -556,6 +575,7 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
     const Selection selection = ReadSelection(state, actor, choice);
     const bool moveOnly = choice.kind == Kind::Move;
     const auto* volley = SpiracleVolley(actor, choice);
+    highlight.mobileVolley = volley != nullptr;
     const bool centered = choice.kind == Kind::Skill && IsSelfCenteredCraft(choice.tech);
     const bool relief = choice.kind == Kind::Skill && choice.tech == kReliefBladeTech;
     const bool cleanse = state.statusV2 && choice.kind == Kind::Skill && IsPurifySpell(choice.tech);
@@ -636,6 +656,9 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
             const int reach = selection.unlimited ? kBoardWidth - 1 : selection.reach;
             const int aimed = highlight.areaCenter;
             highlight.area = TacticalAreaCells(selection.area, origin, aimed, reach, -1, radius);
+            if (selection.area.extended && selection.area.shape == Shape::Line)
+                highlight.beamWidth = selection.area.width;
+            if (selection.comboAim && selectedUnit) highlight.area |= highlight.targetCells;
             if (choice.kind == Kind::Skill) {
                 if (choice.tech == kArrowRainTech) {
                     const Area inner{.shape = Shape::Circle, .diameter = 3, .fromTemplate = true};
@@ -678,6 +701,8 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
                 }
             } else if (volley) {
                 HighlightVolley(highlight, state, actor, *volley);
+            } else if (choice.kind == Kind::Attack && actor.knife && selectedUnit) {
+                HighlightKnife(highlight, state, actor, reach);
             } else if (choice.kind == Kind::Attack && actor.boomerang) {
                 HighlightThrownRow(highlight, state, actor);
             } else if (piercing) {
@@ -774,6 +799,10 @@ int UpdateHighlight(Highlight& highlight, const Snapshot& state, const Unit& act
         for (const auto& unit : state.units)
             if (unit.enemy == actor.enemy && CanCleanse(unit) && firingCell(unit.cell,unit.size) >= 0)
                 highlight.range |= Footprint(unit);
+    } else if (selection.command == kGuardCommand && !selection.move) {
+        // 轮廓表示护卫距离，点击仍只接受合法友军。
+        for (int cell = 0; cell < kBoardCells; ++cell)
+            if (FootprintDistance(actor.cell, actor.size, cell, 1) <= selection.reach) highlight.range.set(cell);
     } else if (selection.command == kCopyCommand || selection.command == kGuardCommand
         || selection.command == JobCraftCommand(kOathGuardTech) || selection.command == JobCraftCommand(kSacredSwapTech) || centered || relief
         || (choice.kind == Kind::Skill && choice.tech == kHomeHymnTech)) {
@@ -1582,6 +1611,42 @@ void DrawStatusFrame(const ControlBounds& bounds, std::uint8_t layer,
     Box(bounds.left+1, bounds.top+1, width-2, 17, 0xFF285D66u, static_cast<std::uint8_t>(layer + 2));
 }
 
+// 只预告已确认的普通护卫关系和铜墙铁壁的距离变化，不预测命中或代挡。
+std::wstring ProtectionMoveHint(const Snapshot& state, const Unit& mover, int cell)
+{
+    if (!ValidCell(cell) || cell == mover.cell || !EligibleRecipient(mover, false)) return {};
+    int guardsLost = 0, guardsGained = 0, wallsLost = 0, wallsGained = 0;
+    const auto protects = [](const Unit& pet, const Unit& owner) {
+        return (pet.wallState == 1 || pet.wallState == 2) && pet.owner == owner.id && PetMaster(pet) == owner.id;
+    };
+    for (const auto& other : state.units) {
+        if (other.id == mover.id || other.enemy != mover.enemy || !EligibleRecipient(other, false)) continue;
+        const int now = FootprintDistance(mover.cell, mover.size, other.cell, other.size);
+        const int next = FootprintDistance(cell, mover.size, other.cell, other.size);
+        if (other.stance && other.stance->command == 40 && other.stance->target == mover.id) {
+            const int reach = other.stance->guardReach;
+            if (now <= reach && next > reach) ++guardsLost;
+            if (now > reach && next <= reach) ++guardsGained;
+        }
+        if (!protects(mover, other) && !protects(other, mover)) continue;
+        if (now <= 2 && next > 2) ++wallsLost;
+        if (now > 2 && next <= 2) ++wallsGained;
+    }
+    std::wstring hint;
+    if (guardsLost) hint = std::format(L"超出范围 · {} 个护卫暂停", guardsLost);
+    if (guardsGained) {
+        if (!hint.empty()) hint += L" · ";
+        hint += std::format(L"回到范围 · {} 个护卫恢复", guardsGained);
+    }
+    if (wallsLost || wallsGained) {
+        if (!hint.empty()) hint += L" · ";
+        if (wallsLost && wallsGained) hint += std::format(L"铜墙铁壁 · 移出范围 {} 只，移入 {} 只", wallsLost, wallsGained);
+        else if (wallsLost) hint += std::format(L"铜墙铁壁 · {} 只将超出 2 格", wallsLost);
+        else hint += std::format(L"铜墙铁壁 · {} 只将进入 2 格内", wallsGained);
+    }
+    return hint;
+}
+
 void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, int active, const Cost& cost)
 {
     auto* controls = session.Tactical().controls.get();
@@ -1622,13 +1687,13 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     if (!unit) return;
     const auto trait = PetTrait(unit->petTrait);
     const bool showElements = unit->showRates && unit->elementRates.has_value();
-    if (trait.name.empty() && !inspecting && !gamepadTarget && !partyUnit && !pinned && !unit->enemy
+    if (trait.name.empty() && !unit->wallState && !inspecting && !gamepadTarget && !partyUnit && !pinned && !unit->enemy
         && unit->oathGuard < 0 && !unit->dualForm && !unit->insightTurns &&
         !unit->intel && !unit->darkness && !unit->combatAttributes && !unit->level && !unit->race && !unit->statusResistances &&
         !showElements && (!unit->unifiedStatus || (unit->effects.empty() && unit->statusExtras.empty()))) return;
     const auto statuses = OrderedStatuses(*unit);
     const int spend = PartySpend(*unit, active, cost);
-    const int preferredWidth = visual.statusV2 ? 254 : showElements ? 246 : !trait.name.empty() ? 230
+    const int preferredWidth = visual.statusV2 ? 254 : showElements ? 246 : (!trait.name.empty() || unit->wallState) ? 230
         : statuses.empty() && !unit->intel ? 168 : 202;
     const int width = std::min(platform::gWindowWidth - 16, preferredWidth);
     constexpr int meterPitch = 15;
@@ -1665,6 +1730,33 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
             line += ch;
         }
         if (!line.empty()) notes.push_back(std::move(line));
+    }
+    if (unit->wallState == 3) {
+        notes.push_back(L"铜墙铁壁 · 交接后暂停护主");
+    } else if (unit->wallState && EligibleRecipient(*unit, false)) {
+        const auto* master = FindUnit(visual, PetMaster(*unit));
+        if (!master || !EligibleRecipient(*master, false)) {
+            notes.push_back(L"主人当前不在场或已倒下");
+        } else {
+            const int distance = FootprintDistance(unit->cell, unit->size, master->cell, master->size);
+            const auto stateText = unit->wallState == 2 ? L"已分担，宠物行动后重置"
+                : distance > 2 ? L"超出护主范围" : L"在护主范围内";
+            notes.push_back(std::format(L"距主人 {} 格 · {}", distance, stateText));
+        }
+    }
+    const auto guardNote = [&](const Unit& protector, const Unit& ward) {
+        const int reach = protector.stance->guardReach;
+        const int gap = FootprintDistance(protector.cell, protector.size, ward.cell, ward.size);
+        const bool guarding = protector.id == unit->id;
+        notes.push_back(std::format(L"{} {} · {}/{} 格", gap > reach ? L"护卫暂停" : guarding ? L"护卫" : L"受护卫",
+            DisplayName(guarding ? ward : protector), gap, reach));
+    };
+    if (unit->stance && unit->stance->command == 40) {
+        if (const auto* ward = FindUnit(visual, unit->stance->target)) guardNote(*unit, *ward);
+    }
+    for (const auto& guard : visual.units) {
+        if (guard.stance && guard.stance->command == 40 && guard.stance->target == unit->id)
+            guardNote(guard, *unit);
     }
     if (const auto* guard = unit->oathGuard >= 0 ? FindUnit(visual, unit->oathGuard) : nullptr) {
         const bool nearby = FootprintDistance(unit->cell, unit->size, guard->cell, guard->size) <= 3;
@@ -2372,10 +2464,10 @@ std::array<int, 2> PiercingFistTargets(const Snapshot& state, const Unit& actor,
     if (path) path->reset();
     if (!ValidCell(actor.cell) || !ValidCell(target) || actor.cell == target) return picks;
     const auto delta = Difference(actor.cell, target);
-    if (Distance(delta) > reach || (delta.x && delta.y && std::abs(delta.x) != std::abs(delta.y))) return picks;
+    if (Distance(delta) > (std::min)(reach, 5) || (delta.x && delta.y && std::abs(delta.x) != std::abs(delta.y))) return picks;
     const int dx = std::clamp(delta.x, -1, 1), dy = std::clamp(delta.y, -1, 1);
     auto [x, y] = Grid(actor.cell);
-    for (int step = 1; step <= reach && picks[1] < 0; ++step) {
+    for (int step = 1; step <= 5 && picks[1] < 0; ++step) {
         x += dx;
         y += dy;
         if (x < 0 || y < 0 || x >= kBoardWidth || y >= kBoardWidth) break;
@@ -2473,6 +2565,18 @@ std::bitset<kBoardCells> TacticalAreaCells(const Area& area, int origin, int tar
         }
         return cells;
     }
+    if (area.extended && area.shape == Shape::Line) {
+        if (!ValidCell(target)) return cells;
+        const auto [dx, dy] = Difference(origin, target);
+        const int size = area.width;
+        for (int cell = 0; cell < kBoardCells; ++cell) {
+            const auto [x, y] = Difference(origin, cell);
+            if (dx * x + dy * y <= 0) continue;
+            const int gap = 2 * std::abs(x * dy - y * dx) - std::abs(dx) - std::abs(dy);
+            if (gap <= 0 || gap * gap < size * size * (dx * dx + dy * dy)) cells.set(cell);
+        }
+        return cells;
+    }
     int direction = 0;
     if (directional) {
         if (lockedDirection >= 0 && lockedDirection <= 8 && lockedDirection != 4) {
@@ -2501,7 +2605,7 @@ float TacticalCircleRadius(const Area& area, int legacyRadius)
         return -1.0f;
     }
     if (area.diameter > 0 || !area.offsetsByDirection) {
-        return static_cast<float>(std::max(0, area.diameter - 1)) * 0.5f;
+        return static_cast<float>(std::max(0, area.diameter - (area.extended ? 0 : 1))) * 0.5f;
     }
     int radiusSquared = 0;
     for (const auto& [x, y] : (*area.offsetsByDirection)[0]) {
@@ -2696,6 +2800,8 @@ std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoi
     const auto* skill = choice.kind == Kind::Skill ? FindSkill(*actor, choice.tech) : nullptr;
     if (choice.kind == Kind::Link) return link::StartIssue(state);
     if (choice.kind == Kind::Skill && !skill) return L"技能列表已更新";
+    if (skill && !skill->eligible && (skill->tech == kBloodOathTech || skill->tech == kSoulReturnTech
+        || skill->tech == 97113)) return L"需要装备可用的剑或枪";
     if (skill && !skill->eligible) return L"职业、等级或装备资格不符";
     if (skill && skill->tech == kDualFormTech) {
         if (choice.key < 1 || choice.key > 2) return L"请选择攻姿或守姿";
@@ -2737,7 +2843,7 @@ std::wstring ActionUnavailableReason(session::ClientSession& session, ActionChoi
             if (skill->tech == 97112) return L"须能到达友军与敌人相邻的位置";
             return L"范围内没有可命中的敌人";
         }
-        if (skill->tech == kLanceWallTech) return L"相邻四格没有可保护的同伴";
+        if (skill->tech == kLanceWallTech) return L"范围内没有可保护的同伴";
         if (skill->tech == kHomeHymnTech) return L"范围内没有可复苏的队友";
         if (skill->tech == kReliefBladeTech) return L"范围内没有需要解围的友军";
         if (skill->tech == kPiercingFistTech) return L"八个方向的直线上没有敌人";
@@ -2757,12 +2863,16 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
     const auto* actor = CommandUnit(session);
     if (!source || !actor) return L"范围数据待同步";
     const auto selection = ReadSelection(*source->Tactical().latest, *actor, choice);
+    if (choice.kind == Kind::Skill && selection.command == 42 && !selection.move)
+        return L"原地反击 · 不会自动接近敌人";
+    if (choice.kind == Kind::Skill && selection.command == 40)
+        return std::format(L"护卫移动力范围内的友军 · 当前 {} 格 · 超距暂停，返回恢复", selection.reach);
     if (choice.kind == Kind::Skill && IsNewCraft(choice.tech)) {
         const auto& profile = NewCraft(choice.tech);
         const auto* skill = FindSkill(*actor,choice.tech);
         if (!skill) return L"范围数据待同步";
         if (choice.tech == kPurifyTech)
-            return std::format(L"友方含自己 {} 格 · {} · 立即净化",skill->range,skill->level >= 3 ? L"直径 3 格" : L"单体");
+            return std::format(L"友方含自己 {} 格 · {} · 立即净化",skill->range,skill->level >= 3 ? std::format(L"直径 {} 格", skill->area.diameter) : L"单体");
         const auto aim = profile.aim == CraftAim::Self ? L"自身" : profile.aim == CraftAim::Pet ? L"自己的宠物" :
             profile.aim == CraftAim::Ally ? L"友方含自己" : profile.landing ? L"空地" :
             profile.aim == CraftAim::Ground ? L"地点" : L"敌方";
@@ -2771,7 +2881,8 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
             L"侧翼" : L"直线";
         std::wstring result = aim;
         if (skill->range) result += std::format(L" {} 格",skill->range);
-        result += std::format(L" · {} {} · 最多 {} 敌",shape,profile.span,CraftTargetLimit(choice.tech,skill->level));
+        result += std::format(L" · {} {} · 最多 {} 敌",shape,
+            profile.pattern == CraftPattern::Circle ? skill->area.diameter : profile.span,CraftTargetLimit(choice.tech,skill->level));
         return result;
     }
     std::wstring result = selection.recipients == Recipients::Self ? L"自身"
@@ -2780,6 +2891,8 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
     if (const auto* volley = SpiracleVolley(*actor, choice))
         return std::format(L"可移动 · 射程 {} · 圆 {} · {}～{} 发", selection.reach, selection.area.diameter,
             volley->shotsMin, volley->shotsMax);
+    if (choice.kind == Kind::Attack && actor->knife)
+        return std::format(L"纵列最多 2 人 · 射程 {} · 共用 50%～80% 倍率", selection.reach);
     if (choice.kind == Kind::Attack && actor->boomerang)
         return std::format(L"整条横线 · 射程 {} · 共用 10%～60% 倍率", selection.reach);
     const bool centered = choice.kind == Kind::Skill && IsSelfCenteredCraft(choice.tech);
@@ -2794,14 +2907,17 @@ std::wstring ActionScopeText(session::ClientSession& session, ActionChoice choic
     if (choice.kind == Kind::Skill && choice.tech == kReliefBladeTech)
         return L"选友军 · 周围八格敌人 · 射程 " + std::to_wstring(selection.reach);
     if (choice.kind == Kind::Skill && choice.tech == kPiercingFistTech)
-        return L"八方向直线 · 前两名敌人 · 长 " + std::to_wstring(selection.area.length) + L" 格";
+        return std::format(L"八方向 · 射程 {} 格 · 贯穿 {} 格 · 前两名敌人", selection.reach, selection.area.length);
     result += L" · ";
     switch (selection.area.shape) {
     case Shape::Single: result += !selection.area.fromTemplate && selection.legacyRadius > 0
         ? L"方形半径 " + std::to_wstring(selection.legacyRadius) : L"单体"; break;
     case Shape::Circle: result += selection.area.diameter > 0
         ? L"圆形直径 " + std::to_wstring(selection.area.diameter) : L"圆形模板范围"; break;
-    case Shape::Line: result += selection.area.centeredRow ? L"横列" : L"直线"; break;
+    case Shape::Line:
+        result += selection.area.extended ? std::format(L"宽 {} 格 · 延伸至边界", selection.area.width)
+            : selection.area.centeredRow ? L"横列" : L"直线";
+        break;
     case Shape::Fan: result += L"扇形"; break;
     case Shape::All: result += L"全场范围"; break;
     }
@@ -4470,7 +4586,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     hint = L"点击自己布阵 · 青圈内的同伴共享 3 次代挡";
                     break;
                 case kPiercingFistTech:
-                    hint = !highlight.affected.any() ? L"沿八个方向选择有敌人的直线 · 最远 4 格"
+                    hint = !highlight.affected.any() ? L"沿八个方向选择有敌人的直线 · 贯穿 5 格"
                         : ValidCell(highlight.linkedCell) ? L"首个敌人 85% · 第二个敌人 120%"
                         : L"直线上只有一个敌人 · 伤害 85%";
                     break;
@@ -4561,15 +4677,16 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 hint = highlight.linkHint;
             } else if (const auto* volley = aimingActor ? SpiracleVolley(*aimingActor, *controls->selection) : nullptr) {
                 if (target) {
-                    hint = highlight.shotsMax == highlight.shotsMin
-                        ? std::format(L"{} · 选中 {} 名敌人", DisplayName(*target), highlight.shotsMin)
-                        : std::format(L"{} · 选中 {}～{} 名 · 金圈必选，青圈候选", DisplayName(*target),
-                            highlight.shotsMin, highlight.shotsMax);
+                    hint = std::format(L"{} · {}～{} 发 · 金圈主目标，青圈随机候选", DisplayName(*target),
+                        highlight.shotsMin, highlight.shotsMax);
                 } else {
                     hint = controls->selection->key ? L"已定出手格 · 选择敌人 · 右键恢复自动走位"
                         : L"点敌人自动走位，或先点可走格指定出手位置";
                 }
                 if (volley->shotsEstimated) hint += L" · 弹数为预估";
+            } else if (aimingActor && aimingActor->knife && controls->selection->kind == Kind::Attack) {
+                hint = target ? std::format(L"纵列选中 {} 名敌人 · 整次投掷共用 50%～80% 倍率", highlight.shotsMax)
+                    : L"选主目标 · 穿透射程内后方最近的 1 名敌人";
             } else if (aimingActor && aimingActor->boomerang && controls->selection->kind == Kind::Attack) {
                 hint = target ? std::format(L"横线选中 {} 名敌人 · 整次投掷共用 10%～60% 倍率", highlight.shotsMax)
                     : L"选主目标 · 垂直于出手方向的整条横线 · 共用 10%～60% 倍率";
@@ -4611,6 +4728,12 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                         : rate == 0 ? std::wstring(L"免疫") : std::format(L"{}%", rate);
                     hint = std::format(L"{}系 {} · {}", MagicSchoolName(school - 1), label, hint);
                 }
+            }
+            if (!extra && battle.latest && aimingActor && ValidCell(highlight.hoverCell)
+                && (controls->selection->kind == Kind::Move || controls->selection->kind == Kind::Attack
+                    || controls->selection->kind == Kind::Skill || controls->selection->kind == Kind::Interrupt)) {
+                const auto warning = ProtectionMoveHint(*battle.latest, *aimingActor, highlight.originCell);
+                if (!warning.empty()) hint = warning + L" · " + hint;
             }
             const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16-(extra ? 60 : 0),render::TextMeasure(hint,12)+20);
             if (hintWidth>20) {
@@ -4715,7 +4838,8 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
     if (!visual.traitEvents.empty() && (battle.traitNotice.empty() || visual.revision > battle.traitNoticeRevision)) {
         battle.traitNoticeRevision = visual.revision;
         battle.traitNoticeUntil = now + 2200;
-        battle.traitNotice = L"天性触发";
+        battle.traitNotice = visual.wallShared > 0
+            ? std::format(L"铜墙铁壁 · 共分担 {} 点伤害", visual.wallShared) : L"天性触发";
         for (const int base : visual.traitEvents) {
             const auto name = PetTrait(base).name;
             if (battle.traitNotice.find(name) == std::wstring::npos)
