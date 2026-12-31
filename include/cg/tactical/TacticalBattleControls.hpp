@@ -81,6 +81,15 @@ struct PartyCardTarget {
     int unit = -1;
 };
 
+inline constexpr int kVisibleTimelineNodes = 5;
+
+struct TimelineNodeTarget {
+    ControlBounds bounds;
+    int unit = -1;
+    int ordinal = -1;
+    AtBonusKind bonus = AtBonusKind::None;
+};
+
 enum class BattleHudAction { Automation, Tactics, Commands, Camera, Chat };
 
 struct BattleHudButton {
@@ -140,8 +149,11 @@ struct ControlsState {
     bool gamepadQuickAim = false;
     std::vector<SkillMenuEntry> skillRows;
     int timelineScroll = 0;
+    int timelinePinnedRow = -1;
     ControlBounds timeline;
+    ControlBounds timelineHeading;
     ControlBounds timelineDetail;
+    std::array<TimelineNodeTarget, kVisibleTimelineNodes> timelineNodes;
     std::array<PartyCardTarget, 2 * kPartyColumns> partyCards;
     ControlBounds statusDetail; // 仅可滚动的详情占用输入，普通悬浮卡不拦截战场。
     ControlBounds statusPlacement; // Keep the target card stable beside the same actor.
@@ -158,7 +170,6 @@ struct ControlsState {
     std::uint64_t linkRevision = 0;
     ControlBounds linkPanel, linkConfirm, linkBack;
     ControlBounds skipPetTrait;
-    bool timelineExpanded = false;
     int gamepadTimelineRow = -1; // 0 是当前行动，后续按 AT 顺序排列。
     int gamepadEnemy = -1;
     std::wstring gamepadNotice;
@@ -196,6 +207,7 @@ bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, 
 void EndGamepadInspection(session::ClientSession& session) noexcept;
 int TacticalPartyTop() noexcept;
 int TacticalPartyBottom() noexcept;
+int TacticalBoardBottom(session::ClientSession& session) noexcept;
 ControlBounds BattleHudBounds(BattleHudAction action) noexcept;
 std::array<BattleHudButton, 5> BattleHudButtons(session::ClientSession& session);
 bool ToggleBattleHudFocus(session::ClientSession& session);

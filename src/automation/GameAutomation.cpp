@@ -2014,6 +2014,24 @@ Node Ui(session::ClientSession& session)
             menus["selected"] = controls.selection ? String(KindName(controls.selection->kind)) : Null();
             menus["timeline_bottom"] = Integer(controls.timeline.bottom);
             menus["timeline_scroll"] = Integer(controls.timelineScroll);
+            menus["timeline"] = Null();
+            if (controls.timeline.right > controls.timeline.left) {
+                auto timeline = screenRect(controls.timeline);
+                timeline["detail"] = controls.timelineDetail.right > controls.timelineDetail.left
+                    ? screenRect(controls.timelineDetail) : Null();
+                timeline["focused"] = Integer(controls.gamepadTimelineRow);
+                auto nodes = Array();
+                for (const auto& node : controls.timelineNodes) {
+                    if (node.ordinal < 0) continue;
+                    auto target = screenRect(node.bounds);
+                    target["id"] = Integer(node.unit);
+                    target["ordinal"] = Integer(node.ordinal);
+                    target["bonus"] = Wide(tactical::AtBonusLabel(node.bonus));
+                    nodes.push_back(target);
+                }
+                timeline["visibleNodes"] = nodes;
+                menus["timeline"] = timeline;
+            }
             menus["timer_seconds"] = Integer(controls.timerSecond);
             tacticalUi["controls"] = menus;
         }

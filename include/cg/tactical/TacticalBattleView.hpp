@@ -327,7 +327,7 @@ struct ViewState {
 void ReadTacticalTerrain(session::ClientSession& session, const Ground& ground, TerrainSample& sample);
 bool DrawTacticalBattle(session::ClientSession& session);
 void DrawTacticalPortrait(session::ClientSession& session, const Unit& unit, int left, int top, int width, int height,
-    bool faceCamera = false);
+    bool faceCamera, std::uint8_t layer);
 void DrawTacticalReturnOverlay(session::ClientSession& session);
 void DrawWorldRecoveryVisual(session::ClientSession& session);
 // 当前可操作单位的实际屏幕脚底，供浮动指令窗与相机共用投影。

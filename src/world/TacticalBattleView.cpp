@@ -241,9 +241,9 @@ struct Viewport {
     }
 };
 
-Viewport BattleViewport()
+Viewport BattleViewport(session::ClientSession& session)
 {
-    return {0, 0, platform::gWindowWidth, TacticalPartyTop()};
+    return {0, 0, platform::gWindowWidth, TacticalBoardBottom(session)};
 }
 
 ViewPoint ScreenPoint(const ViewState& view, const Viewport& board, ViewPoint point)
@@ -7957,7 +7957,7 @@ const Unit* BattleUnitAtPoint(session::ClientSession& session, const Snapshot& s
     const std::bitset<kBattleSlots>& candidates, int fallbackCell)
 {
     const auto& view = session.Tactical().view;
-    const auto board = BattleViewport();
+    const auto board = BattleViewport(session);
     if (!view || !board.Contains(x, y)) return nullptr;
     const Unit* hit = nullptr;
     float depth = std::numeric_limits<float>::lowest();
@@ -8005,14 +8005,14 @@ ControlBounds BattleUnitSpriteBounds(session::ClientSession& session, const Unit
 {
     const auto& view = session.Tactical().view;
     if (!view || !BoardCell(unit.cell) || unit.escaped) return {};
-    return ActorSpriteScreenBounds(*view, BattleViewport(), PoseActor(*view, unit, view->tick));
+    return ActorSpriteScreenBounds(*view, BattleViewport(session), PoseActor(*view, unit, view->tick));
 }
 
 ControlBounds BattleUnitScreenBounds(session::ClientSession& session, const Unit& unit)
 {
     const auto& view = session.Tactical().view;
     if (!view || !BoardCell(unit.cell) || unit.escaped) return {};
-    const auto board = BattleViewport();
+    const auto board = BattleViewport(session);
     auto actor = PoseActor(*view, unit, view->tick);
     if (view->stonePoses && unit.hp > 0) {
         const auto& frame = view->stonePoses->frames[unit.id];
@@ -8065,7 +8065,7 @@ bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y)
     const float movement = std::hypot(view.cameraGoal.x - view.camera.x, view.cameraGoal.y - view.camera.y) * view.zoom;
     if (!view.manual && !(alreadyOpen && view.wheelAnchor) && (movement > (alreadyOpen ? 24.0f : 8.0f)
         || std::abs(view.zoomGoal - view.zoom) > (alreadyOpen ? 0.12f : 0.035f))) return false;
-    const auto board = BattleViewport();
+    const auto board = BattleViewport(session);
     const auto actorPoint = UnitPoint(shown->cell, shown->size);
     auto point = ScreenPoint(view, board, actorPoint);
     if (!alreadyOpen && (view.manual || view.lockedZoom) && view.zoom > 0.0f) {
@@ -8085,7 +8085,7 @@ bool CommandScreenAnchor(session::ClientSession& session, int& x, int& y)
 }
 
 void DrawTacticalPortrait(session::ClientSession& session, const Unit& unit, int left, int top, int width, int height,
-    bool faceCamera)
+    bool faceCamera, std::uint8_t layer)
 {
     const auto& battle = session.Tactical();
     if (width <= 2 || height <= 2 || unit.graphic <= 0 || !battle.view) return;
@@ -8098,7 +8098,7 @@ void DrawTacticalPortrait(session::ClientSession& session, const Unit& unit, int
     const float scale = std::min((width - 2.0f) / sprite->width, (height - 2.0f) / sprite->height);
     const float x = left + (width - sprite->width * scale) * 0.5f;
     const float y = top + (height - sprite->height * scale) * 0.5f;
-    static_cast<void>(render::DrawZoomedGraphic(x, y, scale, 201, sprite->image, sprite->descriptor));
+    static_cast<void>(render::DrawZoomedGraphic(x, y, scale, layer, sprite->image, sprite->descriptor));
 }
 
 bool DrawTacticalBattle(session::ClientSession& session)
@@ -8123,7 +8123,7 @@ bool DrawTacticalBattle(session::ClientSession& session)
     }
     auto& view = *battle.view;
     ui::WindowRuntime_SyncTacticalHud(session);
-    const auto board = BattleViewport();
+    const auto board = BattleViewport(session);
     const bool foreground = session::GetClientHost().CurrentSession() == &session;
     const auto delta = static_cast<float>(std::min<std::uint64_t>(now - view.tick, 100));
     view.tick = now;
