@@ -407,6 +407,8 @@ bool HandleBattleShortcuts(session::ClientSession& session, const GamepadSample&
         gPad.viewChord = true;
         // 同一帧多个按键不能同时触发两项操作。
         if (std::has_single_bit(pressed)) {
+            if (pressed == static_cast<std::uint32_t>(GamepadButton::RightStick))
+                static_cast<void>(tactical::ToggleBattleHudFocus(session));
             for (const auto& [button, shortcut] : shortcuts)
                 if (pressed == static_cast<std::uint32_t>(button)) tactical::UseGamepadBattleShortcut(session, shortcut);
             for (int i = 0; i < static_cast<int>(slots.size()); ++i)
@@ -583,8 +585,12 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
     const bool openText = !gPad.leftDown && !gPad.rightDown
         && (battle ? pressed(GamepadButton::North) : map ? fieldChatRequested : back);
     if (openText && !ui::GamepadTextEntryActive()) {
-        if (battle && !target->UiFrame().tacticalHud.chatExpanded && !TextEntryActive(*target))
-            ui::detail::WindowRuntime_ToggleTacticalChat(*target);
+        if (battle && !TextEntryActive(*target)) {
+            if (target->UiFrame().tacticalHud.chatExpanded)
+                static_cast<void>(ui::detail::WindowChat_RestoreInput(*target));
+            else
+                ui::detail::WindowRuntime_ToggleTacticalChat(*target);
+        }
         if (map && !npc && !ui::HasGamepadWindowFocus(*target) && !target->UiFrame().inputState.currentContext)
             static_cast<void>(ui::detail::WindowChat_RestoreInput(*target));
         if (ui::BeginGamepadTextEntry(*target)) {
@@ -620,6 +626,17 @@ void UpdateGamepadInput(bool automationOwnsInput) noexcept
 
     const bool textEntry = TextEntryActive(*target);
     const bool pointerHeld = gPad.leftDown || gPad.rightDown;
+    // 原生窗口和战术编辑器优先处理输入，HUD 焦点只在它们之后接管。
+    if (battle && !textEntry && !pointerHeld && !ui::HasGamepadWindowFocus(*target)
+        && !ReadSessionMouseHeldButtons(*target)
+        && tactical::NavigateBattleHud(*target, step.y, pressed(GamepadButton::South) && !cancel
+            && !pressed(GamepadButton::Start), cancel)) {
+        if (south || cancel) gPad.consumedButtons |= sample.buttons
+            & (static_cast<std::uint32_t>(GamepadButton::South) | static_cast<std::uint32_t>(GamepadButton::East));
+        ReleaseControls();
+        gPad.previous = sample;
+        return;
+    }
     const bool cameraEnabled = battle && !textEntry && !pointerHeld;
     const bool panCamera = cameraEnabled && sample.Down(GamepadButton::LeftStick);
     const float stick = std::hypot(sample.rightX, sample.rightY);

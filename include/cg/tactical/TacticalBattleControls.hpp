@@ -22,6 +22,7 @@ struct Highlight {
     std::bitset<kBattleSlots> craftSupport; // 选择出手位置时的支援候选，不是结算结果。
     std::bitset<kBoardCells> guaranteed, possible; // 确定选中与随机候选，均不预判闪避。
     int shotsMin = 0, shotsMax = 0;
+    int minimumVolleyTargets = -1; // 多弹技能覆盖的不同敌人数，独立于弹数和具体副目标。
     bool earlyWarning = false;
     int resonanceElement = 0; // 当前操作角色收到的预测系别，1 地、2 水、3 火、4 风、5 时、6 空、7 幻。
     std::vector<int> path;
@@ -78,6 +79,18 @@ struct ControlBounds {
 struct PartyCardTarget {
     ControlBounds bounds;
     int unit = -1;
+};
+
+enum class BattleHudAction { Automation, Tactics, Commands, Camera, Chat };
+
+struct BattleHudButton {
+    BattleHudAction action;
+    ControlBounds bounds;
+    std::wstring_view label;
+    bool enabled;
+    bool hovered;
+    bool focused;
+    bool pressed;
 };
 
 struct MercenaryAutoState;
@@ -151,6 +164,9 @@ struct ControlsState {
     std::wstring gamepadNotice;
     std::uint64_t gamepadNoticeUntil = 0;
     int timerSecond = 10;
+    std::optional<BattleHudAction> hudHovered, hudPressed, hudFocus, hudActivated;
+    std::wstring_view hudPressedLabel;
+    std::uint64_t hudPressUntil = 0;
     bool pointerCaptured = false;
     bool ready = false;
     bool commands = false;
@@ -180,16 +196,16 @@ bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, 
 void EndGamepadInspection(session::ClientSession& session) noexcept;
 int TacticalPartyTop() noexcept;
 int TacticalPartyBottom() noexcept;
-ControlBounds CommandToggleBounds() noexcept;
+ControlBounds BattleHudBounds(BattleHudAction action) noexcept;
+std::array<BattleHudButton, 5> BattleHudButtons(session::ClientSession& session);
+bool ToggleBattleHudFocus(session::ClientSession& session);
+bool NavigateBattleHud(session::ClientSession& session, int vertical, bool confirm, bool cancel);
 ControlBounds MercenaryTacticsBounds() noexcept;
-ControlBounds TacticalAutomationToggleBounds() noexcept;
 bool MercenaryTacticsOpen(const ControlsState& controls);
-std::wstring_view TacticalAutomationToggleLabel(const session::ClientSession& session) noexcept;
 bool NavigateMercenaryTactics(session::ClientSession& session, int dx, int dy, int cycle,
     bool apply, bool cancel, bool stop, bool pause);
 void RecordTacticalAction(BattleSession& battle, const Snapshot& next);
 void MarkTacticalManualInput(session::ClientSession& session);
-void PauseTacticalAutomationOnSwitch();
 bool HandleRejectedTacticalAutomation(session::ClientSession& source, std::string_view reason, bool correlated);
 ControlBounds ResetCameraBounds() noexcept;
 bool ControlsObscure(session::ClientSession& session, int left, int top, int right, int bottom);

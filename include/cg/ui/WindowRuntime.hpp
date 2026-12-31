@@ -205,7 +205,8 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session);
 bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowInstance& window,
     std::int32_t& left, std::int32_t& top, std::int32_t& right, std::int32_t& bottom) noexcept;
 bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
-    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept;
+    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom,
+    int ignoreWindowId = -1) noexcept;
 // 原函数：0x00504120。
 void WindowRuntime_Render(session::ClientSession& session); // 转生计时到期发送/清标志后，更新窗口。
 // 原函数：0x00472240。

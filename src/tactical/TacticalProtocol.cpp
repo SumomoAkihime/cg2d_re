@@ -762,6 +762,7 @@ Unit ReadUnit(const YAML::Node& node, const YAML::Node& areas, int capability, b
     unit.melee = Boolean(node, "melee");
     unit.boomerang = Boolean(node, "boomerang");
     unit.knife = Boolean(node, "knife");
+    unit.projectileBlocked = Boolean(node, "projectileBlocked");
     if (node["speciesMove"] || node["speciesShape"] || node["speciesTravel"] || node["speciesProjectile"]
         || node["speciesPassive"]) {
         unit.speciesMove = InRange(Integer(node, "speciesMove"), 0, kBoardWidth - 1);

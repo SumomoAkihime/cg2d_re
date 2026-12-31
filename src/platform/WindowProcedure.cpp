@@ -301,13 +301,11 @@ struct MouseCoordinates {
     std::int32_t y;
 };
 
-static void RebuildRendererIfGraphicDirty()
+static void RequestRendererRebuildIfGraphicDirty()
 {
-    if (render::gGraphicDirty == 1) {
-        auto* const session = session::GetClientHost().CurrentSession();
-        if (session == nullptr) return;
+    if (render::gGraphicDirty == 1 && session::GetClientHost().CurrentSession()) {
         render::gGraphicDirty = 0;
-        render::RebuildRenderer_466B80(*session);
+        gRendererLost = 1;
     }
 }
 
@@ -528,7 +526,7 @@ LRESULT CALLBACK WindowProcedure(
             }
             return 0;
         }
-        RebuildRendererIfGraphicDirty();
+        RequestRendererRebuildIfGraphicDirty();
         if (gWindowActiveState == 2) {
             UpdateKeyDownState(*inputSession, wParam32);
         }
@@ -537,7 +535,7 @@ LRESULT CALLBACK WindowProcedure(
     case WM_KEYUP: {
         auto* const target = ConsumePhysicalPressOwner(gKeyPressOwners[wParam32], true);
         if (target == nullptr) return 0;
-        RebuildRendererIfGraphicDirty();
+        RequestRendererRebuildIfGraphicDirty();
         if (!GamepadOwnsPress(gGamepadKeyOwners[wParam32], *target)) UpdateKeyUpState(*target, wParam32);
         return 0;
     }
@@ -553,7 +551,7 @@ LRESULT CALLBACK WindowProcedure(
             // WO01：取消Alt+Enter切换，不重建窗口或呈现器。
             return 0;
         }
-        RebuildRendererIfGraphicDirty();
+        RequestRendererRebuildIfGraphicDirty();
         if (wParam32 == VK_F10) {
             if (inputSession == nullptr) return 0;
             if (!RouteSessionKeyDown(wParam32, lParam32)) return 0;
@@ -570,7 +568,7 @@ LRESULT CALLBACK WindowProcedure(
     case WM_SYSKEYUP:
         if (wParam32 == VK_F10) {
             if (auto* const target = ConsumePhysicalPressOwner(gKeyPressOwners[wParam32], true)) {
-                RebuildRendererIfGraphicDirty();
+                RequestRendererRebuildIfGraphicDirty();
                 if (!GamepadOwnsPress(gGamepadKeyOwners[wParam32], *target)) UpdateKeyUpState(*target, wParam32);
             }
             return 0;
@@ -638,7 +636,7 @@ LRESULT CALLBACK WindowProcedure(
         ResetLegacyMousePosition_506890(*inputSession, coordinates.x, coordinates.y);
         UpdateSystemCursorLocation(true);
         inputSession->UiFrame().mouse.state->drawingSuppression = 0;
-        RebuildRendererIfGraphicDirty();
+        RequestRendererRebuildIfGraphicDirty();
         return 0;
     }
 

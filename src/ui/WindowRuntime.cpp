@@ -4767,6 +4767,8 @@ bool WindowRuntime_HidesHudWindow(session::ClientSession& session, std::int32_t 
     case WindowId_MiniMap:
     case WindowId_BigMap:
     case WindowId_TimerNotice:
+    case WindowId_BattleResult:
+    case WindowId_DpResult:
     case 80001: // Lua 高级功能。
         return true;
     case WindowId_PlayerProfile:
@@ -4838,7 +4840,7 @@ static void RestoreMapChatPosition(session::ClientSession& session)
     hud.chatWindow = -1;
 }
 
-void detail::WindowRuntime_ToggleTacticalChat(session::ClientSession& session)
+void detail::WindowRuntime_ToggleTacticalChat(session::ClientSession& session, bool focusInput)
 {
     auto& frame = session.UiFrame();
     auto& hud = frame.tacticalHud;
@@ -4867,7 +4869,7 @@ void detail::WindowRuntime_ToggleTacticalChat(session::ClientSession& session)
         hud.chatExpanded = true;
         chat->state |= component_detail::WIN_STATE_FOCUS;
         frame.inputState.chatPanelVisible = 1;
-        if (!WindowChat_RestoreInput(session)) {
+        if (focusInput && !WindowChat_RestoreInput(session)) {
             hud.chatExpanded = false;
             frame.inputState.chatPanelVisible = 0;
             RestoreMapChatPosition(session);
@@ -4937,6 +4939,12 @@ void WindowRuntime_SyncTacticalHud(session::ClientSession& session)
         }
     }
     if (!active) return;
+    if (session.Tactical().latest) {
+        // 进到新场后清理上场的原生结算窗，场外照常显示本场结算。
+        const auto& states = detail::WindowRuntime_States(session);
+        for (const auto id : {WindowId_BattleResult, WindowId_DpResult})
+            if (auto* window = states[id].window) window->state |= component_detail::WIN_STATE_CLOSE;
+    }
     frame.inputState.chatPanelVisible = hud.chatExpanded ? 1 : 0;
     const auto hides = [&session](int id) { return WindowRuntime_HidesHudWindow(session, id); };
     if (frame.extension.focusedWindow >= 0 && hides(frame.extension.focusedWindow))
@@ -4980,7 +4988,8 @@ bool WindowRuntime_HudWindowRect(session::ClientSession& session, const WindowIn
 }
 
 bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
-    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom) noexcept
+    std::int32_t left, std::int32_t top, std::int32_t right, std::int32_t bottom,
+    int ignoreWindowId) noexcept
 {
     const auto overlaps = [&](int x0, int y0, int x1, int y1) {
         return x0 < x1 && y0 < y1 && left < x1 && right > x0 && top < y1 && bottom > y0;
@@ -4993,7 +5002,7 @@ bool WindowRuntime_TacticalHudObscures(session::ClientSession& session,
         return true;
     const auto intersects = [&](const WindowInstance& window) {
         std::int32_t x0, y0, x1, y1;
-        return WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1)
+        return window.id != ignoreWindowId && WindowRuntime_HudWindowRect(session, window, x0, y0, x1, y1)
             && overlaps(x0, y0, x1, y1);
     };
     for (const auto* window : detail::WindowRuntime_Windows(session))

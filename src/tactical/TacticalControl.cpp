@@ -203,8 +203,6 @@ void ControlCoordinator::Refresh(session::ClientHost& host, bool canAutoFocus, s
     const bool switched = std::exchange(manualSelection_, false)
         || (previousCurrent_ != 0 && previousCurrent_ != currentId);
 
-    if (switched || modeChanged || requested) PauseTacticalAutomationOnSwitch();
-
     // 已入场成员的相对次序保留，重新绑定角色的分页重新加入。
     for (auto& group : groups_) {
         if (!group.established) group.members.clear();
@@ -232,6 +230,7 @@ void ControlCoordinator::Refresh(session::ClientHost& host, bool canAutoFocus, s
 
     std::uint64_t focus = 0;
     for (auto& group : groups_) {
+        const auto previousController = group.controllerId;
         group.controllerId = group.members.front().sessionId;
         if (!group.established && switched) {
             group.autoFocusSuppressed |= std::ranges::any_of(group.members, [&](const auto& member) {
@@ -247,6 +246,15 @@ void ControlCoordinator::Refresh(session::ClientHost& host, bool canAutoFocus, s
             }
             const auto leader = std::ranges::find(group.members, newest->leader, &ControlIdentity::owner);
             if (leader != group.members.end()) group.controllerId = leader->sessionId;
+        }
+        if (group.established && mode_ != ControlMode::Disabled && group.controllerId != previousController) {
+            const auto previous = std::ranges::find(group.members, previousController, &ControlIdentity::sessionId);
+            const auto current = std::ranges::find(group.members, group.controllerId, &ControlIdentity::sessionId);
+            auto* from = previous != group.members.end() ? CurrentMember(host, *previous) : nullptr;
+            auto* to = CurrentMember(host, *current);
+            // 只在同场、同队且双方角色绑定仍有效时交接自动状态。指令队列仍属于原连接。
+            if (from && to && from->GetBattleAutomation() != session::BattleAutomation::Stopped)
+                to->SetBattleAutomation(from->GetBattleAutomation());
         }
         if (!group.established) {
             group.established = true;

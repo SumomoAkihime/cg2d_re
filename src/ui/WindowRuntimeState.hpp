@@ -796,7 +796,7 @@ std::uint8_t WindowInput_ActivateElement(
     std::uint32_t mode);
 // 原函数：0x004A7B00。
 std::int32_t WindowChat_RestoreInput(session::ClientSession& session);
-void WindowRuntime_ToggleTacticalChat(session::ClientSession& session);
+void WindowRuntime_ToggleTacticalChat(session::ClientSession& session, bool focusInput = true);
 WindowDragRect WindowBottomBar_TacticalRect() noexcept;
 void WindowBottomBar_RenderTactical(WindowInstance& window);
 void WindowBottomBar_RenderTacticalHint(session::ClientSession& session);

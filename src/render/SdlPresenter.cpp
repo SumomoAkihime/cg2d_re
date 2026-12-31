@@ -687,8 +687,8 @@ bool SdlPresenter::RepaintWindow() noexcept
 {
     if (!impl_) return true; // 启动/重建期间尚无可呈现帧。
     if (!SDL_IsMainThread()) return Fail(L"RepaintWindow", L"必须在 SDL 主线程调用。");
-    if (impl_->resourcesLost.load(std::memory_order_relaxed)) return false;
     if (IsIconic(impl_->nativeWindow)) return true;
+    if (impl_->resourcesLost.load(std::memory_order_relaxed)) return false;
     return DrawWindowComposition(nullptr, true);
 }
 
@@ -705,7 +705,8 @@ bool SdlPresenter::DrawWindowComposition(SDL_Texture* const target, const bool p
     SDL_FRect title {};
     if (state.completedGame) {
         const RECT game = platform::SessionGameRect(state.nativeWindow);
-        if (IsRectEmpty(&game)) return Fail(L"RepaintWindow", L"无法取得有效的游戏区域。");
+        // Windows can deliver a repaint between restoring the caption and the game area.
+        if (IsRectEmpty(&game)) return present;
         const int width = game.right + game.left; // 左右边框等宽。
         const int height = game.top;
         if (state.captionWidth != width || state.captionHeight != height) {
@@ -1153,12 +1154,10 @@ void MarkCpuBackModified() noexcept { gRendererPresenter.MarkCpuFrameModified();
 
 bool SdlPresenter::IsLost() noexcept
 {
-    if (impl_ == nullptr) {
-        return false;
-    }
-    if (impl_->resourcesLost.load(std::memory_order_relaxed)) {
-        return true;
-    }
+    if (!impl_) return false;
+    if (impl_->resourcesLost.load(std::memory_order_relaxed)) return true;
+    const RECT game = platform::SessionGameRect(impl_->nativeWindow);
+    if (IsIconic(impl_->nativeWindow) || (impl_->completedGame && IsRectEmpty(&game))) return false;
     int width;
     int height;
     if (!SDL_GetRenderOutputSize(impl_->renderer, &width, &height)) {
@@ -1489,8 +1488,11 @@ int IsLost_4536D0()
 // 原 44C6B0：DX 合作级别探测在 SDL 后端映射为可尝试重建的门禁。
 int TestCooperativeLevel_44C6B0()
 {
-    return SDL_IsMainThread()
-        && GetWindowThreadProcessId(platform::gLegacyWindow, nullptr) == GetCurrentThreadId();
+    const HWND window = platform::gLegacyWindow;
+    const RECT game = platform::SessionGameRect(window);
+    return window && SDL_IsMainThread() && !IsIconic(window)
+        && GetWindowThreadProcessId(window, nullptr) == GetCurrentThreadId()
+        && !IsRectEmpty(&game);
 }
 
 } // namespace cg::render

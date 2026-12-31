@@ -177,9 +177,12 @@ static bool FinishCurrentSessionFrame(session::ClientSession& session, const boo
     const bool captureFrame, const bool switching)
 {
     const auto getTickCount = &ReadTickCount64;
-    if (!switching && session.WorldScene().forceRender == 0) {
+    const RECT gameArea = SessionGameRect(gLegacyWindow);
+    const bool canPresent = !IsIconic(gLegacyWindow) && !IsRectEmpty(&gameArea);
+    if (!canPresent || (!switching && session.WorldScene().forceRender == 0)) {
         const std::int32_t windowActiveState = gWindowActiveState;
-        if (windowActiveState == 0 && !captureFrame) {
+        // Advance the game while the window has no presentable output.
+        if (!canPresent || (windowActiveState == 0 && !captureFrame)) {
             auto tick = getTickCount();
             // 原 x87 非“大于”包含 unordered，不能改成 <=。
             while (!(static_cast<double>(tick) > gLastRenderDt)) {
@@ -307,14 +310,6 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
                 render::SetPaletteEntries(palette, 0, 0, 256, render::gPalette);
             }
         }
-        if (gRendererLost != 0 && render::TestCooperativeLevel_44C6B0() != 0) {
-            render::RebuildRenderer_466B80(*current);
-            auto* palette = render::GetRendererPalette(render::gRenderer);
-            if (palette != nullptr) {
-                render::SetPaletteEntries(palette, 0, 0, 256, render::gPalette);
-            }
-        }
-
         if (PumpWindowMessages() == 0) {
             shutdown();
             return 0;
@@ -331,6 +326,13 @@ int MainLoop(session::ClientSession& initialSession, std::wstring_view automatio
         if (current == nullptr) {
             shutdown();
             return 0;
+        }
+        if (gRendererLost != 0 && render::TestCooperativeLevel_44C6B0() != 0) {
+            render::RebuildRenderer_466B80(*current);
+            auto* palette = render::GetRendererPalette(render::gRenderer);
+            if (palette != nullptr) {
+                render::SetPaletteEntries(palette, 0, 0, 256, render::gPalette);
+            }
         }
         if (!capturePending && !automation.HasInputFrame()) resolution.Advance(host);
         const bool paletteReady = render::PrepareSessionPalette(*current);
