@@ -408,6 +408,15 @@ const ActionEntry* Animation(int graphic, int facing, int pose, bool fallback = 
     return fallback ? (stand ? stand : alternate) : nullptr;
 }
 
+const ActionEntry* TravelAnimation(int graphic, int facing)
+{
+    // 部分造型的奔跑只有一帧，沿用同方向的行走循环，避免平移时定格。
+    const auto* run = Animation(graphic, facing, CharacterAnimation_Run, false);
+    if (run && run->frameCount > 1) return run;
+    const auto* walk = Animation(graphic, facing, CharacterAnimation_Walk, false, false);
+    return walk ? walk : run;
+}
+
 int FrameTime(const ActionEntry& anime)
 {
     return static_cast<int>(std::clamp(anime.duration, 1u, 4096u) * kAnimationTick);
@@ -3536,17 +3545,18 @@ void AdvancePlayback(session::ClientSession& session, ViewState& view, const Vie
     }
 
     if (actor != nullptr && !play.assassin) {
+        const int travelStart = std::max(0, play.exitStart);
         for (std::size_t step = 1; step < play.path.size(); ++step) {
             if (action.tech == 97101 || action.tech == 97104) break;
-            const int start = std::max(0, play.exitStart) + static_cast<int>(step - 1) * kWalkStepTime;
+            const int start = travelStart + static_cast<int>(step - 1) * kWalkStepTime;
             const int end = start + kWalkStepTime;
             if (play.elapsed < start || play.previous >= end) continue;
             const int from = play.path[step - 1];
             const int to = play.path[step];
-            // 步行动画与音效沿整段路径连续循环，格边界只更换方向和空间位置。
-            AnimationSounds(session, view, board,
-                Animation(actor->graphic, Direction(from, to), CharacterAnimation_Walk, false),
-                std::max(play.previous, start - 1), std::min(play.elapsed, end - 1), from, true);
+            // 与画面共用整段路径的动画时钟，攻击后位移从起步时重新计时。
+            AnimationSounds(session, view, board, TravelAnimation(actor->graphic, Direction(from, to)),
+                std::max(play.previous, start - 1) - travelStart, std::min(play.elapsed, end - 1) - travelStart,
+                from, true);
         }
         if (action.item || play.contacts.empty() || play.pose == CharacterAnimation_Cast || play.simultaneous) {
             const auto* seal = play.seal ? &*play.seal : nullptr;
@@ -6117,7 +6127,6 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
                     static_cast<float>(walking - static_cast<int>(index) * kWalkStepTime) / kWalkStepTime);
                 pose.point = Between(CellPoint(from), CellPoint(to), progress);
                 pose.direction = Direction(from, to, pose.direction);
-                pose.pose = CharacterAnimation_Walk;
                 pose.elapsed = walking;
                 pose.loop = true;
                 if (!exiting && unit.speciesTravel && play.travel > 0 && !PresentationOptions().reducedMotion
@@ -6145,6 +6154,8 @@ ActorPose PoseActor(const ViewState& view, const Unit& unit, std::uint64_t now, 
                     pose.direction = play.direction;
                     pose.pose = CharacterAnimation_BeginRun;
                     pose.loop = false;
+                } else if (const auto* travel = TravelAnimation(unit.graphic, pose.direction)) {
+                    pose.pose = travel->action;
                 }
             } else if (play.assassin) {
                 ApplyAssassinPose(pose, play);
