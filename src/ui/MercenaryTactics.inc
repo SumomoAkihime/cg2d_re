@@ -1161,7 +1161,7 @@ std::wstring TacticsHint(const MercenaryAutoState& data, const AutoEntry& entry,
         switch (entry.section) {
         case 1: return L"设置魔力、CP、群攻和集火条件。";
         case 2: return L"限制追击距离和可以选择的落点。";
-        case 3: return L"触发保护时暂停自动战斗，方便手动接管。";
+        case 3: return L"低于自保血线时优先自救，无法治疗自己时暂停自动。";
         default: return L"从第 1 条起判断，执行首条满足条件且可用的指令。";
         }
     case AutoMode::Smart: return L"按职业、技能、资源、距离、伤势、已知元素倍率与异常状态选择行动。";
