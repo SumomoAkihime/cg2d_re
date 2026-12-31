@@ -52,9 +52,8 @@
 namespace cg::tactical {
 namespace {
 
-constexpr int kTimelineLeft = 8;
-constexpr int kTimelineTop = 8;
-constexpr int kTimelineHeadingHeight = 22;
+constexpr int kTimelineHeight = 52;
+constexpr int kTimelinePartyGap = 5;
 
 constexpr int kPartyNameHeight = 18;
 constexpr int kPartyCardHeight = kPartyNameHeight + 30;
@@ -64,26 +63,6 @@ constexpr int kPartyTopPadding = 4;
 constexpr int kPartyBottomPadding = 8;
 constexpr int kPartyRowsHeight = 2 * kPartyCardHeight + kPartyRowGap;
 constexpr int kPartyMinimumFooter = kPartyTopPadding + kPartyRowsHeight + kPartyBottomPadding;
-
-struct TacticalLayout {
-    int footer;
-    int timelineWidth;
-    int timelineRowHeight;
-    int forecastRows;
-};
-
-TacticalLayout ReadTacticalLayout() noexcept
-{
-    const int height = platform::gWindowHeight;
-    if (height >= 1080) return {124, 78, 56, 4};
-    if (height >= 960) return {116, 70, 48, 4};
-    return {kPartyMinimumFooter, 64, 48, 3};
-}
-
-int TimelineRight()
-{
-    return kTimelineLeft + ReadTacticalLayout().timelineWidth;
-}
 
 struct Point {
     int x, y;
@@ -974,8 +953,8 @@ void OpenOptionMenu(session::ClientSession& session, ControlsState& controls, Ki
     }
     if (auto* window = VisibleNativeWindow(session, OptionWindow(kind))) {
         const int width = platform::gWindowWidth;
-        const int bottom = TacticalPartyTop();
-        window->x = std::clamp((width + TimelineRight() - window->width) / 2,
+        const int bottom = TacticalBoardBottom(session);
+        window->x = std::clamp((width - window->width) / 2,
             0, std::max(0, width - window->width));
         window->y = std::clamp((bottom - window->height) / 2,
             0, std::max(0, bottom - window->height));
@@ -1002,9 +981,9 @@ void PlaceCommandMenu(session::ClientSession& session, ControlsState& controls, 
 {
     const auto layout = CurrentCommandMenuLayout(session);
     const auto& view = *session.Tactical().view;
-    const int minX = TimelineRight() + 6;
+    const int minX = 6;
     const int maxX = std::max(minX, platform::gWindowWidth - layout.width - 6);
-    const int maxY = std::max(0, TacticalPartyTop() - layout.height - 6);
+    const int maxY = std::max(0, TacticalBoardBottom(session) - layout.height - 6);
     const int top = std::clamp(anchorY - layout.anchorLift - layout.height / 2, std::min(40, maxY), maxY);
     const int nameGap = (render::TextMeasure(actor.name, kBattleUnitNameFont) + 1) / 2 + 6;
     const int gap = std::max({48, nameGap, static_cast<int>(std::lround(32.0f * actor.size * view.zoom)) + 24});
@@ -1046,8 +1025,7 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
 {
     const int width = platform::gWindowWidth;
     const int height = platform::gWindowHeight;
-    const int bottom = TacticalPartyTop();
-    const int timelineRight = TimelineRight();
+    const int bottom = TacticalBoardBottom(session);
     // 一级指令窗跟随行动者，二级菜单与目标选择独占输入。
     if (controls.commandsCollapsed || controls.skills || controls.optionMenu) {
         CloseWindow(session, ui::WindowId_BattleCommand);
@@ -1081,7 +1059,7 @@ void PositionMenus(session::ClientSession& session, ControlsState& controls, con
         skills->width = layout.width;
         skills->height = layout.height;
         if (opening && !ui::WindowRuntime_HasPopupPosition(session, ui::WindowId_Skill, 0x54414354u)) {
-            skills->x = std::clamp((width + timelineRight - layout.width) / 2,
+            skills->x = std::clamp((width - layout.width) / 2,
                 0, std::max(0, width - layout.width));
             skills->y = std::clamp((bottom - layout.height) / 2,
                 0, std::max(0, bottom - layout.height));
@@ -1276,6 +1254,28 @@ bool IsPartyUnit(const Unit& unit)
     return !unit.enemy && !unit.escaped && (unit.hp != 0 || unit.graphic != 0 || unit.revivable);
 }
 
+int MultiPetPartyColumns(int count, int right) noexcept
+{
+    return right - 8 >= count * 172 + (count - 1) * kPartyColumnGap ? count : std::min(count, 3);
+}
+
+ControlBounds TimelineBounds(const Snapshot* state) noexcept
+{
+    constexpr int left = 8;
+    const int right = ResetCameraBounds().left - 8;
+    const int partyTop = TacticalPartyTop() + kPartyTopPadding;
+    bool singleRow = false;
+    if (state && state->multiPet) {
+        // A wide footer can always fit the six seats. Narrow footers use the same
+        // column rule as the party cards so the queue clears both rows.
+        const int count = MultiPetPartyColumns(6, right) == 6 ? 6 :
+            static_cast<int>(std::min<std::ptrdiff_t>(6, std::ranges::count_if(state->units, IsPartyUnit)));
+        singleRow = count <= MultiPetPartyColumns(count, right);
+    }
+    const int bottom = partyTop + (singleRow ? kPartyCardHeight + kPartyRowGap : 0) - kTimelinePartyGap;
+    return {left, bottom - kTimelineHeight, right, bottom};
+}
+
 std::array<PartyCardTarget, 2 * kPartyColumns> ReadPartyLayout(const Snapshot& state)
 {
     std::array<PartyCardTarget, 2 * kPartyColumns> cards{};
@@ -1291,8 +1291,7 @@ std::array<PartyCardTarget, 2 * kPartyColumns> ReadPartyLayout(const Snapshot& s
         const int count = std::min(6, static_cast<int>(party.size()));
         if (!count) return cards;
         const int right = ResetCameraBounds().left - 8;
-        const bool wide = right - 8 >= count * 172 + (count - 1) * kPartyColumnGap;
-        const int columns = wide ? count : std::min(count, 3);
+        const int columns = MultiPetPartyColumns(count, right);
         const int width = std::min(224, (right - 8 - (columns - 1) * kPartyColumnGap) / columns);
         if (width <= 0) return cards;
         const int span = columns * width + (columns - 1) * kPartyColumnGap;
@@ -1580,7 +1579,7 @@ std::optional<ControlBounds> FindStatusBounds(session::ClientSession& session, c
 {
     const bool targeting = controls.selection.has_value();
     const int maxX = platform::gWindowWidth - width - 8;
-    const int maxY = TacticalPartyTop() - height - (targeting ? 30 : 4);
+    const int maxY = TacticalBoardBottom(session) - height - (targeting ? 30 : 4);
     if (maxX < 8 || maxY < 6) return std::nullopt;
     const auto box = [&](int x, int y) {
         x = std::clamp(x, 8, maxX);
@@ -1988,12 +1987,12 @@ void DrawStatusDetails(session::ClientSession& session, const Snapshot& visual, 
     for (auto rows = speciesRows; rows > 1; --rows) {
         const int needed = noteTop + static_cast<int>(notes.size()) * statsPitch + 56
             + (statuses.empty() ? 0 : effectPitch);
-        if (needed <= TacticalPartyTop()) break;
+        if (needed <= TacticalBoardBottom(session)) break;
         notes.erase(notes.begin() + static_cast<std::ptrdiff_t>(rows - 1));
     }
     const int effectTop = noteTop + static_cast<int>(notes.size()) * statsPitch;
     const int count = static_cast<int>(statuses.size());
-    const int room = std::max(0, (TacticalPartyTop() - effectTop - 56) / effectPitch);
+    const int room = std::max(0, (TacticalBoardBottom(session) - effectTop - 56) / effectPitch);
     const int visible = std::min({count, controls->selection ? 3 : 5, room});
     const int maximumScroll = count - visible;
     const bool scrollable = maximumScroll > 0 && visible > 0 && (inspecting || !controls->selection);
@@ -3708,7 +3707,7 @@ bool NavigateGamepadInspection(session::ClientSession& session, int dx, int dy, 
         EndGamepadInspection(session);
     } else if (controls->gamepadTimelineRow >= 0) {
         auto& row = controls->gamepadTimelineRow;
-        row = std::max(0, row + (dy ? dy : cycle));
+        row = std::max(0, row + (dx ? dx : cycle ? cycle : dy));
     } else if (dx || cycle) {
         controls->gamepadEnemy = InspectEnemy(*battle.latest, controls->gamepadEnemy, dx ? dx : cycle);
         controls->statusScroll = 0;
@@ -4116,9 +4115,15 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         HideMenus(session, controls);
         const bool commandsCollapsed = sameTurn && controls.commandsCollapsed;
         const int timelineScroll = sameWave ? controls.timelineScroll : 0;
-        const bool timelineExpanded = sameWave && controls.timelineExpanded;
-        const auto timeline = controls.timeline;
-        const auto timelineDetail = controls.timelineDetail;
+        const bool sameTimeline = sameWave && controls.commandIdentity == identity
+            && controls.modeEpoch == control.modeEpoch && controls.controllerId == control.controllerId;
+        const int timelinePinnedRow = sameTimeline ? controls.timelinePinnedRow : -1;
+        const int gamepadTimelineRow = sameTimeline ? controls.gamepadTimelineRow : -1;
+        const auto timeline = sameTimeline ? controls.timeline : ControlBounds{};
+        const auto timelineHeading = sameTimeline ? controls.timelineHeading : ControlBounds{};
+        const auto timelineDetail = sameTimeline ? controls.timelineDetail : ControlBounds{};
+        const auto timelineNodes = sameTimeline ? controls.timelineNodes
+            : std::array<TimelineNodeTarget, kVisibleTimelineNodes>{};
         const auto partyCards = controls.partyCards;
         const auto statusDetail = sameWave ? controls.statusDetail : ControlBounds{};
         const auto statusPlacement = sameWave ? controls.statusPlacement : ControlBounds{};
@@ -4151,9 +4156,12 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         controls.commandIdentity = identity;
         controls.commandsCollapsed = commandsCollapsed;
         controls.timelineScroll = timelineScroll;
-        controls.timelineExpanded = timelineExpanded;
+        controls.timelinePinnedRow = timelinePinnedRow;
+        controls.gamepadTimelineRow = gamepadTimelineRow;
         controls.timeline = timeline;
+        controls.timelineHeading = timelineHeading;
         controls.timelineDetail = timelineDetail;
+        controls.timelineNodes = timelineNodes;
         if (sameWave) controls.partyCards = partyCards;
         controls.statusDetail = statusDetail;
         controls.statusPlacement = statusPlacement;
@@ -4263,10 +4271,26 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
         if ((controls.timeline.Contains(x, y) || controls.timelineDetail.Contains(x, y))
             && !NativeWindowsObscure(session, x, y, x + 1, y + 1)) {
             const auto delta = std::bit_cast<std::int32_t>(platform::ReadSessionMouseWheelDelta(session));
-            controls.timelineScroll = std::clamp(controls.timelineScroll - (delta > 0) + (delta < 0), 0, 40);
-            if (controls.timeline.Contains(x, y) && y < kTimelineTop + kTimelineHeadingHeight
-                && (edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured) {
-                controls.timelineExpanded = !controls.timelineExpanded;
+            if (delta) {
+                // The legacy input state reverses WM_MOUSEWHEEL's sign.
+                controls.timelineScroll = std::max(0, controls.timelineScroll + (delta > 0) - (delta < 0));
+                controls.gamepadTimelineRow = -1;
+            }
+            if ((edges & platform::LegacyMouseEdge_LDown) != 0 && !pointerWasCaptured
+                && platform::IsPointerInGameClient() && !ui::WindowRuntime_PointerDragBlocksMouse(session)) {
+                const auto node = std::ranges::find_if(controls.timelineNodes, [&](const TimelineNodeTarget& entry) {
+                    return entry.bounds.Contains(x, y);
+                });
+                if (node != controls.timelineNodes.end()) {
+                    controls.gamepadTimelineRow = -1;
+                    controls.timelinePinnedRow = controls.timelinePinnedRow == node->ordinal ? -1 : node->ordinal;
+                } else if (controls.timelineHeading.Contains(x, y)) {
+                    controls.gamepadTimelineRow = -1;
+                    controls.timelinePinnedRow = controls.timelinePinnedRow >= 0 ? -1 : 0;
+                }
+                controls.pointerCaptured = true;
+                runAuto();
+                return;
             }
         }
         // 道具、回复、复活等选目标操作仍由下方统一派发，绝不同时开明细。
@@ -4481,7 +4505,17 @@ void UpdateControls(session::ClientSession& session, bool ready, int hoverCell)
 
 int TacticalPartyTop() noexcept
 {
-    return std::max(1, platform::gWindowHeight - ReadTacticalLayout().footer);
+    const int height = platform::gWindowHeight;
+    const int footer = height >= 1080 ? 124 : height >= 960 ? 116 : kPartyMinimumFooter;
+    return std::max(1, height - footer);
+}
+
+int TacticalBoardBottom(session::ClientSession& session) noexcept
+{
+    const auto& battle = session.Tactical();
+    const Snapshot* state = battle.view && battle.view->visual.lease ? &battle.view->visual
+        : battle.latest ? &*battle.latest : nullptr;
+    return std::max(1, std::min(TacticalPartyTop(), TimelineBounds(state).top));
 }
 
 int TacticalPartyBottom() noexcept
@@ -4630,7 +4664,7 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
 
     const std::wstring_view help = notice ? std::wstring_view(controls.gamepadNotice)
         : enemy ? L"敌情    左右或 LB / RB 切换    上下查看状态    B 返回"
-        : timeline ? L"AT 顺序    上下选择    B 返回"
+        : timeline ? L"AT 顺序    左右或 LB / RB 浏览    B 返回"
         : !actor ? L"等待本方行动"
         : !shortcutsAvailable ? L"使用战技或魔法菜单选招"
         : controls.skills ? L"按住 View + A / B / X / Y 绑定当前技能，再按同一组合解除"
@@ -4638,7 +4672,7 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
     const int width = std::min(platform::gWindowWidth - 16, show ? 524 : render::TextMeasure(help, 12) + 36);
     const int height = showSlots ? 79 : show ? 48 : 26;
     const int x = (platform::gWindowWidth - width) / 2;
-    const int y = TacticalPartyTop() - height - (controls.selection ? 34 : 10);
+    const int y = TacticalBoardBottom(session) - height - (controls.selection ? 34 : 10);
     if (width < 100 || y < 0) return;
 
     render::ClearTextQueueTail_456D50(5);
@@ -4678,12 +4712,16 @@ static void DrawGamepadHints(session::ClientSession& session, const ControlsStat
     render::QueueWindowStackRange(first, render::gGraphicQueue.count, 0x0FFE);
 }
 
+#include "TacticalTimeline.inc"
+
 void DrawControls(session::ClientSession& session, const Snapshot& visual, const Snapshot& schedule)
 {
     auto& battle = session.Tactical();
     auto* controls = battle.controls.get();
-    const int bottom = TacticalPartyTop();
-    const auto* award = LatestAtBonusAward(visual);
+    const int bottom = TacticalBoardBottom(session);
+    const auto* mouse = session.UiFrame().mouse.state.get();
+    const int mouseX = mouse ? mouse->mouseX.Peek() : -1;
+    const int mouseY = mouse ? mouse->mouseY.Peek() : -1;
     const int atNode = visual.atBonus ? visual.atBonus->current : -1;
     const int current = visual.action ? visual.action->unit : atNode >= 0 ? atNode : visual.active;
     const Unit* actor = FindUnit(visual, current);
@@ -4702,163 +4740,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
             }
         }
     }
-    const auto layout = ReadTacticalLayout();
-    const int timelineRight = TimelineRight();
-    const int detailLeft = timelineRight + 4;
-    // 小窗口的时间线详情停在指令窗左缘。菜单可拖动，按实际位置而非固定宽度计算。
-    int detailWidth=std::min(224,platform::gWindowWidth-detailLeft-8);
-    for (const int id : {ui::WindowId_BattleCommand, ui::WindowId_Skill, ui::WindowId_BattlePets, ui::WindowId_BattleItems}) {
-        const auto* menu=VisibleNativeWindow(session,id);
-        if (menu && menu->x>detailLeft) detailWidth=std::min(detailWidth,menu->x-detailLeft-4);
-    }
-    const bool browsing = controls && controls->gamepadTimelineRow >= 0;
-    const bool expanded = controls && (controls->timelineExpanded || browsing) && detailWidth >= 56;
-    if (controls) {
-        controls->timeline = {};
-        controls->timelineDetail = {};
-    }
-    const auto* mouse = session.UiFrame().mouse.state.get();
-    const int mouseX = mouse ? mouse->mouseX.Peek() : -1;
-    const int mouseY = mouse ? mouse->mouseY.Peek() : -1;
-    int y = kTimelineTop + kTimelineHeadingHeight;
-    const auto drawNode = [&](const Unit& unit, std::uint64_t at, std::wstring_view phase, std::wstring_view badge,
-                              AtBonusKind bonus, int ordinal) {
-        const bool acting = ordinal == 0;
-        const bool selected = browsing && controls->gamepadTimelineRow == ordinal;
-        const int height = layout.timelineRowHeight;
-        const int width = layout.timelineWidth;
-        const int edge = acting || selected ? 3 : 1;
-        const auto frame = selected ? 0xFF25C57Du : unit.enemy ? (acting ? 0xFFB66B58u : 0xFF9A6659u)
-                                      : (acting ? 0xFFB28C50u : 0xFF9A7848u);
-        Box(kTimelineLeft, y, width, height - 1, frame, 199);
-        Box(kTimelineLeft + edge, y + edge, width - edge * 2, height - 1 - edge * 2, 0xFFF8E5C3u);
-        DrawTacticalPortrait(session, unit, kTimelineLeft + 4, y + 4, width - 8, height - 9);
-
-        const auto icon = badge.empty() && acting ? L"行" : badge;
-        if (!icon.empty()) {
-            Box(kTimelineLeft + 3, y + 3, 16, 15, 0xFF926433u, 202);
-            Label(kTimelineLeft + 5, y + 3, 14, icon);
-        }
-        const auto bonusLabel = AtBonusLabel(bonus);
-        if (!bonusLabel.empty()) {
-            const int tagWidth = render::TextMeasure(bonusLabel, 12) + 6;
-            const int tagX = timelineRight - tagWidth - 3;
-            Box(tagX, y + height - 19, tagWidth, 15, 0xFF665425u, 202);
-            Label(tagX + 3, y + height - 19, tagWidth - 3, bonusLabel, 4);
-        }
-
-        const ControlBounds node{kTimelineLeft, y, timelineRight, y + height};
-        const bool hovered = node.Contains(mouseX, mouseY)
-            && !NativeWindowsObscure(session, mouseX, mouseY, mouseX + 1, mouseY + 1);
-        if (detailWidth >= 56 && (expanded || hovered)) {
-            const int detailY = expanded ? y : std::clamp(y, kTimelineTop, std::max(kTimelineTop, bottom - height));
-            Box(detailLeft, detailY, detailWidth, height - 1, selected ? 0xFF25C57Du : 0xFF9A7848u, 205);
-            Box(detailLeft + 1, detailY + 1, detailWidth - 2, height - 3, selected ? 0xFFE2F4D8u : 0xFFF8E5C3u, 206);
-            auto shortName=DisplayName(unit);
-            if (unit.mercenary) shortName = L"[佣兵] " + shortName;
-            if (render::TextMeasure(shortName,12)>detailWidth-12) {
-                while(!shortName.empty() && render::TextMeasure(shortName,12)>detailWidth-24) shortName.pop_back();
-                shortName+=L"…";
-            }
-            Label(detailLeft + 6, detailY + 1, detailWidth - 12, shortName,static_cast<std::int8_t>(0x8C));
-            auto description = L"AT " + std::to_wstring(at);
-            if (!phase.empty() && detailWidth >= 96) {
-                description += L"  ";
-                description += phase;
-            }
-            Label(detailLeft + 6, detailY + 14, detailWidth - 12, description,static_cast<std::int8_t>(0xFB));
-            const auto hint=AtBonusHint(bonus);
-            if(detailWidth<96)
-                Label(detailLeft+6,detailY+27,detailWidth-12,AtBonusLabel(bonus),static_cast<std::int8_t>(0x93));
-            else if(render::TextMeasure(hint,12)<=detailWidth-12)
-                Label(detailLeft+6,detailY+27,detailWidth-12,hint,static_cast<std::int8_t>(0x93));
-            else
-                Label(detailLeft+6,detailY+27,detailWidth-12,L"奖励  "+std::wstring(AtBonusLabel(bonus)),static_cast<std::int8_t>(0x93));
-            if (controls && !expanded) {
-                controls->timelineDetail = {detailLeft, detailY, detailLeft + detailWidth, detailY + height - 1};
-            }
-        }
-        y += height;
-    };
-    if (!visual.opening && y <= bottom) {
-        Box(kTimelineLeft, kTimelineTop, layout.timelineWidth, kTimelineHeadingHeight - 1, 0xFF113F49u,199);
-        Box(kTimelineLeft + 1, kTimelineTop + 1, layout.timelineWidth - 2, kTimelineHeadingHeight - 3, expanded ? 0xFF244A52u : 0xFF336975u);
-        const std::wstring_view title = expanded ? L"AT -" : L"AT +";
-        const int titleWidth = render::TextMeasure(title, 12);
-        Label(kTimelineLeft + (layout.timelineWidth-titleWidth)/2, kTimelineTop + (kTimelineHeadingHeight-12)/2,
-            titleWidth+2, title);
-    }
-    if (actor && !visual.opening && y + layout.timelineRowHeight <= bottom) {
-        std::wstring_view phase = battle.view && battle.view->rehearsal ? L"战技演练"
-            : CommandFrameReady(session) ? L"当前输入" : L"当前行动";
-        std::wstring_view badge;
-        if (!visual.action && current == atNode) {
-            const auto cast = std::ranges::find(visual.casts, current, &Cast::unit);
-            if (cast != visual.casts.end()) {
-                const bool physical = cast->prepare == Preparation::Physical;
-                phase = physical ? L"准备完成" : L"咏唱释放";
-                badge = physical ? L"备" : L"咏";
-            }
-        }
-        if (visual.action && visual.action->escape) {
-            switch (*visual.action->escape) {
-            case EscapeResult::Failed: phase = L"逃跑失败"; break;
-            case EscapeResult::Escaped: phase = L"逃跑成功"; break;
-            case EscapeResult::Feigned: phase = L"虚死为上"; break;
-            }
-        } else if (visual.action && visual.action->kind == Kind::Defend) {
-            phase = L"防御";
-        } else if (visual.action && visual.action->kind == Kind::Transform) {
-            phase = visual.action->transformMode == 1 ? L"精灵变身" : L"解除变身";
-        } else if (visual.action && visual.action->item) {
-            switch (visual.action->item->type) {
-            case ItemKind::Recovery: phase = L"使用恢复道具"; break;
-            case ItemKind::Bomb: phase = L"投掷炸弹"; break;
-            case ItemKind::Seal: phase = visual.action->item->captured ? L"封印成功" : L"封印失败"; break;
-            }
-        } else if (visual.action && visual.action->pet) {
-            const auto& pet = *visual.action->pet;
-            phase = pet.added ? (pet.removed ? L"更换宠物" : L"召唤宠物")
-                : pet.removed ? L"收回宠物" : L"宠物指令已执行";
-        } else if (visual.action && visual.action->kind == Kind::Wait) {
-            phase = L"待命";
-        } else if (visual.action && visual.action->phase == Phase::Cast) {
-            const bool physical = visual.action->prepare == Preparation::Physical;
-            phase = physical ? L"正在准备" : L"正在咏唱";
-            badge = physical ? L"备" : L"咏";
-        } else if (visual.action && visual.action->phase == Phase::Release) {
-            phase = L"正在释放";
-            badge = L"释";
-        }
-        const bool showAward = award && award->unit == current && (visual.action || current == atNode);
-        drawNode(*actor, visual.now, phase, badge, showAward ? award->kind : AtBonusKind::None, 0);
-    }
-    if (!visual.opening && kTimelineTop + kTimelineHeadingHeight <= bottom) {
-        const auto rows = Timeline(schedule, timing);
-        const int visible = std::clamp((bottom - y) / layout.timelineRowHeight, 0, layout.forecastRows);
-        const int size = static_cast<int>(rows.size());
-        if (browsing && visible > 0) {
-            auto& row = controls->gamepadTimelineRow;
-            row = std::min(row, size);
-            controls->timelineScroll = std::clamp(controls->timelineScroll, std::max(0, row - visible), std::max(0, row - 1));
-        }
-        const int scroll = std::clamp(controls ? controls->timelineScroll : 0, 0, std::max(0, size - visible));
-        const int end = std::min(size, scroll + visible);
-        for (int index = scroll; index < end; ++index) {
-            const auto& entry = rows[index];
-            drawNode(*entry.unit, entry.at, entry.mark, entry.badge, entry.bonus, index + 1);
-        }
-        if (controls) {
-            controls->timelineScroll = scroll;
-            controls->timeline = {kTimelineLeft, kTimelineTop, timelineRight, y};
-        }
-        if (expanded) {
-            const auto count = L"后续 " + std::to_wstring(size) + (detailWidth<96 ? L"" : L" 个节点");
-            Box(detailLeft, kTimelineTop, detailWidth, kTimelineHeadingHeight - 1, 0xFF336975u, 205);
-            Label(detailLeft + 6, kTimelineTop + 2, detailWidth - 12, count);
-            controls->timelineDetail = {detailLeft, kTimelineTop, detailLeft + detailWidth, y};
-        }
-    }
+    DrawBattleTimeline(session, visual, schedule, timing, actor);
     const Cost cost=forecast?ReadCost(*forecast):Cost{};
     DrawParty(session, visual, current, cost);
     if (controls && MercenaryTacticsOpen(*controls) && battle.latest) {
@@ -5099,9 +4981,9 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                 const auto warning = ProtectionMoveHint(*battle.latest, *aimingActor, highlight.originCell);
                 if (!warning.empty()) hint = warning + L" · " + hint;
             }
-            const int hintWidth = std::min(platform::gWindowWidth-timelineRight-16-(extra ? 60 : 0),render::TextMeasure(hint,12)+20);
+            const int hintWidth = std::min(platform::gWindowWidth - 16 - (extra ? 60 : 0), render::TextMeasure(hint, 12) + 20);
             if (hintWidth>20) {
-                const int left=timelineRight+8;
+                constexpr int left = 8;
                 Box(left,bottom-26,hintWidth,23,0xFF916737u,204);
                 Box(left+1,bottom-25,hintWidth-2,21,0xFFFFEBC0u,205);
                 Box(left+3,bottom-23,hintWidth-6,17,0xFF336975u,206);
@@ -5117,8 +4999,8 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
         }
     }
     const auto control = ResolveControl(session);
-    const int x = timelineRight + 8;
-    const int width = std::max(0, platform::gWindowWidth - timelineRight - CurrentCommandMenuLayout(session).width - 16);
+    constexpr int x = 8;
+    const int width = std::max(0, platform::gWindowWidth - CurrentCommandMenuLayout(session).width - 16);
     if (controls) controls->returnToController = {};
     if (control.centralized && !visual.opening) {
         if (!control.isController) {

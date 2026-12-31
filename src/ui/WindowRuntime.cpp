@@ -4863,7 +4863,7 @@ void detail::WindowRuntime_ToggleTacticalChat(session::ClientSession& session, b
         hud.chatGeneration = chat->generation;
         hud.chatOriginalY = chat->y;
         // 展开时让输入行留在棋盘内，原地图位置在收起或退战时立即归还。
-        const int maxY = std::max(0, tactical::TacticalPartyTop() - std::max(25, chat->height) - 4);
+        const int maxY = std::max(0, tactical::TacticalBoardBottom(session) - std::max(25, chat->height) - 4);
         chat->y = std::clamp(chat->y, 0, maxY);
         ClearHudInput(session);
         hud.chatExpanded = true;
