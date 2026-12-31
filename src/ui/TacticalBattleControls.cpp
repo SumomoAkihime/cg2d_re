@@ -4775,7 +4775,7 @@ void DrawControls(session::ClientSession& session, const Snapshot& visual, const
                     else if (tech == 97101) hint = L"选 2～4 格内的空地跃斩，亮框为内圈";
                     else if (tech == 97108) hint = L"选择自己的出战宠物，攻击其周围敌人";
                     else if (tech == 97112) hint = L"选择友军身旁可到达的空地，震开近敌";
-                    else if (tech == 97120) hint = L"选择八方向之一，打击直线上的前两名敌人";
+                    else if (tech == 97120) hint = L"点格选方向，攻击该方向直线上最近的两名敌人";
                     else if (IsSelfCenteredCraft(tech)) hint = L"点自己攻击周围敌人";
                     else if (NewCraft(tech).landing) hint = L"选择亮起的空地，先移动再攻击";
                     else if (NewCraft(tech).aim == CraftAim::Ally) hint = L"选择友军或自己，攻击周围敌人";

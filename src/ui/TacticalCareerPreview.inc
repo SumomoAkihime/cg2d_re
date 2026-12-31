@@ -171,8 +171,8 @@ struct CraftBoard {
         const int span = profile.pattern == CraftPattern::Circle ? skill.area.diameter : profile.span;
         const int radius = span/2;
         if (profile.pattern == CraftPattern::Pierce) {
+            if (!distance) return false;
             result.area = TacticalAreaCells(skill.area, actor.cell, center, skill.range);
-            if (!result.area.test(center)) return false;
         } else if (profile.pattern == CraftPattern::Row || profile.pattern == CraftPattern::Wings) {
             result.area.set(center);
             const bool wings = profile.pattern == CraftPattern::Wings;
